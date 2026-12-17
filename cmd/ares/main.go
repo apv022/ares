@@ -51,6 +51,7 @@ Creator:
   ares links
   ares submit [--index URL]
   ares onion [--listener media|index]    ask Sol to publish a listener as an onion (Sol asks you to approve)
+  ares onion-status                      show Ares’s approved media onion address
 
 Listening:
   ares open LINK
@@ -296,6 +297,8 @@ func (c *CLI) Run(args []string) error {
 		a := map[string]any{}
 		f.setStr(a, "listener", "listener")
 		return call("ares.onion", a)
+	case "onion-status":
+		return call("ares.onion_status", nil)
 	case "open":
 		if err := needArgs(pos, 1, "LINK"); err != nil {
 			return err

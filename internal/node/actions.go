@@ -160,6 +160,9 @@ var Actions = []Action{
 			return n.RequestOnion(ctx, in.Listener, c.DryRun)
 		}),
 
+	act("ares.onion_status", "Look up this node’s approved Sol media onion address.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.PublicOnionStatus(ctx) }),
+
 	// Listening.
 	act("ares.open", "Open an Ares link (an artist page, a track link or an artist key) and show the newest signed catalog. No login and no Sol contact are needed.", sol.EffectRead,
 		obj([]string{"link"}, map[string]*sol.Schema{"link": str()}),

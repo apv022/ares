@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,3 +99,16 @@ func TestSolDevicesShareOneCatalog(t *testing.T) {
 }
 
 func sum(b []byte) []byte { s := sha256.Sum256(b); return s[:] }
+
+func TestOnionStatusReturnsOnlyTheMatchingMediaService(t *testing.T) {
+	addr := strings.Repeat("b", 56) + ".onion"
+	raw := []byte(`[{"name":"unrelated","port":8080,"address":"private.onion"},{"name":"ares-media","port":9999,"address":"wrong.onion"},{"name":"ares-media","port":8080,"address":"` + addr + `","onion_port":8081}]`)
+	s, err := matchingOnionStatus(raw, "8080")
+	if err != nil || s.Address != "http://"+addr+":8081" {
+		t.Fatalf("matched status %+v, %v", s, err)
+	}
+	s, err = matchingOnionStatus(raw, "8181")
+	if err != nil || s.Address != "" {
+		t.Fatalf("unrelated service leaked: %+v, %v", s, err)
+	}
+}

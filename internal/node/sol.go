@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -116,6 +118,59 @@ type OnionResult struct {
 	Note     string          `json:"note"`
 }
 
+type OnionStatus struct {
+	Address string `json:"address,omitempty"`
+	Note    string `json:"note"`
+}
+
+// PublicOnionStatus looks up only the approved Ares media service on its configured port.
+// Other services from the local Sol read action never leave the server-side filter.
+func (n *Node) PublicOnionStatus(ctx context.Context) (*OnionStatus, error) {
+	if n.sol == nil {
+		return nil, sol.Errorf("unavailable", "Run Ares in Sol to check its approved onion address")
+	}
+	_, port, err := net.SplitHostPort(n.Config().MediaAddr)
+	if err != nil {
+		return nil, err
+	}
+	res, err := n.sol.CallAction(ctx, sol.ActionCall{Action: "sol.onions.list", Args: json.RawMessage("{}")})
+	if err != nil {
+		return nil, err
+	}
+	return matchingOnionStatus(res.Output, port)
+}
+
+func matchingOnionStatus(raw []byte, port string) (*OnionStatus, error) {
+	var list []struct {
+		Name, Address string
+		Port          int
+		OnionPort     int `json:"onion_port"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, err
+	}
+	for _, s := range list {
+		if s.Name != "ares-media" || strconv.Itoa(s.Port) != port {
+			continue
+		}
+		if s.Address == "" {
+			return &OnionStatus{Note: "Sol approved this listener; Tor has not published the address yet."}, nil
+		}
+		u, err := url.Parse("http://" + s.Address)
+		if err != nil || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !strings.HasSuffix(u.Hostname(), ".onion") {
+			return nil, errors.New("Sol returned an invalid Ares onion address")
+		}
+		if u.Port() == "" && s.OnionPort != 0 && s.OnionPort != 80 {
+			u.Host = net.JoinHostPort(u.Hostname(), strconv.Itoa(s.OnionPort))
+		}
+		if err := record.ValidateEndpoint(u.String()); err != nil {
+			return nil, err
+		}
+		return &OnionStatus{Address: u.String(), Note: "Address loaded into your draft. Save the profile, then publish when you’re ready."}, nil
+	}
+	return &OnionStatus{Note: "No approved Ares media onion on this port. Request one and approve it in Sol."}, nil
+}
+
 // RequestOnion asks Sol to publish the media (or index) listener as an open onion service. Sol
 // files this as an approval for the person; Ares never sees or holds the onion key.
 func (n *Node) RequestOnion(ctx context.Context, which string, dryRun bool) (*OnionResult, error) {
@@ -145,7 +200,7 @@ func (n *Node) RequestOnion(ctx context.Context, which string, dryRun bool) (*On
 	}
 	out := &OnionResult{Name: name, Port: port, Approval: res.Approval, Output: res.Output}
 	if res.Approval != "" {
-		out.Note = "Sol asked you to approve publishing this listener. Once approved, run `sol do sol.onions.list` and add the onion address as an endpoint."
+		out.Note = "Sol asked you to approve publishing this listener. Once approved, select Use approved onion address in Studio."
 	} else {
 		out.Note = "Add the onion address from the output as an endpoint, then publish."
 	}

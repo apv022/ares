@@ -292,6 +292,14 @@
     toast('Profile saved. Publish to make it public.'); loadStudio();
   }));
   $('p-onion').addEventListener('click', guard(async () => { const r = await act('ares.onion', { listener: 'media' }); toast(r.note); }));
+  $('p-onion-use').addEventListener('click', guard(async () => {
+    const status = await act('ares.onion_status');
+    if (status.address) {
+      const endpoints = $('p-endpoints').value.split('\n').map((s) => s.trim()).filter(Boolean);
+      if (!endpoints.includes(status.address)) $('p-endpoints').value = [...endpoints, status.address].join('\n');
+    }
+    toast(status.note);
+  }));
   async function uploadArt(file) {
     const dialog = $('art-crop');
     const canvas = $('art-preview');

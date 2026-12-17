@@ -27,6 +27,8 @@ Not run:
 - Small tracks (up to 2 MiB) verify before playback. A synthetic origin failure test verifies one transfer from an authorized mirror and cached range seeks; larger cold tracks retain range-first behavior.
 - The current managed sandbox blocks Unix admin sockets, so the process acceptance suite could not be rerun here. Real Sol, Tor and physical Android remain unverified.
 
+- Studio now fetches the approved media onion by the exact Ares service name and port and adds it to the draft, never publishing automatically. The address-filter test passed; real Sol approval remains unverified.
+
 ## Website
 
 - [ ] Turn on the website. `site/` is the project website (muhssg; screenshots in `site/assets/screens/`, also used by README.md) and `.github/workflows/pages.yml` deploys it to https://apv022.github.io/ares/. The owner turns on Settings > Pages > Source: GitHub Actions, then re-runs the Pages workflow. Retake the screenshots when the UI changes.

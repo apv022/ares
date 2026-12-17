@@ -219,6 +219,14 @@
       "effect": "write"
     },
     {
+      "name": "ares.onion_status",
+      "description": "Look up this node’s approved Sol media onion address.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
       "name": "ares.open",
       "description": "Open an Ares link (an artist page, a track link or an artist key) and show the newest signed catalog. No login and no Sol contact are needed.",
       "input": {
