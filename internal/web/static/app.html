@@ -175,6 +175,15 @@
     </div>
   </form>
 </dialog>
+<dialog id="playlist-picker" aria-labelledby="playlist-picker-title">
+  <h2 id="playlist-picker-title">Add saved track to playlist</h2>
+  <form id="playlist-picker-form">
+    <label>Playlist <select id="playlist-picker-list" required></select></label>
+    <p id="playlist-picker-status" class="hint" aria-live="polite"></p>
+    <div class="row-actions"><button id="playlist-picker-add" class="plain" type="submit">Add track</button>
+      <button id="playlist-picker-close" class="ghost" type="button">Cancel</button></div>
+  </form>
+</dialog>
 <dialog id="playlist-editor" aria-labelledby="playlist-editor-title">
   <h2 id="playlist-editor-title">Edit private playlist</h2>
   <form id="playlist-editor-form">
@@ -192,6 +201,7 @@
     <button class="plain" id="next-track" type="button">Play next track</button>
     <button class="plain" id="shuffle-queue" type="button">Shuffle up next</button>
     <button class="plain" id="clear-queue" type="button">Clear queue</button>
+    <label><input id="auto-advance" type="checkbox" checked> Automatically play the next track</label>
     <label><input id="repeat-track" type="checkbox"> Repeat current track</label>
   </div>
   <label><input id="suggest-tracks" type="checkbox"> Continue with tracks from my Library</label>
@@ -204,6 +214,7 @@
     <button id="queue-playlist-submit" type="submit" class="plain">Save queue as playlist</button>
     <p id="queue-playlist-status" class="hint" aria-live="polite"></p>
   </form>
+  <p id="queue-change" class="hint" role="status"></p>
   <ol id="queue-list" class="queue-list"></ol>
 </dialog>
 <script src="/static/app.js"></script>

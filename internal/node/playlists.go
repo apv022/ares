@@ -113,6 +113,46 @@ func (n *Node) EditPlaylist(id string, rev uint64, name string, refs []PlaylistT
 	return Playlist{}, sol.Errorf("not_found", "no such playlist")
 }
 
+// AppendPlaylistTrack adds a saved Library entry to a specific private revision.
+func (n *Node) AppendPlaylistTrack(id string, rev uint64, ref PlaylistTrack, dry bool) (Playlist, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for i, old := range n.playlists {
+		if old.ID != id {
+			continue
+		}
+		if old.Revision != rev || rev >= 1<<53-1 {
+			return Playlist{}, sol.Errorf("conflict", "playlist changed; refresh it before adding")
+		}
+		if len(old.Tracks) >= 100 {
+			return Playlist{}, sol.Errorf("bad_request", "playlist already has 100 entries")
+		}
+		saved := false
+		for _, t := range n.library {
+			if t.Artist == ref.Artist && t.Track == ref.Track {
+				saved = true
+				break
+			}
+		}
+		if !saved {
+			return Playlist{}, sol.Errorf("not_found", "track is not saved in your Library")
+		}
+		next := old
+		next.Tracks = append(append([]PlaylistTrack{}, old.Tracks...), ref)
+		next.Revision++
+		if dry {
+			return next, nil
+		}
+		n.playlists[i] = next
+		if err := store.SaveJSON(n.path("playlists.json"), n.playlists); err != nil {
+			n.playlists[i] = old
+			return Playlist{}, err
+		}
+		return next, nil
+	}
+	return Playlist{}, sol.Errorf("not_found", "no such playlist")
+}
+
 // RemovePlaylist removes only the playlist, not any library entry or media.
 func (n *Node) RemovePlaylist(id string, dry bool) error {
 	n.mu.Lock()

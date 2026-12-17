@@ -406,6 +406,34 @@
       "effect": "write"
     },
     {
+      "name": "ares.playlist_append",
+      "description": "Append one saved track to a private playlist revision.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id",
+          "revision",
+          "artist",
+          "track"
+        ],
+        "properties": {
+          "artist": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "track": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
       "name": "ares.playlist_remove",
       "description": "Remove a private playlist without removing its tracks.",
       "input": {

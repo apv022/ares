@@ -30,7 +30,8 @@ More: [following](site/assets/screens/following.png), [library](site/assets/scre
 - **Share links:** `http://<onion>/` (the artist page) and `http://<onion>/t/<track>` (one track). Both are plain HTML with a native audio player, so they play in Tor Browser with no JavaScript and no login.
 - **Follow:** following stores the artist's signing key, not a URL. When the artist moves to a new address and publishes a newer record, followers pick it up from the old address, an index, or the new link, and keep the follow.
 - **Discover:** one search box. Results come from this device's cache and every index you configured; each is verified, merged by artist key and playable at once.
-- **Library:** saved tracks. "Save offline" keeps a hash-checked copy that plays while the artist is offline.
+- **Library** lets you bookmark tracks or add a private Studio import. Confirm suggested FLAC tags before saving. Album labels and track numbers stay on this host. **Download on host** saves verified audio in the host’s bounded cache. It can play while the origin is down until evicted. A remote phone still needs a connection to the host.
+- **Up next** lets you reorder tracks, shuffle, or turn off automatic advance for this session. Save a queue of Library tracks as a private playlist, then use **Add to playlist** on another saved track. Playlists store references, including repeats, and skip unavailable entries.
 - **Index mode:** run your own Discover index. You choose your peers, your listing policy (open or allowlist) and your deny list. Indexes exchange only signed, opt-in records and never store or proxy audio.
 - **Design:** a responsive workspace with Discover, Following, Library and Studio, a compact phone player, and a customizable accent under Settings → Appearance. The mark is a hollow circle over an inverted V, drawn as a small SVG.
 

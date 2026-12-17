@@ -265,6 +265,18 @@ var Actions = []Action{
 			}
 			return n.EditPlaylist(in.ID, in.Revision, in.Name, in.Tracks, c.DryRun)
 		}),
+	act("ares.playlist_append", "Append one saved track to a private playlist revision.", sol.EffectWrite,
+		obj([]string{"id", "revision", "artist", "track"}, map[string]*sol.Schema{"id": str(), "revision": integer(), "artist": str(), "track": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				ID, Artist, Track string
+				Revision          uint64
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.AppendPlaylistTrack(in.ID, in.Revision, PlaylistTrack{Artist: in.Artist, Track: in.Track}, c.DryRun)
+		}),
 	act("ares.playlist_remove", "Remove a private playlist without removing its tracks.", sol.EffectWrite,
 		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {

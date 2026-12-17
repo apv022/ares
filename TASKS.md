@@ -130,3 +130,19 @@ workflows without adopting accounts, cloud recommendations or commercial-stream 
 - Untouched public master 401b3cb and this source both passed platform vet and
   internal race checks but cannot pass the process acceptance test here: the
   runner denies Unix sockets and index-a never starts its admin socket.
+
+- Saved Library entries can be added directly to a chosen private playlist.
+  The server rejects unsaved tracks or stale revisions; no automatic playing,
+  fetching or publishing. Firefox verified an explicit append from Library;
+  Go race tests verified order after reopening, dry-run and stale rejection.
+
+- Up next offers a session-only switch to stop automatic advance while
+  leaving the queue intact and manual Play next available. Repeat current is
+  independent. Reordering and removing tracks keep keyboard focus in the
+  queue and announce the change. Narrow Firefox verified focus, polite
+  status, enabled/disabled end-of-track handling, and normal playback.
+
+### Two-host verification on the queue and playlist update
+
+- Passed make check including real processes and race tests. At 390 px in headless Chromium, uploaded a generated FLAC through Studio, accepted title and album/track suggestions, queued the album and saved a private playlist. Published the fixture only to loopback. A separate listener followed and bookmarked via CLI, labeled the track independently in Library, queued and saved the album, appended a repeat and used Download on host.
+- Stopped both processes and restarted only the listener. A fresh browser loaded the playlist, moved a track by keyboard, played the cached FLAC to its natural end with automatic advance off, then played the next entry manually. This verifies host caching. Device-local offline, Android hardware, Tor and live Sol remain untested here.

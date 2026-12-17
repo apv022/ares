@@ -69,3 +69,33 @@ func TestEditPlaylistRevisionAndOrderedSubset(t *testing.T) {
 		t.Fatalf("wrong persisted order: %+v", list)
 	}
 }
+
+func TestAppendPlaylistTrackRequiresSavedSameRevision(t *testing.T) {
+	n := openTestNode(t)
+	a, b := PlaylistTrack{"a", "t1"}, PlaylistTrack{"b", "t2"}
+	n.library = []LibraryItem{{Artist: a.Artist, Track: a.Track}, {Artist: b.Artist, Track: b.Track}}
+	p, err := n.SavePlaylist("Queue", []PlaylistTrack{a}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.AppendPlaylistTrack(p.ID, p.Revision, PlaylistTrack{"other", "not-saved"}, false); err == nil {
+		t.Fatal("allowed unsaved track")
+	}
+	if _, err := n.AppendPlaylistTrack(p.ID, p.Revision, b, true); err != nil || len(n.Playlists()[0].Tracks) != 1 {
+		t.Fatal("dry run", err)
+	}
+	next, err := n.AppendPlaylistTrack(p.ID, p.Revision, b, false)
+	if err != nil || next.Revision != p.Revision+1 || len(next.Tracks) != 2 || next.Tracks[0] != a || next.Tracks[1] != b {
+		t.Fatalf("append: %+v %v", next, err)
+	}
+	if _, err := n.AppendPlaylistTrack(p.ID, p.Revision, b, false); err == nil {
+		t.Fatal("allowed stale append")
+	}
+	open, err := Open(Options{Dir: n.dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if open.Playlists()[0].Tracks[1] != b {
+		t.Fatal("append order not persisted")
+	}
+}

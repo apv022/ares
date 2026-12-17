@@ -172,12 +172,20 @@
         [upcoming[i + delta], upcoming[i]] = [upcoming[i], upcoming[i + delta]];
         renderQueue();
         const dest = box.children[i + delta];
-        const enabled = dest.querySelectorAll('button:not(:disabled)');
-        if (enabled.length) enabled[0].focus();
+        const controls = dest.querySelectorAll('button');
+        const same = controls[delta < 0 ? 0 : 1];
+        (same.disabled ? controls[delta < 0 ? 1 : 0] : same).focus();
+        $('queue-change').textContent = track.title + ' moved to position ' + (i + delta + 1) + '.';
       }
       control('Earlier', () => move(-1), i === 0);
       control('Later', () => move(1), i === upcoming.length - 1);
-      control('Remove', () => { upcoming.splice(i, 1); renderQueue(); $('close-queue').focus(); }, false);
+      control('Remove', () => {
+        upcoming.splice(i, 1);
+        renderQueue();
+        const neighbor = box.children[Math.min(i, upcoming.length - 1)];
+        (neighbor ? neighbor.querySelector('button:last-child') : $('close-queue')).focus();
+        $('queue-change').textContent = track.title + ' removed from Up next.';
+      }, false);
       box.append(row);
     });
   }
@@ -217,7 +225,7 @@
   });
   $('clear-queue').addEventListener('click', () => { upcoming.length = 0; renderQueue(); });
   $('repeat-track').addEventListener('change', e => { audio.loop = e.target.checked; });
-  audio.addEventListener('ended', () => { if (current) advance(); });
+  audio.addEventListener('ended', () => { if (current && $('auto-advance').checked) advance(); });
   renderQueue();
   function play(artist, track, title, name, reason, draftHash) {
     if (suggestions) {
@@ -429,6 +437,43 @@
     renderLibrary();
     await loadPlaylists();
   }
+  let playlistPick = null;
+  async function openPlaylistPicker(it) {
+    const lists = await act('ares.playlists');
+    const options = $('playlist-picker-list');
+    options.replaceChildren();
+    for (const p of lists) {
+      const option = el('option', null, p.name);
+      option.value = p.id;
+      options.append(option);
+    }
+    playlistPick = { artist: it.artist, track: it.track, lists };
+    $('playlist-picker-add').disabled = !lists.length;
+    $('playlist-picker-status').textContent = lists.length ? '' :
+      'Save an Up next queue as a playlist first.';
+    $('playlist-picker').showModal();
+  }
+  $('playlist-picker-close').addEventListener('click', () => $('playlist-picker').close());
+  $('playlist-picker').addEventListener('close', () => { playlistPick = null; });
+  $('playlist-picker-form').addEventListener('submit', guard(async e => {
+    e.preventDefault();
+    const pick = playlistPick;
+    const selection = pick?.lists.find(p => p.id === $('playlist-picker-list').value);
+    const add = $('playlist-picker-add');
+    if (!selection || add.disabled) return;
+    add.disabled = true;
+    try {
+      await act('ares.playlist_append', { id: selection.id, revision: selection.revision || 0,
+        artist: pick.artist, track: pick.track });
+      if (playlistPick === pick) $('playlist-picker').close();
+      await loadPlaylists();
+      toast('Added to private playlist');
+    } catch (err) {
+      if (playlistPick === pick) $('playlist-picker-status').textContent = err.message;
+    } finally {
+      if (playlistPick === pick) add.disabled = false;
+    }
+  }));
   let playlistDraft = null;
   function openPlaylistEditor(p) {
     playlistDraft = { ...p, tracks: [...p.tracks] };
@@ -567,7 +612,8 @@
       if (it.available) {
         const status = el('span', 'badge',
           it.local_import ? 'Private import on this host' : it.own_source ? 'Your source track' : it.verified_on_host ? 'Verified on this host' : 'Bookmark only');
-        const extras = [status, ...(label ? [label] : []), edit, rm];
+        const addToList = button('Add to playlist', 'ghost', () => openPlaylistPicker(it));
+        const extras = [status, ...(label ? [label] : []), edit, addToList, rm];
         if (!it.verified_on_host && !it.own_source) {
           const download = button('Download on host', 'plain', async () => {
             download.disabled = true;
