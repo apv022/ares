@@ -1,0 +1,49 @@
+:root{
+  color-scheme:dark;
+  --bg:#000; --bg-2:#0b0b0c; --chip:rgb(255 255 255 / .05);
+  --line:rgb(48 209 88 / .14); --line-strong:rgb(255 255 255 / .2);
+  --fg:#fff; --muted:#a1a1a6; --dim:#6e6e73;
+  --accent:#30d158; --accent-2:#a8f0b9; --accent-ink:#001a07; --link:#5ee27d;
+  --ok:#30d158; --warn:#ff9f0a; --bad:#ff453a;
+  --glow:rgb(48 209 88 / .16); --glow-2:rgb(48 209 88 / .06);
+  --term-bg:#050505;
+  --font-body:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Inter,Roboto,"Helvetica Neue",sans-serif;
+  --font-display:var(--font-body);
+  --font-mono:ui-monospace,"JetBrains Mono","SF Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
+}
+.hero h1 .grad{background-image:linear-gradient(100deg,#fff 0%,#a8f0b9 40%,#30d158 85%)}
+
+/* ---- try to fool a listener ---- */
+.fool{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(1rem,3vw,1.6rem)}
+@media (max-width:860px){.fool{grid-template-columns:minmax(0,1fr)}}
+.fool-acts{display:flex;flex-wrap:wrap;gap:.5rem;grid-column:1/-1}
+.fool-acts button{display:inline-flex;align-items:center;gap:.5rem;border:1px solid var(--line);background:var(--chip);color:var(--fg);
+  border-radius:999px;padding:.55rem .95rem;font:600 .88rem/1 var(--font-body);cursor:pointer;transition:all .2s}
+.fool-acts button:hover{border-color:var(--accent);box-shadow:0 0 0 3px var(--glow)}
+.fool-acts button .who{font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;padding:.15rem .4rem;border-radius:.35rem;background:rgb(255 255 255 / .08);color:var(--muted)}
+.fool-acts button.artist .who{background:var(--accent);color:var(--accent-ink)}
+.fool-acts button.bad .who{background:rgb(255 69 58 / .18);color:var(--bad)}
+.rec{position:relative;align-self:start;border:1px solid var(--line);border-radius:1rem;background:var(--term-bg);overflow:hidden}
+.rec-head{display:flex;justify-content:space-between;align-items:center;padding:.6rem .9rem;border-bottom:1px solid var(--line);font:600 .75rem/1 var(--font-mono);color:var(--dim);text-transform:uppercase;letter-spacing:.08em}
+.rec pre{margin:0;padding:.9rem 1rem;font:500 .78rem/1.6 var(--font-mono);color:#d1d1d6;white-space:pre-wrap;word-break:break-all;max-height:25rem;overflow:auto;position:relative;background:none;border:0}
+.rec pre .k{color:#8e8e93}.rec pre .s{color:#a8f0b9}.rec pre .n{color:#ffd60a}
+.rec pre .chg{background:rgb(255 69 58 / .2);color:#ff6961;border-radius:.2rem;box-shadow:0 0 0 2px rgb(255 69 58 / .2)}
+.rec pre .chg *{color:inherit}.rec pre .new *{color:inherit}
+.rec pre .new{background:rgb(48 209 88 / .18);color:#5ee27d;border-radius:.2rem}
+.verdict{display:flex;flex-direction:column;gap:.7rem}
+.vbadge{display:flex;align-items:center;gap:.8rem;padding:1rem 1.1rem;border-radius:1rem;border:1px solid var(--line);background:rgb(48 209 88 / .06);transition:background .3s,border-color .3s}
+.vbadge .dot{flex:none;width:2.4rem;height:2.4rem;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:1.2rem;background:var(--accent);color:var(--accent-ink);transition:transform .4s cubic-bezier(.2,.8,.2,1),background .3s}
+.vbadge.no{background:rgb(255 69 58 / .07);border-color:rgb(255 69 58 / .3)}
+.vbadge.no .dot{background:var(--bad);color:#fff}
+.vbadge.pop .dot{transform:scale(1.18) rotate(-8deg)}
+.vbadge b{display:block;font-size:1.05rem}
+.vbadge span{color:var(--muted);font-size:.9rem}
+.fool .checks{display:grid;gap:.4rem}
+.fool .checks li{display:grid;grid-template-columns:1.4rem 1fr;gap:.5rem;align-items:start;font-size:.9rem;color:var(--muted);list-style:none}
+.fool .checks li::before{content:"";width:1.1rem;height:1.1rem;margin-top:.15rem;border-radius:.35rem;background:rgb(255 255 255 / .08)}
+.fool .checks li.ok::before{background:var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23001a07' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5 9-10'/%3E%3C/svg%3E") center/70% no-repeat}
+.fool .checks li.no::before{background:var(--bad) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round'%3E%3Cpath d='M7 7l10 10M17 7 7 17'/%3E%3C/svg%3E") center/70% no-repeat}
+.fool .checks li b{color:var(--fg);font-weight:600}
+.fool-log{font:500 .78rem/1.5 var(--font-mono);color:var(--dim);border-top:1px dashed var(--line);padding-top:.7rem;max-height:7.5rem;overflow:auto}
+.fool-log div{animation:fade .4s}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}}

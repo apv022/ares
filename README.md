@@ -6,6 +6,24 @@ Ares is a Sol-native music player and artist-hosted publishing network. An artis
 
 Status: version 0.1.0, the first end-to-end slice. Nothing is released. [TASKS.md](TASKS.md) records what was verified, what was not, and what is next.
 
+## Screenshots
+
+The website is [apv022.github.io/ares](https://apv022.github.io/ares/), built from
+[`site/`](site/) with [muhssg](https://github.com/apv022/muhssg). The artists shown, Glass
+Harbor and Ember Lines, are made up; their tracks are original test tones with generated covers.
+
+<p><img src="site/assets/screens/discover.png" alt="Discover, with search results and the player"></p>
+<p><img src="site/assets/screens/studio.png" alt="Studio, with tracks, credits and rights" width="49%">
+<img src="site/assets/screens/artist-page.png" alt="An artist's public share page" width="49%"></p>
+<p><img src="site/assets/screens/phone-discover.png" alt="Discover on a phone" width="24%">
+<img src="site/assets/screens/phone-following.png" alt="Following on a phone" width="24%">
+<img src="site/assets/screens/phone-library.png" alt="Library on a phone" width="24%">
+<img src="site/assets/screens/phone-artist-page.png" alt="An artist page on a phone" width="24%"></p>
+
+More: [following](site/assets/screens/following.png), [library](site/assets/screens/library.png),
+[track page](site/assets/screens/track-page.png), [settings](site/assets/screens/settings.png),
+[studio on a phone](site/assets/screens/phone-studio.png).
+
 ## What it does
 
 - **Studio (creator mode):** upload audio (Ogg/Opus, MP3, FLAC, WAV, M4A, WebM, checked by content rather than file name), set title, credits and rights per track, add artwork, keep tracks as drafts or mark them published, then publish. Publishing signs one catalog record and serves it, with only the published tracks' media, on a separate read-only listener. Drafts never leave the private side.

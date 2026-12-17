@@ -1,0 +1,31 @@
+<section class="sec" id="fool">
+  <div class="wrap">
+    <div class="sec-head rv"><span class="kicker">Try to fool a listener</span><h2>Only the artist's key can change the music.</h2>
+      <p>This is a small Ares catalog, signed for real in your browser with an Ed25519 key, the way <code>ares publish</code> signs one. Play the artist, or play an index or host that wants to cheat, and watch what a listener's node decides.</p></div>
+    <div class="fool toy rv" data-fool>
+      <div class="fool-acts" role="group" aria-label="Actions">
+        <button type="button" class="artist" data-act="publish"><span class="who">Artist</span>Publish a new track</button>
+        <button type="button" class="bad" data-act="tamper"><span class="who">Index</span>Rename a track on the way</button>
+        <button type="button" class="bad" data-act="swap"><span class="who">Host</span>Swap the audio</button>
+        <button type="button" class="bad" data-act="replay"><span class="who">Index</span>Replay an older catalog</button>
+        <button type="button" class="bad" data-act="fork"><span class="who">Someone</span>Same number, other content</button>
+        <button type="button" data-act="reset"><span class="who">Reset</span>Start over</button>
+      </div>
+      <div class="rec">
+        <div class="rec-head"><span data-o="rhead">Signed catalog · seq 1</span><span data-o="alg">Ed25519</span></div>
+        <pre data-o="rec">Signing…</pre>
+      </div>
+      <div style="display:grid;gap:1rem;align-content:start">
+        <div class="vbadge" data-o="badge" aria-live="polite"><div class="dot" data-o="dot">✓</div><div><b data-o="vt">Plays</b><span data-o="vs">The listener has seq 1 from Glass Harbor.</span></div></div>
+        <ul class="checks" data-o="checks">
+          <li class="ok"><span><b>Signature</b> matches the artist's key</span></li>
+          <li class="ok"><span><b>Sequence</b> is newer than the one it has</span></li>
+          <li class="ok"><span><b>No conflict</b> with a record it has seen</span></li>
+          <li class="ok"><span><b>Audio</b> matches the hash and size in the record</span></li>
+        </ul>
+        <div class="fool-log" data-o="log" aria-live="polite"></div>
+      </div>
+      <p class="toy-note" style="grid-column:1/-1">The same rules as Ares itself: the payload is signed with the prefix <code>ares-record-v1</code>, the highest sequence wins, an equal sequence with different content is a conflict, and media is checked by SHA-256 and size. The keys live only in this page. <noscript>This demo needs JavaScript; the rules it shows are in the Ares README.</noscript></p>
+    </div>
+  </div>
+</section>

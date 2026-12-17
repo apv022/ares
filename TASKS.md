@@ -21,6 +21,10 @@ Not run:
 - **Real Sol daemon:** Sol was exercised through its in-memory SDK (`memsol`) only; installing the app in a running Sol, the UI under `<app>.localhost`, and `sol.onions.host` approval were not tried.
 - **Android and physical devices:** no phone, Tor Browser or Sol Android test. Mobile layout was checked only in a headless browser at phone size.
 
+## Website
+
+- [ ] Turn on the website. `site/` is the project website (muhssg; screenshots in `site/assets/screens/`, also used by README.md) and `.github/workflows/pages.yml` deploys it to https://apv022.github.io/ares/. The owner turns on Settings > Pages > Source: GitHub Actions, then re-runs the Pages workflow. Retake the screenshots when the UI changes.
+
 ## Next work
 
 1. Run the first slice for real: Ares under a running Sol on two machines, publish the media listener through `sol.onions.host`, and play and seek a track from Tor Browser on a phone with no login. Record the result here.

@@ -1,0 +1,20 @@
+# The Ares website, built with muhssg (https://github.com/apv022/muhssg).
+# Build: muhssg build --root site     Preview: muhssg serve --root site
+title: Ares
+baseURL: https://apv022.github.io/ares/
+language: en
+description: Music from the people who made it. Artists host their own tracks and publish a signed catalog; anyone with the link can play and follow, with no account. Independent indexes make catalogs findable without hosting any audio.
+output: dist
+
+favicon:
+  source: favicon.png
+  svg: favicon.svg
+  background: "#000000"
+  themeColor: "#000000"
+
+images:
+  widths: [480, 800, 1200, 1600]
+
+params:
+  repo: https://github.com/apv022/ares
+  branch: master

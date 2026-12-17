@@ -1,0 +1,175 @@
+name: Ares
+short: music from the people who made it
+mark: mark.svg
+footer: A Sol-native music player and artist-hosted publishing network. Your tracks, your key, your node.
+
+nav:
+  - {id: features, label: Features}
+  - {id: screens, label: Screens}
+  - {id: fool, label: Try to fool it}
+  - {id: start, label: Run it}
+  - {id: status, label: Status}
+
+hero:
+  tag: Sol app
+  eyebrow: Go and the Sol SDK, nothing else
+  pre: Music from
+  grad: the people who made it.
+  lede: "Ares is a **music player and an artist-hosted publishing network**. Artists host their own tracks and publish a signed catalog. Anyone with the link can play, seek and follow, with no account, no login and no Sol contact."
+  cta:
+    - {label: Run it, href: "#start", primary: true, icon: terminal}
+    - {label: Source on GitHub, href: "https://github.com/apv022/ares", icon: github}
+  meta:
+    - {icon: key, text: Ed25519-signed catalogs}
+    - {icon: compass, text: Indexes never hold audio}
+    - {icon: offline, text: Save tracks offline}
+  url: "ares · Discover"
+  shot: screens/discover.png
+  alt: Discover in Ares, with search results and the player
+  phone: screens/phone-following.png
+
+marquee:
+  - Discover
+  - Following
+  - Library
+  - Studio
+  - Signed catalogs
+  - Follow a key, not a URL
+  - Plays in Tor Browser
+  - No JavaScript on share pages
+  - Save offline
+  - Run your own index
+  - Ships with no default index
+  - True black
+
+stats:
+  kicker: By the numbers
+  title: Light enough to leave running.
+  lead: "One Go binary whose only module dependency is the Sol SDK. No Node, npm or CDN in the app."
+  items:
+    - {n: 34, label: "Sol actions, each with a CLI command"}
+    - {n: 0, label: "accounts needed to listen or follow"}
+    - {n: 0, label: "indexes it trusts by default; the list ships empty"}
+    - {n: 16, suffix: " MB", label: "for the whole node: player, studio and index"}
+
+features:
+  kicker: What it does
+  title: A record label that lives on your own machine.
+  lead: "Artists publish. Listeners follow keys. Indexes help people find music without ever holding it."
+  items:
+    - icon: music
+      title: Studio for artists
+      text: "Upload audio, checked by content, not by file name. Set credits, rights and artwork, keep drafts private, and publish one signed catalog."
+      list: ["Ogg/Opus, MP3, FLAC, WAV, M4A, WebM", "Drafts never leave the private side", "Up to 200 MB per upload by default"]
+    - icon: globe
+      title: Share links anyone can play
+      text: "An artist page and a page per track, plain HTML with a native audio player. They play in Tor Browser with no JavaScript and no login."
+    - icon: heart
+      title: Follow a key, not an address
+      text: "Following stores the artist's signing key. When the artist moves and publishes a newer record, your follow moves with them."
+    - icon: compass
+      title: Discover across indexes
+      text: "One search box over your own cache and every index you chose. Each result is verified, merged by artist key and playable at once."
+    - icon: offline
+      title: Save offline
+      text: "Keep a hash-checked copy of a track that plays while the artist's node is away."
+    - icon: shield
+      title: Nothing to take on trust
+      text: "Every record is verified wherever it arrives. Replays, tampering and conflicts are refused, and a host that serves the wrong bytes is marked bad."
+    - icon: users
+      title: Run your own index
+      text: "Pick your peers, open or allowlist listing, and a deny list. Indexes swap only signed, opt-in records and never store or proxy audio."
+    - icon: gauge
+      title: Bounded by design
+      text: "Onions go through Tor's SOCKS proxy, redirects are never followed, bodies and queues have limits, the cache trims itself at 512 MB, and local or clearnet addresses are refused unless you allow them."
+      wide: true
+
+gallery:
+  kicker: Screens
+  title: True black, green actions, white text.
+  lead: "Two made-up artists, Glass Harbor and Ember Lines, with original test tones and generated covers."
+  url: "ares · "
+  theme: dark
+  items:
+    - {file: screens/discover.png, title: Discover, text: "Search every index you chose; results play at once.", path: Discover}
+    - {file: screens/following.png, title: Following, text: "Artists you follow by key, with their latest catalog.", path: Following}
+    - {file: screens/library.png, title: Library, text: "Saved tracks, some kept offline.", path: Library}
+    - {file: screens/studio.png, title: Studio, text: "Profile, artwork, tracks, credits and rights.", path: Studio}
+    - {file: screens/artist-page.png, title: Artist page, text: "The public share page: plain HTML, native audio, no script.", path: "glass harbor · /"}
+    - {file: screens/track-page.png, title: Track page, text: "One track's link, with its credits and the signed catalog.", path: "glass harbor · /t/first-light"}
+    - {file: screens/settings.png, title: Settings, text: "Mode, Discover indexes and network limits behind the gear.", path: Settings}
+    - {file: screens/phone-discover.png, form: phone, title: Discover on a phone, text: "Search and play with the compact player."}
+    - {file: screens/phone-following.png, form: phone, title: Following on a phone, text: "Every artist you follow."}
+    - {file: screens/phone-library.png, form: phone, title: Library on a phone, text: "Your saved tracks."}
+    - {file: screens/phone-artist-page.png, form: phone, title: Artist page on a phone, text: "What a listener sees from a link."}
+    - {file: screens/phone-studio.png, form: phone, title: Studio on a phone, text: "Publish from anywhere you reach your node."}
+
+toy: true
+
+flow:
+  kicker: How it fits together
+  title: Indexing is not hosting.
+  lead: "An index holds records, not audio. When an index goes down, search keeps working through other indexes and the cache, and playback still comes from the artist."
+  steps:
+    - {title: Upload, text: "The artist adds tracks in Studio or with `ares upload`."}
+    - {title: Sign, text: "Publishing signs one catalog record with the artist's Ed25519 key."}
+    - {title: Serve, text: "A separate read-only listener serves the record and published media only."}
+    - {title: List, text: "Opt-in records go to indexes, which pass them between peers."}
+    - {title: Play, text: "Listeners verify the record and every byte of audio against it."}
+
+quick:
+  kicker: Run it
+  title: Your own node in a minute.
+  lead: "Needs Go at the version in go.mod. To reach or publish onion addresses you need Tor. Under Sol, install it like any Sol app and every command is a Sol action."
+  file: ~/ares
+  copy: |-
+    make build
+    ./ares serve
+    ./ares set --mode creator
+    ./ares upload song.flac --credit "Your Name:composer" --rights "CC BY 4.0" --publish
+    ./ares publish
+  lines:
+    - {k: cmd, t: "make build && ./ares serve"}
+    - {k: ok, t: "Ares 0.1.0 is running (artist key fm5jpunm…)."}
+    - {k: out, t: "Private UI: http://127.0.0.1:8790/login?token=…"}
+    - {k: cmt, t: "in another terminal"}
+    - {k: cmd, t: "./ares set --mode creator"}
+    - {k: cmd, t: "./ares upload song.flac --credit \"Glass Harbor:composer\" --publish"}
+    - {k: cmd, t: "./ares publish"}
+    - {k: out, t: "tracks: 3"}
+  checks:
+    - {b: Loopback only., t: "The private UI answers on 127.0.0.1, and only with the sign-in link's cookie."}
+    - {b: Your key stays home., t: "The browser UI never receives it; `ares keys export` writes a 0600 file."}
+    - {b: Share through Tor., t: "Publish the media listener as an onion, or press Get an onion address from Sol."}
+
+measured:
+  kicker: Trust model
+  title: Who can do what to your music.
+  lead: "Indexes and hosts are untrusted. A result is as trustworthy as the artist key that signed it."
+  head: [Someone tries to, What happens]
+  rows:
+    - ["Change a title on the way", "Refused: the signature no longer matches"]
+    - ["Serve different audio bytes", "Refused, and that host is marked bad for the track"]
+    - ["Hand over an older catalog", "Refused as a replay; the highest sequence wins"]
+    - ["Sign two versions with one sequence", "Refused as a conflict"]
+    - ["Move an artist to another address", "Only the artist's key can say where their music is"]
+    - ["Take an index down", "Search goes on through other indexes and the cache"]
+
+status:
+  kicker: Status
+  title: Version 0.1.0, the first end-to-end slice.
+  lead: "Nothing is released yet. What was verified and what's next are in [TASKS.md](https://github.com/apv022/ares/blob/master/TASKS.md)."
+  done:
+    - {b: Publish and play., t: "Upload, credits, rights, drafts, signed catalogs, share pages with seek."}
+    - {b: Stable identity and follows., t: "Endpoint moves, replays, tampering and offline hosts handled."}
+    - {b: Federated Discover., t: "Two hosts and two indexes in the acceptance test; one index down, search goes on."}
+    - {b: A UI for phones and desktops., t: "Discover, Following, Library, Studio, settings and the player."}
+  todo:
+    - {b: Real Tor and a real Sol., t: "Tests used loopback and Sol's in-memory SDK."}
+    - {b: Verified first play., t: "The first stream plays while the hash check runs; buffer or chunk it."}
+    - {b: A mirror command., t: "Records carry mirrors, but there's no `ares mirror` yet."}
+    - {b: A license., t: "None chosen yet."}
+
+cta:
+  title: Put your music where you are.
+  text: "No label, no platform and no account between you and the people who listen. Your node, your key and a link anyone can open."
