@@ -40,7 +40,7 @@ Not run:
 5. Native `ares mirror` requires the artist’s signed nomination. Controlled HTTP regression covers verification, ranges, route isolation, withdrawal and replay; real onion mirror failover remains to be checked.
 6. Bounded Discover paging lifts the 50-result index limit, with progressive rendering and per-index errors. Tune ranking with a larger real catalog.
 7. `ares set` and `ares profile` need a running node; consider an offline mode for first-time setup.
-8. A one-command disposable demo script (two hosts, two indexes) for manual checks, reusing the e2e setup.
+8. `./scripts/demo.sh --check` passed with two disposable hosts, two indexes, signed discovery and authenticated byte-range playback. This complements, but does not replace, the real-process acceptance test.
 9. Choose a license.
 
 ## Android and desktop release work

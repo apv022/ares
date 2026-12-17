@@ -34,6 +34,10 @@ More: [following](site/assets/screens/following.png), [library](site/assets/scre
 - **Index mode:** run your own Discover index. You choose your peers, your listing policy (open or allowlist) and your deny list. Indexes exchange only signed, opt-in records and never store or proxy audio.
 - **Design:** a responsive workspace with Discover, Following, Library and Studio, a compact phone player, and a customizable accent under Settings → Appearance. The mark is a hollow circle over an inverted V, drawn as a small SVG.
 
+## Try a disposable demo
+
+Run `./scripts/demo.sh` from a source checkout with Go installed to start two fixture artist hosts, two independent indexes and the private player on loopback. No real accounts, Tor, credentials or your Ares data are used. Run `./scripts/demo.sh --check` for an automated discovery and seek smoke test.
+
 ## Authorized mirrors
 
 For catalogs you have permission to redistribute, the artist adds the mirror's onion URL
