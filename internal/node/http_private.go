@@ -1,0 +1,259 @@
+package node
+
+import (
+	"bytes"
+	"crypto/subtle"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/apv022/ares/internal/record"
+	"github.com/apv022/ares/internal/web"
+	"github.com/apv022/sol/sdk/go/sol"
+	"github.com/apv022/sol/ui/kit"
+)
+
+// PrivateOptions says who may use the private handler.
+type PrivateOptions struct {
+	// Sol: require Sol's caller headers to name my own device or agent (Sol-Self).
+	Sol bool
+	// Token: standalone browser access needs a session cookie holding this token, set by
+	// /login?token=. Empty disables the check (only for the admin socket, which is a 0600 file).
+	Token string
+	// Admin enables file-path actions (key export/import) for the CLI. Never set for browsers.
+	Admin bool
+}
+
+const appCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+
+// PrivateHandler is the app: the UI and its API. It must only ever be reachable through Sol
+// (which adds caller headers) or on loopback with the session token, or on the admin socket.
+func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/action/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeErr(w, sol.Errorf("method_not_allowed", "POST"))
+			return
+		}
+		name := strings.TrimPrefix(r.URL.Path, "/api/action/")
+		if a, ok := ActionByName(name); ok && a.Spec.OutputSecret && !opt.Admin {
+			// Secrets never go to a browser: the CLI writes them to a 0600 file instead.
+			writeErr(w, sol.Errorf("forbidden", "export the key with the CLI: ares keys export --out FILE"))
+			return
+		}
+		args, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			writeErr(w, sol.Errorf("bad_request", err.Error()))
+			return
+		}
+		out, err := n.Call(r.Context(), name, args, r.Header.Get("X-Ares-Dry-Run") == "1")
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, out)
+	})
+	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
+		cs := n.CreatorState()
+		if cs.Tracks == nil {
+			cs.Tracks = []*Track{}
+		}
+		cs.Published = nil
+		writeJSON(w, map[string]any{"status": n.Status(), "creator": cs, "links": n.ShareLinks(), "config": n.Config()})
+	})
+	mux.HandleFunc("/api/upload", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeErr(w, sol.Errorf("method_not_allowed", "POST"))
+			return
+		}
+		if err := n.needCreator(); err != nil {
+			writeErr(w, err)
+			return
+		}
+		kind := r.URL.Query().Get("kind")
+		name := r.URL.Query().Get("name")
+		defer r.Body.Close()
+		if kind == "artwork" {
+			m, err := n.UploadArtwork(r.Context(), r.Body, name)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, m)
+			return
+		}
+		t, err := n.UploadAudio(r.Context(), r.Body, name)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, t)
+	})
+	mux.HandleFunc("/api/draft/", func(w http.ResponseWriter, r *http.Request) {
+		// My own media by hash, drafts included: private preview only.
+		hash := "sha256:" + strings.TrimPrefix(r.URL.Path, "/api/draft/")
+		n.mu.Lock()
+		var m *record.Media
+		for _, t := range n.creator.Tracks {
+			if t.Media.Hash == hash {
+				mm := t.Media
+				m = &mm
+			}
+			if t.Artwork != nil && t.Artwork.Hash == hash {
+				m = t.Artwork
+			}
+		}
+		for _, a := range n.creator.ArtPool {
+			if a.Hash == hash {
+				aa := a
+				m = &aa
+			}
+		}
+		n.mu.Unlock()
+		if m == nil {
+			writeErr(w, sol.Errorf("not_found", "not my media"))
+			return
+		}
+		f, size, err := n.blobs.Open(r.Context(), m.Hash)
+		if err != nil {
+			writeErr(w, sol.Errorf("not_found", "media missing"))
+			return
+		}
+		defer f.Close()
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		serveSeeker(w, r, m.Type, size, f)
+	})
+	mux.HandleFunc("/api/play/", func(w http.ResponseWriter, r *http.Request) {
+		a, t, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/play/"), "/")
+		n.ServePlay(w, r, a, t)
+	})
+	mux.HandleFunc("/api/art/", func(w http.ResponseWriter, r *http.Request) {
+		a, h, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/art/"), "/")
+		n.ServeArt(w, r, a, "sha256:"+h)
+	})
+	if opt.Admin {
+		mux.HandleFunc("/api/admin/key_export", func(w http.ResponseWriter, r *http.Request) {
+			var in struct{ Path string }
+			if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil {
+				writeErr(w, sol.Errorf("bad_request", "bad body"))
+				return
+			}
+			out, err := n.ExportKeyTo(in.Path)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, out)
+		})
+		mux.HandleFunc("/api/admin/key_import", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Path  string
+				Force bool
+			}
+			if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil {
+				writeErr(w, sol.Errorf("bad_request", "bad body"))
+				return
+			}
+			out, err := n.ImportKey(in.Path, in.Force)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, out)
+		})
+	}
+	mux.HandleFunc("/kit/", func(w http.ResponseWriter, r *http.Request) {
+		http.StripPrefix("/kit/", http.FileServer(http.FS(kit.FS))).ServeHTTP(w, r)
+	})
+	mux.HandleFunc("/static/", func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/static/")
+		b, err := fs.ReadFile(web.Static, "static/"+name)
+		if err != nil || strings.Contains(name, "..") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(b))
+	})
+	mux.HandleFunc("/favicon.svg", func(w http.ResponseWriter, r *http.Request) {
+		serveStatic(w, r, "favicon.svg", "image/svg+xml")
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		b, _ := fs.ReadFile(web.Static, "static/app.html")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(b)
+	})
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", appCSP)
+		if opt.Sol {
+			if c := sol.CallerOf(r); !c.Self {
+				writeErr(w, sol.Errorf("forbidden", "Ares's private app is only for your own devices"))
+				return
+			}
+		}
+		if opt.Token != "" {
+			if !loopbackHost(r.Host) {
+				writeErr(w, sol.Errorf("forbidden", "bad host"))
+				return
+			}
+			if r.URL.Path == "/login" {
+				tok := r.URL.Query().Get("token")
+				if subtle.ConstantTimeCompare([]byte(tok), []byte(opt.Token)) != 1 {
+					writeErr(w, sol.Errorf("unauthorized", "wrong or expired link: run `ares ui` for a new one"))
+					return
+				}
+				http.SetCookie(w, &http.Cookie{Name: "ares_session", Value: opt.Token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+				http.Redirect(w, r, "/", http.StatusSeeOther)
+				return
+			}
+			ck, err := r.Cookie("ares_session")
+			if err != nil || subtle.ConstantTimeCompare([]byte(ck.Value), []byte(opt.Token)) != 1 {
+				if r.URL.Path == "/favicon.svg" {
+					serveStatic(w, r, "favicon.svg", "image/svg+xml")
+					return
+				}
+				writeErr(w, sol.Errorf("unauthorized", "open the link that `ares ui` prints"))
+				return
+			}
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			// Cross-site requests cannot set this header without a preflight, which is never allowed.
+			if r.Header.Get("X-Ares") != "1" {
+				writeErr(w, sol.Errorf("forbidden", "missing X-Ares header"))
+				return
+			}
+			if o := r.Header.Get("Origin"); o != "" && !sameOrigin(o, r.Host) {
+				writeErr(w, sol.Errorf("forbidden", "cross-origin request"))
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func loopbackHost(hostport string) bool {
+	h, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		h = hostport
+	}
+	return h == "localhost" || record.IsLoopbackHost(h)
+}
+
+func sameOrigin(origin, host string) bool {
+	o := strings.TrimPrefix(strings.TrimPrefix(origin, "http://"), "https://")
+	return o == host
+}

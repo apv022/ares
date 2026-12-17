@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<title>Ares</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/kit/tokens.css">
+<link rel="stylesheet" href="/kit/kit.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="/static/logo.svg" alt="" width="28" height="28"><span>Ares</span></div>
+  <nav class="segmented tabs" id="tabs" aria-label="Sections">
+    <button data-tab="discover" aria-pressed="true">Discover</button>
+    <button data-tab="following">Following</button>
+    <button data-tab="library">Library</button>
+    <button data-tab="studio" hidden>Studio</button>
+  </nav>
+  <button class="icon-btn ghost" id="open-settings" aria-label="Settings" title="Settings">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+  </button>
+</header>
+
+<main id="main">
+  <section id="discover" class="view">
+    <form id="search-form" class="searchbar" role="search">
+      <input type="search" id="q" placeholder="Search artists, tracks, credits" autocomplete="off" maxlength="100" aria-label="Search">
+    </form>
+    <p class="hint" id="discover-hint"></p>
+    <div id="results" class="results"></div>
+    <form id="open-form" class="openlink">
+      <input id="link" placeholder="Paste an Ares link or artist key" autocomplete="off" aria-label="Ares link">
+      <button class="tinted">Open</button>
+    </form>
+    <div id="opened"></div>
+  </section>
+
+  <section id="following" class="view" hidden>
+    <form id="follow-form" class="openlink">
+      <input id="follow-link" placeholder="Follow from a link or artist key" autocomplete="off" aria-label="Follow link">
+      <button class="primary">Follow</button>
+    </form>
+    <div class="row-actions"><button class="plain" id="refresh-all">Check for new music</button></div>
+    <div id="follows"></div>
+  </section>
+
+  <section id="library" class="view" hidden>
+    <div id="library-list"></div>
+  </section>
+
+  <section id="studio" class="view" hidden>
+    <div class="card pad">
+      <h2>Profile</h2>
+      <label>Artist name<input id="p-name" maxlength="100"></label>
+      <label>Bio<textarea id="p-bio" maxlength="2000" rows="3"></textarea></label>
+      <label>Endpoints <small>(onion address of your media listener, one per line)</small><textarea id="p-endpoints" rows="2" placeholder="http://….onion"></textarea></label>
+      <div class="art-row"><div class="art big" id="p-art-view"></div><label class="btn plain file">Choose artwork<input type="file" id="p-art" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label></div>
+      <label class="switch"><input type="checkbox" role="switch" id="p-discoverable"> Let indexes list this catalog in Discover</label>
+      <div class="row-actions"><button class="tinted" id="p-save">Save profile</button><button class="plain" id="p-onion">Get an onion address from Sol</button></div>
+    </div>
+    <div class="card pad">
+      <div class="headrow"><h2>Tracks</h2><label class="btn tinted file">Upload audio<input type="file" id="upload" accept="audio/*,.mp3,.ogg,.opus,.flac,.wav,.m4a,.webm" hidden multiple></label></div>
+      <p class="hint">Uploads start as drafts. Only tracks marked published, and only after you press Publish, are public.</p>
+      <div id="tracks"></div>
+    </div>
+    <div class="card pad">
+      <h2>Publish</h2>
+      <p class="hint" id="pub-state"></p>
+      <div class="row-actions"><button class="primary large" id="publish">Publish catalog</button></div>
+      <div id="links"></div>
+      <details class="danger-zone"><summary>Withdraw</summary>
+        <p class="hint">Delisting asks indexes to stop listing you; your link keeps working. Withdrawing everything stops serving your catalog and tells followers.</p>
+        <div class="row-actions"><button class="danger" id="w-discovery">Delist from Discover</button><button class="danger primary" id="w-all">Withdraw everything</button></div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<dialog id="settings" class="sheet">
+  <form method="dialog" class="sheet-head"><h2>Settings</h2><button class="plain">Done</button></form>
+  <div class="sheet-body">
+    <h3>Mode</h3>
+    <div class="segmented" id="mode">
+      <button data-mode="listener">Listener</button><button data-mode="creator">Creator</button><button data-mode="index">Index</button><button data-mode="both">Both</button>
+    </div>
+    <p class="hint">Creator hosts your music. Index runs a Discover index. Both does both. Listening works in every mode.</p>
+    <h3>Discover</h3>
+    <label class="switch"><input type="checkbox" role="switch" id="s-discovery"> Use indexes for Discover</label>
+    <p class="hint">Indexes only help you find artists; your player checks every record's signature, and audio always comes from the artist. Results from an index are as trustworthy as the artist key they are signed with, never the index itself.</p>
+    <div id="s-indexes"></div>
+    <form id="s-index-add" class="openlink"><input id="s-index-url" placeholder="Add an index by its onion link" autocomplete="off" aria-label="Index link"><button class="tinted">Add</button></form>
+    <div class="row-actions"><button class="plain" id="s-index-none">Remove all indexes</button><button class="plain" id="s-index-defaults">Restore defaults</button></div>
+    <details><summary>Network</summary>
+      <label>Tor SOCKS proxy<input id="s-tor" placeholder="socks5h://127.0.0.1:9050"></label>
+      <label class="switch"><input type="checkbox" role="switch" id="s-local"> Allow local network addresses (testing only)</label>
+      <label class="switch"><input type="checkbox" role="switch" id="s-clearnet"> Allow clearnet addresses</label>
+      <label>Cache size (MB)<input id="s-cache" type="number" min="16"></label>
+      <div class="row-actions"><button class="tinted" id="s-net-save">Save</button></div>
+    </details>
+    <details id="operator" hidden><summary>Index operator</summary>
+      <p class="hint" id="o-info"></p>
+      <label>Index name<input id="o-name" maxlength="100"></label>
+      <div class="segmented" id="o-policy"><button data-policy="open">Anyone can submit</button><button data-policy="allowlist">Allowed artists only</button></div>
+      <label>Allow or deny an artist key<input id="o-key" placeholder="artist key"></label>
+      <div class="row-actions"><button class="tinted" id="o-allow">Allow</button><button class="danger" id="o-deny">Deny</button><button class="plain" id="o-save">Save name</button></div>
+      <h4>Sync peers</h4>
+      <div id="o-peers"></div>
+      <form id="o-peer-add" class="openlink"><input id="o-peer-url" placeholder="Peer index link" autocomplete="off" aria-label="Peer link"><button class="tinted">Add peer</button></form>
+      <div class="row-actions"><button class="plain" id="o-sync">Sync now</button></div>
+    </details>
+    <p class="hint mono" id="s-artist"></p>
+  </div>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<footer class="player" id="player" hidden>
+  <button class="icon-btn primary" id="pp" aria-label="Play">
+    <svg id="pp-play" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+    <svg id="pp-pause" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true" hidden><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+  </button>
+  <div class="now"><div class="now-title" id="now-title"></div><div class="now-sub" id="now-sub"></div></div>
+  <span class="time" id="t-cur">0:00</span>
+  <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek">
+  <span class="time" id="t-dur">0:00</span>
+  <audio id="audio" preload="metadata"></audio>
+</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -2,17 +2,115 @@
 
 **Music from the people who made it.**
 
-Ares is a planned Sol-native music app. Artists host their tracks, listeners open a link and play, and independently operated indexes make opt-in catalogs discoverable. No central account, no Sol contact requirement, no compulsory directory. Noise Machine is for making music; Ares is for listening and sharing.
+Ares is a Sol-native music player and artist-hosted publishing network. An artist hosts their own tracks, adds credits, rights and artwork, and publishes a signed catalog. Anyone with the link can play, seek and follow from another device: no account, no login, no Sol contact. Independent index nodes make opt-in catalogs findable in Discover; none of them is required, and none of them hosts audio. Noise Machine is for making music; Ares is for listening and sharing.
 
-## Product
+Status: version 0.1.0, the first end-to-end slice. Nothing is released. [TASKS.md](TASKS.md) records what was verified, what was not, and what is next.
 
-- **Discover:** search once, then play or follow. Results merge by the artist's signing key.
-- **Following and Library:** keep the artist relationship separate from Sol People and any particular host.
-- **Network settings:** add/remove indexes, run your own creator or index node, use only your own indexes, or disable discovery and use direct links.
-- **Visual design:** true black, green controls and active states, white text, mobile-first player.
+## What it does
 
-## First working slice
+- **Studio (creator mode):** upload audio (Ogg/Opus, MP3, FLAC, WAV, M4A, WebM, checked by content rather than file name), set title, credits and rights per track, add artwork, keep tracks as drafts or mark them published, then publish. Publishing signs one catalog record and serves it, with only the published tracks' media, on a separate read-only listener. Drafts never leave the private side.
+- **Share links:** `http://<onion>/` (the artist page) and `http://<onion>/t/<track>` (one track). Both are plain HTML with a native audio player, so they play in Tor Browser with no JavaScript and no login.
+- **Follow:** following stores the artist's signing key, not a URL. When the artist moves to a new address and publishes a newer record, followers pick it up from the old address, an index, or the new link, and keep the follow.
+- **Discover:** one search box. Results come from this device's cache and every index you configured; each is verified, merged by artist key and playable at once.
+- **Library:** saved tracks. "Save offline" keeps a hash-checked copy that plays while the artist is offline.
+- **Index mode:** run your own Discover index. You choose your peers, your listing policy (open or allowlist) and your deny list. Indexes exchange only signed, opt-in records and never store or proxy audio.
+- **Design:** true black, green actions, white text, Discover / Following / Library tabs, a compact player that fits a phone, and operator settings behind the gear. The mark is a hollow circle over an inverted V, drawn as a small SVG.
 
-On a host, upload one original track and publish a signed catalog. From a separate device, open the public onion link in a Tor-capable browser, play and seek without a login, and verify private routes are unreachable. Sol already supports operator-published public onion services; expose a dedicated read-only listener, never the private app/UI/admin port. Start with onion distribution; no Sol core changes assumed.
+## How it fits together
 
-This repository starts with the spec and backlog, not a working release. See [TASKS.md](TASKS.md) for milestones.
+```
+artist host (creator mode)            index node (index mode)              listener
+private UI / CLI ──publish──▶ signed record ──submit──▶ /ares/v1/index ◀──search── Discover
+blobs (drafts + media)                       ▲  peer sync (pull + stream)          │
+read-only media listener ◀───────────────────┼────────── play / follow ────────────┘
+  /ares/v1/catalog, /ares/v1/media/<hash>, /, /t/<track>
+```
+
+- **Records** are canonical JSON signed with Ed25519 under the `ares-record-v1` domain. The artist ID is the base32 public key. A catalog carries its catalog ID, an increasing sequence number, the artist's name, bio, artwork, endpoints and mirrors, whether it may be listed in Discover, and each track's ID, title, credits, rights and media hash, type and size. A withdrawal is its own signed record with scope `all` (unpublish) or `discovery` (delist only; followers keep the catalog). The highest sequence wins; an equal sequence with different content is refused as a conflict.
+- **Verification:** every record is verified wherever it arrives (index, listener, Sol feed). Older records are refused as replays, bad signatures and tampered payloads are refused, and media is checked against the signed hash, size and type. A host that serves different bytes is marked bad and that track is refused from then on.
+- **Indexing is not hosting.** An index holds records, not audio. When an index goes down, search keeps working through other indexes and the local cache, and playback still comes from the artist's own listener.
+
+## Trust model
+
+- Indexes are untrusted. They can only hand you records signed by artist keys. A result is as trustworthy as the artist key that signed it; an index cannot change a title, swap media or move an artist to another address.
+- Fetched catalogs, text and artwork are untrusted data. Text is length-checked and rendered with `textContent` only. Artwork is fully downloaded, hash-checked and content-sniffed before it is shown, and served under a sandboxing CSP. Audio is size- and hash-checked against the record.
+- Following an artist means trusting their key to say where their music is. There is no other trusted party: no central directory, no blockchain, no global consensus.
+- The default index list ships **empty**. Ares does not invent an official index. A distribution can set one with `ARES_DEFAULT_INDEXES` (comma-separated URLs); those entries are marked as defaults, can all be removed, and are never authoritative.
+- Network, queue and disk use are bounded: onions go through Tor's SOCKS proxy, local and clearnet addresses are refused unless you allow them, redirects are never followed, response bodies have size limits, index submissions are rate limited, the media cache is capped (512 MB by default, least recently used trimmed first), uploads are capped (200 MB by default), and Discover, peers and streams have fixed limits.
+
+## Run it
+
+You need **Go** at the version in `go.mod`; the only module dependency is the Sol SDK (`github.com/apv022/sol` v0.3.2). To reach or publish onion addresses you need **Tor**. `ffmpeg` is used only to regenerate the test fixtures. There is no Node, npm or CDN in the app.
+
+```sh
+make build          # builds ./ares
+make check          # gofmt, go vet (linux, darwin, windows), go test -race (includes the acceptance test)
+```
+
+### Standalone
+
+```sh
+./ares serve                      # keep it running; private UI on 127.0.0.1:8790, prints a sign-in link
+./ares ui                         # (another terminal) prints the sign-in link again
+./ares set --mode creator         # starts the read-only media listener on 127.0.0.1:8791
+```
+
+The private UI answers only on loopback, and only with the session cookie from the sign-in link. Data lives in `$ARES_DIR`, or `~/.local/share/ares` (directory 0700, files 0600). The CLI talks to the running node over `<dir>/admin.sock` (0600).
+
+To publish the media listener as an onion service with your own Tor, add to `torrc`:
+
+```
+HiddenServiceDir /var/lib/tor/ares-media
+HiddenServicePort 80 127.0.0.1:8791
+```
+
+then use the address in `/var/lib/tor/ares-media/hostname` as your endpoint:
+
+```sh
+./ares profile --name "Your Name" --endpoint http://<address>.onion
+./ares upload song.flac --credit "Your Name:composer" --rights "CC BY 4.0" --publish
+./ares publish
+./ares links
+```
+
+For an index node, use `--mode index` (or `both`) and publish `127.0.0.1:8792` the same way. Listening to onion links needs Tor's SOCKS proxy, by default at `127.0.0.1:9050` (`ares set --tor-socks` changes it).
+
+### Under Sol
+
+Install Ares as a Sol app; `app.json` is its manifest and Sol starts `ares serve` with `SOL_APP_LISTEN` set. Sol serves the UI to your own devices only, media goes into Sol blobs, and each published record is appended to your `catalog` feed, so another of your devices that holds the same artist key (`ares keys export` / `ares keys import`) serves the same catalog. Every CLI command has a matching Sol action (`sol do ares.publish`, `sol do ares.search`, and so on).
+
+To publish the media listener, press **Get an onion address from Sol** in Studio or run `ares onion`. Ares asks Sol's own public onion publisher (`sol.onions.host`) to publish its separate read-only listener; Sol asks you to approve, and refuses Sol's and apps' own ports. Ares never exposes Sol, the app port, admin routes, drafts or uploads.
+
+## CLI
+
+Every command takes `--json` for machine-readable output and `--dir` for the data directory. In JSON mode errors are `{"error":{"code":"…","message":"…"}}` with exit code 1 (2 for usage errors). `ares help` lists everything.
+
+```
+ares profile --name N [--bio B] [--endpoint URL]... [--discoverable=true|false] [--artwork FILE]
+ares upload FILE [--title T] [--credit "Name:Role"]... [--rights R] [--publish]
+ares tracks | edit ID ... | delete ID | publish [--dry-run] | links | submit [--index URL]
+ares withdraw [--scope all|discovery] [--reason R]
+ares open LINK | follow LINK|KEY | unfollow KEY | follows | refresh [KEY]
+ares search WORDS | fetch KEY TRACK --out FILE | library | save KEY TRACK [--offline] | unsave KEY TRACK
+ares set [--mode listener|creator|index|both] [--discovery=true|false] [--tor-socks URL] ...
+ares index list | add URL | remove URL|all | defaults
+ares keys show | export --out FILE | import FILE [--force]
+ares config | config export
+ares node info | rules ... | peer add URL | peer remove URL | sync | delist KEY
+```
+
+`ares keys export` writes the signing key to a new 0600 file and refuses to overwrite one; the browser UI never receives the key. `ares config export` never includes keys. `ares fetch` waits for a hash-checked copy before writing anything.
+
+## Public HTTP API (read-only)
+
+Media listener: `GET /ares/v1/catalog` (the signed record, CORS open), `GET /ares/v1/media/<sha256>` (only media named in the served catalog, byte ranges supported), `GET /` and `GET /t/<track>` (HTML pages). Everything else is 404, and anything but GET or HEAD is 405.
+
+Index listener: `GET /ares/v1/index`, `/ares/v1/index/search?q=`, `/ares/v1/index/artist/<key>`, `/ares/v1/index/records?since=&log_id=` (export for peers), `/ares/v1/index/stream` (server-sent events), and `POST /ares/v1/index/submit` (one signed record, rate limited and size limited).
+
+## Fixtures
+
+`fixtures/audio` holds four short tones generated for this repository and `fixtures/art/cover.png` a generated cover, all CC0 (see `fixtures/audio/README.md`). `scripts/make-fixtures.sh` regenerates the audio.
+
+## License
+
+No license has been chosen yet.

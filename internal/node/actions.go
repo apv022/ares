@@ -1,0 +1,722 @@
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/apv022/ares/internal/record"
+	"github.com/apv022/sol/sdk/go/sol"
+)
+
+// Action is one operator or listener action. The same table backs the private API (the UI),
+// the CLI (over the private admin socket) and Sol actions (`sol do ares.*`), so all three can do
+// the same things.
+type Action struct {
+	Spec sol.ActionSpec
+	Fn   func(ctx context.Context, n *Node, c sol.Call) (any, error)
+}
+
+func str() *sol.Schema     { return &sol.Schema{Type: "string"} }
+func boolean() *sol.Schema { return &sol.Schema{Type: "boolean"} }
+func integer() *sol.Schema { return &sol.Schema{Type: "integer"} }
+func strs() *sol.Schema    { return &sol.Schema{Type: "array", Items: str()} }
+func obj(req []string, p map[string]*sol.Schema) *sol.Schema {
+	if p == nil {
+		p = map[string]*sol.Schema{}
+	}
+	return &sol.Schema{Type: "object", Required: req, Properties: p}
+}
+
+func act(name, desc, effect string, in *sol.Schema, fn func(context.Context, *Node, sol.Call) (any, error)) Action {
+	s := sol.ActionSpec{Name: name, Description: desc, Effect: effect, Input: in}
+	if effect == sol.EffectDestructive {
+		s.Approval = sol.ApprovalAgents
+	}
+	return Action{Spec: s, Fn: fn}
+}
+
+func decode(c sol.Call, v any) error {
+	if err := c.Decode(v); err != nil {
+		return sol.Errorf("bad_request", err.Error())
+	}
+	return nil
+}
+
+// Actions is the action table.
+var Actions = []Action{
+	act("ares.status", "Show this node: mode, artist key, what is published, discovery and index settings.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Status(), nil }),
+
+	// Creator.
+	act("ares.profile", "Set the artist profile: name, bio, artwork (a hash from upload), endpoints (onion URLs of the media listener), mirrors and whether indexes may list the catalog (discoverable). Takes effect on the next publish.", sol.EffectWrite,
+		obj(nil, map[string]*sol.Schema{"name": str(), "bio": str(), "artwork": str(), "endpoints": strs(), "mirrors": strs(), "discoverable": boolean()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in ProfileInput
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if err := n.needCreator(); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true, "would_set": in}, nil
+			}
+			return n.SetProfile(in)
+		}),
+	act("ares.tracks", "List my tracks (drafts and published).", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			cs := n.CreatorState()
+			if cs.Tracks == nil {
+				cs.Tracks = []*Track{}
+			}
+			return cs.Tracks, nil
+		}),
+	act("ares.track_add", "Add a draft track from audio already uploaded as a Sol blob (PUT /v1/blobs). The audio is checked; the file name sets the default title.", sol.EffectWrite,
+		obj([]string{"blob"}, map[string]*sol.Schema{"blob": str(), "name": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Blob, Name string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if err := n.needCreator(); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true, "would_add": in.Blob}, nil
+			}
+			return n.AddTrackFromBlob(ctx, in.Blob, in.Name)
+		}),
+	act("ares.track_edit", "Edit a track: title, credits [{name, role}], rights, artwork hash, visibility (draft or published). Takes effect on the next publish.", sol.EffectWrite,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str(), "title": str(), "rights": str(), "artwork": str(),
+			"visibility": {Type: "string", Enum: []json.RawMessage{json.RawMessage(`"draft"`), json.RawMessage(`"published"`)}},
+			"credits":    {Type: "array", Items: obj([]string{"name", "role"}, map[string]*sol.Schema{"name": str(), "role": str()})}}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in TrackInput
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true, "would_edit": in}, nil
+			}
+			return n.UpdateTrack(in)
+		}),
+	act("ares.track_delete", "Delete a track from this device. If it is published it stays public until the next publish.", sol.EffectDestructive,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true, "would_delete": in.ID}, nil
+			}
+			return map[string]any{"deleted": in.ID}, n.DeleteTrack(ctx, in.ID)
+		}),
+	act("ares.publish", "Sign and publish a new catalog from the published tracks and the profile, and send it to the enabled indexes when it is discoverable.", sol.EffectWrite, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			if err := n.needCreator(); err != nil {
+				return nil, err
+			}
+			return n.Publish(ctx, c.DryRun)
+		}),
+	act("ares.withdraw", "Sign a withdrawal. scope all (default) stops serving the catalog and tells followers and indexes; scope discovery only asks indexes to delist it.", sol.EffectDestructive,
+		obj(nil, map[string]*sol.Schema{"scope": {Type: "string", Enum: []json.RawMessage{json.RawMessage(`"all"`), json.RawMessage(`"discovery"`)}}, "reason": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Scope, Reason string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true, "would_withdraw": in.Scope}, nil
+			}
+			return n.Withdraw(ctx, in.Scope, in.Reason)
+		}),
+	act("ares.links", "Show the public links of what is published (the artist page and each track).", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.ShareLinks(), nil }),
+	act("ares.submit", "Send my published record to one index (url) or to every enabled index.", sol.EffectWrite,
+		obj(nil, map[string]*sol.Schema{"url": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ URL string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return n.Submit(ctx, in.URL)
+		}),
+	act("ares.onion", "Ask Sol to publish the media listener (or the index listener) as a public onion service. Sol asks you to approve it.", sol.EffectWrite,
+		obj(nil, map[string]*sol.Schema{"listener": {Type: "string", Enum: []json.RawMessage{json.RawMessage(`"media"`), json.RawMessage(`"index"`)}}}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Listener string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.RequestOnion(ctx, in.Listener, c.DryRun)
+		}),
+
+	// Listening.
+	act("ares.open", "Open an Ares link (an artist page, a track link or an artist key) and show the newest signed catalog. No login and no Sol contact are needed.", sol.EffectRead,
+		obj([]string{"link"}, map[string]*sol.Schema{"link": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Link string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			v, pl, err := n.Resolve(ctx, in.Link)
+			if err != nil {
+				return nil, err
+			}
+			return artistView(n, v, pl.Track), nil
+		}),
+	act("ares.follow", "Follow an artist from a link or an artist key. Follows use the artist's signing key, so they survive endpoint moves.", sol.EffectWrite,
+		obj([]string{"link"}, map[string]*sol.Schema{"link": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Link string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true, "would_follow": in.Link}, nil
+			}
+			return n.FollowLink(ctx, in.Link)
+		}),
+	act("ares.unfollow", "Stop following an artist (by artist key).", sol.EffectWrite,
+		obj([]string{"artist"}, map[string]*sol.Schema{"artist": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Artist string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return map[string]any{"unfollowed": in.Artist}, n.Unfollow(in.Artist)
+		}),
+	act("ares.follows", "List the artists I follow.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			f := n.Follows()
+			if f == nil {
+				f = []FollowView{}
+			}
+			return f, nil
+		}),
+	act("ares.refresh", "Fetch the newest signed catalog for one artist (artist) or for every follow.", sol.EffectRead,
+		obj(nil, map[string]*sol.Schema{"artist": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Artist string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if in.Artist == "" {
+				return n.RefreshFollows(ctx), nil
+			}
+			v, err := n.Refresh(ctx, in.Artist)
+			if err != nil {
+				return nil, err
+			}
+			return artistView(n, v, ""), nil
+		}),
+	act("ares.search", "Search Discover: every enabled index at once, results checked and merged by artist key.", sol.EffectRead,
+		obj([]string{"query"}, map[string]*sol.Schema{"query": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Query string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.Search(ctx, in.Query)
+		}),
+	act("ares.library", "List saved tracks.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Library(), nil }),
+	act("ares.save", "Save a track to the library (artist key and track id); offline also downloads and checks it for offline play.", sol.EffectWrite,
+		obj([]string{"artist", "track"}, map[string]*sol.Schema{"artist": str(), "track": str(), "offline": boolean()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				Artist, Track string
+				Offline       bool
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			it, err := n.SaveTrack(in.Artist, in.Track)
+			if err != nil || !in.Offline {
+				return it, err
+			}
+			res, err := n.SaveOffline(ctx, in.Artist, in.Track)
+			return map[string]any{"saved": it, "offline": res}, err
+		}),
+	act("ares.unsave", "Remove a track from the library.", sol.EffectWrite,
+		obj([]string{"artist", "track"}, map[string]*sol.Schema{"artist": str(), "track": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Artist, Track string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return map[string]any{"removed": in.Track}, n.RemoveTrack(in.Artist, in.Track)
+		}),
+
+	// Settings.
+	act("ares.config", "Show settings (no keys or secrets).", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Config(), nil }),
+	act("ares.set", "Change settings: mode (listener, creator, index, both), discovery, tor_socks, allow_local, allow_clearnet, cache_mb, max_upload_mb, media_addr, index_addr.", sol.EffectWrite,
+		obj(nil, map[string]*sol.Schema{"mode": {Type: "string", Enum: []json.RawMessage{json.RawMessage(`"listener"`), json.RawMessage(`"creator"`), json.RawMessage(`"index"`), json.RawMessage(`"both"`)}},
+			"discovery": boolean(), "tor_socks": str(), "allow_local": boolean(), "allow_clearnet": boolean(),
+			"cache_mb": integer(), "max_upload_mb": integer(), "media_addr": str(), "index_addr": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in SettingsInput
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true, "would_set": in}, nil
+			}
+			return n.SetSettings(in)
+		}),
+	act("ares.indexes", "List the indexes Discover searches.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			l := n.Config().Indexes
+			if l == nil {
+				l = []IndexRef{}
+			}
+			return l, nil
+		}),
+	act("ares.index_add", "Add an index for Discover by its link (an onion URL).", sol.EffectWrite,
+		obj([]string{"url"}, map[string]*sol.Schema{"url": str(), "name": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ URL, Name string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return n.AddIndex(in.URL, in.Name)
+		}),
+	act("ares.index_remove", "Remove an index from Discover (url, or all to remove every index, defaults included).", sol.EffectWrite,
+		obj([]string{"url"}, map[string]*sol.Schema{"url": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ URL string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return n.RemoveIndex(in.URL)
+		}),
+	act("ares.index_defaults", "Put back the official default indexes (they are suggestions, not authorities).", sol.EffectWrite, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			if c.DryRun {
+				return map[string]any{"dry_run": true, "defaults": defaultIndexes}, nil
+			}
+			return n.RestoreDefaultIndexes()
+		}),
+	act("ares.config_export", "Export settings, follows and index list as JSON (no keys).", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.ExportConfig(), nil }),
+	act("ares.key_export", "Export the artist signing key. Anyone holding it can publish as you: keep it offline.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.ExportKey(), nil }),
+
+	// Index operator.
+	act("ares.node_info", "Show this node's index: name, counts, rules and peers.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			return map[string]any{"info": n.index.Info(), "rules": n.index.Rules(), "running": n.Config().index()}, nil
+		}),
+	act("ares.node_rules", "Set index rules: name, policy (open or allowlist), allow/unallow and deny/undeny an artist key.", sol.EffectWrite,
+		obj(nil, map[string]*sol.Schema{"name": str(), "policy": {Type: "string", Enum: []json.RawMessage{json.RawMessage(`"open"`), json.RawMessage(`"allowlist"`)}},
+			"allow": str(), "unallow": str(), "deny": str(), "undeny": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in RulesInput
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return n.index.SetRules(in)
+		}),
+	act("ares.node_peer_add", "Sync from another index (its URL). Your listing rules still apply to what it sends.", sol.EffectWrite,
+		obj([]string{"url"}, map[string]*sol.Schema{"url": str(), "name": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ URL, Name string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return n.index.AddPeer(in.URL, in.Name)
+		}),
+	act("ares.node_peer_remove", "Stop syncing from an index.", sol.EffectWrite,
+		obj([]string{"url"}, map[string]*sol.Schema{"url": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ URL string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return map[string]any{"removed": in.URL}, n.index.RemovePeer(in.URL)
+		}),
+	act("ares.node_sync", "Pull from every peer now.", sol.EffectWrite, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return n.SyncPeers(ctx), nil
+		}),
+	act("ares.node_delist", "Remove an artist from this index (operator action).", sol.EffectDestructive,
+		obj([]string{"artist"}, map[string]*sol.Schema{"artist": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Artist string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return map[string]any{"delisted": in.Artist}, n.index.Remove(in.Artist)
+		}),
+}
+
+func init() {
+	for i := range Actions {
+		if Actions[i].Spec.Name == "ares.key_export" {
+			Actions[i].Spec.OutputSecret = true
+			Actions[i].Spec.Approval = sol.ApprovalAlways
+		}
+	}
+}
+
+// ActionByName finds an action in the table.
+func ActionByName(name string) (Action, bool) {
+	for _, a := range Actions {
+		if a.Spec.Name == name {
+			return a, true
+		}
+	}
+	return Action{}, false
+}
+
+// Call runs an action by name (the private API and the admin socket).
+func (n *Node) Call(ctx context.Context, name string, args json.RawMessage, dryRun bool) (any, error) {
+	a, ok := ActionByName(name)
+	if !ok {
+		return nil, sol.Errorf("not_found", "no such action "+name)
+	}
+	if len(args) == 0 {
+		args = json.RawMessage(`{}`)
+	}
+	if err := a.Spec.Input.Validate(args); err != nil {
+		return nil, err
+	}
+	return a.Fn(ctx, n, sol.Call{Caller: sol.Caller{Self: true}, Args: args, DryRun: dryRun})
+}
+
+// Manifest builds the Sol app manifest from the action table.
+func Manifest(version string) *sol.Manifest {
+	m := &sol.Manifest{ID: "ares", Name: "Ares", Version: version,
+		Description: "Music you host yourself: publish signed catalogs, play and follow artists, and Discover through independent indexes.",
+		Exec:        "ares", UI: "/", Icon: "icon.svg", Scopes: []string{"feeds", "blobs", "actions"}, RunsOn: []string{"any"}}
+	for _, a := range Actions {
+		m.Actions = append(m.Actions, a.Spec)
+	}
+	for i := range m.Actions {
+		if m.Actions[i].Name == "ares.key_export" {
+			m.Actions[i].OutputSecret = true
+			m.Actions[i].Approval = sol.ApprovalAlways
+		}
+	}
+	return m
+}
+
+func (n *Node) needCreator() error {
+	if !n.Config().creator() {
+		return sol.Errorf("bad_request", "this node is not in creator mode (ares set --mode creator or both)")
+	}
+	return nil
+}
+
+// artistView is a catalog prepared for the UI and CLI.
+func artistView(n *Node, v *record.Verified, track string) map[string]any {
+	out := map[string]any{"artist": v.Artist, "seq": v.Seq, "type": v.Type, "track": track}
+	n.mu.Lock()
+	_, following := n.follows[v.Artist]
+	n.mu.Unlock()
+	out["following"] = following
+	if v.Catalog != nil {
+		out["catalog"] = v.Catalog
+	} else {
+		out["withdrawal"] = v.Withdrawal
+	}
+	return out
+}
+
+// SettingsInput changes settings.
+type SettingsInput struct {
+	Mode          *string `json:"mode,omitempty"`
+	Discovery     *bool   `json:"discovery,omitempty"`
+	TorSOCKS      *string `json:"tor_socks,omitempty"`
+	AllowLocal    *bool   `json:"allow_local,omitempty"`
+	AllowClearnet *bool   `json:"allow_clearnet,omitempty"`
+	CacheMB       *int    `json:"cache_mb,omitempty"`
+	MaxUploadMB   *int    `json:"max_upload_mb,omitempty"`
+	MediaAddr     *string `json:"media_addr,omitempty"`
+	IndexAddr     *string `json:"index_addr,omitempty"`
+}
+
+// SetSettings changes settings. Listener changes apply through the listener manager.
+func (n *Node) SetSettings(in SettingsInput) (map[string]any, error) {
+	n.mu.Lock()
+	c := n.cfg
+	if in.Mode != nil {
+		if !validMode(*in.Mode) {
+			n.mu.Unlock()
+			return nil, sol.Errorf("bad_request", "mode is listener, creator, index or both")
+		}
+		c.Mode = *in.Mode
+	}
+	if in.Discovery != nil {
+		c.Discovery = *in.Discovery
+	}
+	if in.TorSOCKS != nil {
+		if *in.TorSOCKS != "" && !strings.HasPrefix(*in.TorSOCKS, "socks5h://") && !strings.HasPrefix(*in.TorSOCKS, "socks5://") {
+			n.mu.Unlock()
+			return nil, sol.Errorf("bad_request", "tor_socks is socks5h://host:port")
+		}
+		c.TorSOCKS = *in.TorSOCKS
+	}
+	if in.AllowLocal != nil {
+		c.AllowLocal = *in.AllowLocal
+	}
+	if in.AllowClearnet != nil {
+		c.AllowClearnet = *in.AllowClearnet
+	}
+	if in.CacheMB != nil {
+		if *in.CacheMB < 16 || *in.CacheMB > 1<<20 {
+			n.mu.Unlock()
+			return nil, sol.Errorf("bad_request", "cache_mb is 16 to 1048576")
+		}
+		c.CacheMB = *in.CacheMB
+	}
+	if in.MaxUploadMB != nil {
+		if *in.MaxUploadMB < 1 || int64(*in.MaxUploadMB)<<20 > record.MaxMediaBytes {
+			n.mu.Unlock()
+			return nil, sol.Errorf("bad_request", "max_upload_mb is 1 to 512")
+		}
+		c.MaxUploadMB = *in.MaxUploadMB
+	}
+	for _, p := range []struct {
+		in  *string
+		out *string
+	}{{in.MediaAddr, &c.MediaAddr}, {in.IndexAddr, &c.IndexAddr}} {
+		if p.in == nil {
+			continue
+		}
+		if err := checkLoopbackAddr(*p.in); err != nil {
+			n.mu.Unlock()
+			return nil, err
+		}
+		*p.out = *p.in
+	}
+	n.cfg = c
+	err := n.saveConfig()
+	n.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	n.index.mu.Lock()
+	n.index.notifyPeersLocked()
+	n.index.mu.Unlock()
+	if n.onConfig != nil {
+		n.onConfig()
+	}
+	return map[string]any{"config": n.Config()}, nil
+}
+
+// checkLoopbackAddr refuses a public listener address that is not loopback: Sol (or Tor)
+// publishes it as an onion; Ares never listens on a public interface itself.
+func checkLoopbackAddr(a string) error {
+	host, port, ok := strings.Cut(a, ":")
+	if !ok || port == "" || !record.IsLoopbackHost(host) {
+		return sol.Errorf("bad_request", "listener addresses are loopback host:port (127.0.0.1:8791)")
+	}
+	return nil
+}
+
+// AddIndex adds an index for Discover.
+func (n *Node) AddIndex(u, name string) ([]IndexRef, error) {
+	nu, err := normalizeIndexURL(u)
+	if err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	if name != "" {
+		if err := record.ValidateText("name", name, 1, 60, false); err != nil {
+			return nil, sol.Errorf("bad_request", err.Error())
+		}
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, ix := range n.cfg.Indexes {
+		if ix.URL == nu {
+			return append([]IndexRef(nil), n.cfg.Indexes...), nil
+		}
+	}
+	if len(n.cfg.Indexes) >= 20 {
+		return nil, sol.Errorf("bad_request", "at most 20 indexes")
+	}
+	n.cfg.Indexes = append(n.cfg.Indexes, IndexRef{URL: nu, Name: name})
+	return append([]IndexRef(nil), n.cfg.Indexes...), n.saveConfig()
+}
+
+// RemoveIndex removes one index, or every index with "all".
+func (n *Node) RemoveIndex(u string) ([]IndexRef, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if u == "all" {
+		n.cfg.Indexes = []IndexRef{}
+		return n.cfg.Indexes, n.saveConfig()
+	}
+	nu, _ := normalizeIndexURL(u)
+	out := []IndexRef{}
+	found := false
+	for _, ix := range n.cfg.Indexes {
+		if ix.URL == nu || ix.URL == u {
+			found = true
+			continue
+		}
+		out = append(out, ix)
+	}
+	if !found {
+		return nil, sol.Errorf("not_found", "no such index")
+	}
+	n.cfg.Indexes = out
+	return out, n.saveConfig()
+}
+
+// RestoreDefaultIndexes adds back the defaults that are missing.
+func (n *Node) RestoreDefaultIndexes() ([]IndexRef, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, d := range defaultIndexes {
+		have := false
+		for _, ix := range n.cfg.Indexes {
+			have = have || ix.URL == d.URL
+		}
+		if !have {
+			n.cfg.Indexes = append(n.cfg.Indexes, d)
+		}
+	}
+	return append([]IndexRef{}, n.cfg.Indexes...), n.saveConfig()
+}
+
+// Status summarises the node.
+func (n *Node) Status() map[string]any {
+	cfg := n.Config()
+	v := n.Served()
+	st := map[string]any{"mode": cfg.Mode, "artist": n.ArtistID(), "discovery": cfg.Discovery,
+		"indexes": len(cfg.Indexes), "sol": n.sol != nil, "media_addr": cfg.MediaAddr, "index_addr": cfg.IndexAddr,
+		"media_listener": cfg.creator(), "index_listener": cfg.index()}
+	n.mu.Lock()
+	st["follows"] = len(n.follows)
+	st["library"] = len(n.library)
+	st["tracks"] = len(n.creator.Tracks)
+	st["name"] = n.creator.Name
+	n.mu.Unlock()
+	if v != nil {
+		pub := map[string]any{"seq": v.Seq, "type": v.Type}
+		if v.Catalog != nil {
+			pub["tracks"] = len(v.Catalog.Tracks)
+			pub["discoverable"] = v.Catalog.Discoverable
+			pub["endpoints"] = v.Catalog.Endpoints
+		}
+		st["published"] = pub
+	}
+	if cfg.index() {
+		st["index"] = n.index.Info()
+	}
+	return st
+}
+
+// ExportConfig returns settings, follows and indexes (no keys).
+func (n *Node) ExportConfig() map[string]any {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var follows []string
+	for a := range n.follows {
+		follows = append(follows, a)
+	}
+	sort.Strings(follows)
+	return map[string]any{"type": "ares-config", "v": 1, "config": n.cfg, "follows": follows,
+		"index_rules": n.index.Rules()}
+}
+
+// ExportKey returns the artist key file contents. Callers must treat the result as a secret.
+func (n *Node) ExportKey() map[string]any {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	b, _ := os.ReadFile(n.keyPath())
+	var kf keyFile
+	_ = json.Unmarshal(b, &kf)
+	return map[string]any{"type": kf.Type, "v": kf.V, "artist": kf.Artist, "seed": kf.Seed}
+}
+
+// ExportKeyTo writes the artist key to a new file (0600), refusing to overwrite.
+func (n *Node) ExportKeyTo(path string) (map[string]any, error) {
+	if path == "" {
+		return nil, sol.Errorf("bad_request", "give a file path")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	n.mu.Lock()
+	k := n.key
+	n.mu.Unlock()
+	if err := n.writeKey(abs, k, true); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, sol.Errorf("conflict", "that file exists; Ares never overwrites a key file")
+		}
+		return nil, err
+	}
+	return map[string]any{"artist": k.ID(), "path": abs, "mode": "0600"}, nil
+}
+
+// ImportKey replaces the artist key from a key file. Refused once something is published
+// unless force is set, because followers follow the old key.
+func (n *Node) ImportKey(path string, force bool) (map[string]any, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	k, err := parseKeyFile(b)
+	if err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.creator.Published) > 0 && k.ID() != n.key.ID() && !force {
+		return nil, sol.Errorf("conflict", "you already published with another key; followers follow that key (pass --force to replace it)")
+	}
+	if err := n.writeKey(n.keyPath(), k, false); err != nil {
+		return nil, err
+	}
+	if k.ID() != n.key.ID() {
+		n.creator.Published, n.creator.Seq, n.creator.Listed = nil, 0, false
+		n.hosted = nil
+		_ = n.saveCreator()
+	}
+	n.key = k
+	return map[string]any{"artist": k.ID()}, nil
+}

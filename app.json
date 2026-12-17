@@ -1,0 +1,578 @@
+{
+  "id": "ares",
+  "name": "Ares",
+  "version": "0.1.0",
+  "description": "Music you host yourself: publish signed catalogs, play and follow artists, and Discover through independent indexes.",
+  "exec": "ares",
+  "ui": "/",
+  "icon": "icon.svg",
+  "scopes": [
+    "feeds",
+    "blobs",
+    "actions"
+  ],
+  "runs_on": [
+    "any"
+  ],
+  "actions": [
+    {
+      "name": "ares.status",
+      "description": "Show this node: mode, artist key, what is published, discovery and index settings.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.profile",
+      "description": "Set the artist profile: name, bio, artwork (a hash from upload), endpoints (onion URLs of the media listener), mirrors and whether indexes may list the catalog (discoverable). Takes effect on the next publish.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "artwork": {
+            "type": "string"
+          },
+          "bio": {
+            "type": "string"
+          },
+          "discoverable": {
+            "type": "boolean"
+          },
+          "endpoints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mirrors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.tracks",
+      "description": "List my tracks (drafts and published).",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.track_add",
+      "description": "Add a draft track from audio already uploaded as a Sol blob (PUT /v1/blobs). The audio is checked; the file name sets the default title.",
+      "input": {
+        "type": "object",
+        "required": [
+          "blob"
+        ],
+        "properties": {
+          "blob": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.track_edit",
+      "description": "Edit a track: title, credits [{name, role}], rights, artwork hash, visibility (draft or published). Takes effect on the next publish.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "artwork": {
+            "type": "string"
+          },
+          "credits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "role"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "rights": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published"
+            ]
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.track_delete",
+      "description": "Delete a track from this device. If it is published it stays public until the next publish.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "destructive",
+      "approval": "agents"
+    },
+    {
+      "name": "ares.publish",
+      "description": "Sign and publish a new catalog from the published tracks and the profile, and send it to the enabled indexes when it is discoverable.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.withdraw",
+      "description": "Sign a withdrawal. scope all (default) stops serving the catalog and tells followers and indexes; scope discovery only asks indexes to delist it.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "discovery"
+            ]
+          }
+        }
+      },
+      "effect": "destructive",
+      "approval": "agents"
+    },
+    {
+      "name": "ares.links",
+      "description": "Show the public links of what is published (the artist page and each track).",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.submit",
+      "description": "Send my published record to one index (url) or to every enabled index.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.onion",
+      "description": "Ask Sol to publish the media listener (or the index listener) as a public onion service. Sol asks you to approve it.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "listener": {
+            "type": "string",
+            "enum": [
+              "media",
+              "index"
+            ]
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.open",
+      "description": "Open an Ares link (an artist page, a track link or an artist key) and show the newest signed catalog. No login and no Sol contact are needed.",
+      "input": {
+        "type": "object",
+        "required": [
+          "link"
+        ],
+        "properties": {
+          "link": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.follow",
+      "description": "Follow an artist from a link or an artist key. Follows use the artist's signing key, so they survive endpoint moves.",
+      "input": {
+        "type": "object",
+        "required": [
+          "link"
+        ],
+        "properties": {
+          "link": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.unfollow",
+      "description": "Stop following an artist (by artist key).",
+      "input": {
+        "type": "object",
+        "required": [
+          "artist"
+        ],
+        "properties": {
+          "artist": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.follows",
+      "description": "List the artists I follow.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.refresh",
+      "description": "Fetch the newest signed catalog for one artist (artist) or for every follow.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "artist": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.search",
+      "description": "Search Discover: every enabled index at once, results checked and merged by artist key.",
+      "input": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.library",
+      "description": "List saved tracks.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.save",
+      "description": "Save a track to the library (artist key and track id); offline also downloads and checks it for offline play.",
+      "input": {
+        "type": "object",
+        "required": [
+          "artist",
+          "track"
+        ],
+        "properties": {
+          "artist": {
+            "type": "string"
+          },
+          "offline": {
+            "type": "boolean"
+          },
+          "track": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.unsave",
+      "description": "Remove a track from the library.",
+      "input": {
+        "type": "object",
+        "required": [
+          "artist",
+          "track"
+        ],
+        "properties": {
+          "artist": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.config",
+      "description": "Show settings (no keys or secrets).",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.set",
+      "description": "Change settings: mode (listener, creator, index, both), discovery, tor_socks, allow_local, allow_clearnet, cache_mb, max_upload_mb, media_addr, index_addr.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "allow_clearnet": {
+            "type": "boolean"
+          },
+          "allow_local": {
+            "type": "boolean"
+          },
+          "cache_mb": {
+            "type": "integer"
+          },
+          "discovery": {
+            "type": "boolean"
+          },
+          "index_addr": {
+            "type": "string"
+          },
+          "max_upload_mb": {
+            "type": "integer"
+          },
+          "media_addr": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "listener",
+              "creator",
+              "index",
+              "both"
+            ]
+          },
+          "tor_socks": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.indexes",
+      "description": "List the indexes Discover searches.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.index_add",
+      "description": "Add an index for Discover by its link (an onion URL).",
+      "input": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.index_remove",
+      "description": "Remove an index from Discover (url, or all to remove every index, defaults included).",
+      "input": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.index_defaults",
+      "description": "Put back the official default indexes (they are suggestions, not authorities).",
+      "input": {
+        "type": "object"
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.config_export",
+      "description": "Export settings, follows and index list as JSON (no keys).",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.key_export",
+      "description": "Export the artist signing key. Anyone holding it can publish as you: keep it offline.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read",
+      "approval": "always",
+      "output_secret": true
+    },
+    {
+      "name": "ares.node_info",
+      "description": "Show this node's index: name, counts, rules and peers.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.node_rules",
+      "description": "Set index rules: name, policy (open or allowlist), allow/unallow and deny/undeny an artist key.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "allow": {
+            "type": "string"
+          },
+          "deny": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "policy": {
+            "type": "string",
+            "enum": [
+              "open",
+              "allowlist"
+            ]
+          },
+          "unallow": {
+            "type": "string"
+          },
+          "undeny": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.node_peer_add",
+      "description": "Sync from another index (its URL). Your listing rules still apply to what it sends.",
+      "input": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.node_peer_remove",
+      "description": "Stop syncing from an index.",
+      "input": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.node_sync",
+      "description": "Pull from every peer now.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.node_delist",
+      "description": "Remove an artist from this index (operator action).",
+      "input": {
+        "type": "object",
+        "required": [
+          "artist"
+        ],
+        "properties": {
+          "artist": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "destructive",
+      "approval": "agents"
+    }
+  ]
+}
