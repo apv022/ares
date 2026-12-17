@@ -1,0 +1,107 @@
+name: Signed Android release
+on:
+  push:
+    branches: [master]
+    paths: ['android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-release.yml', 'install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ares-android-release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'apv022/ares' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          last=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName' | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | sort -V | tail -1) || {
+            # Verify the API is reachable; absence of a compatible tag is valid.
+            gh release list --repo "$GITHUB_REPOSITORY" --limit 1 >/dev/null
+            last=
+          }
+          if [[ -z $last ]]; then version=0.1.0
+          else version="${last#v}"; version="${version%.*}.$(( ${version##*.} + 1 ))"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+      - run: make check
+      - run: android/build.sh "$VERSION" build/ares-unsigned.apk
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+      - run: scripts/build-desktop-release.sh "$VERSION"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'build/ares-*.tar.gz'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-ares-apk
+          path: |
+            build/ares-unsigned.apk
+            build/ares-*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+  sign:
+    needs: build
+    if: github.repository == 'apv022/ares' && github.ref == 'refs/heads/master'
+      && vars.ARES_ANDROID_RELEASE_ENABLED == '1'
+    environment: android-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-ares-apk
+          path: build
+      - run: sdkmanager 'build-tools;35.0.0'
+      - name: Sign and verify the Ares APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ARES_ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ARES_ANDROID_KEYSTORE_PASSWORD }}
+          CERT_SHA256: ${{ vars.ARES_ANDROID_CERT_SHA256 }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_B64:?Missing dedicated Ares Android keystore}" "${KS_PASS:?Missing keystore password}" "${CERT_SHA256:?Missing certificate digest pin}"
+          umask 077
+          ks=$(mktemp "$RUNNER_TEMP/ares-keystore.XXXXXXXX")
+          trap 'rm -f "$ks"' EXIT
+          printf %s "$KEYSTORE_B64" | base64 -d > "$ks"
+          unset KEYSTORE_B64
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" sign --ks "$ks" --ks-key-alias ares --ks-pass env:KS_PASS --out build/ares.apk build/ares-unsigned.apk
+          "$BT/apksigner" verify --verbose --print-certs build/ares.apk > build/signature.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: $CERT_SHA256" build/signature.txt
+          "$BT/zipalign" -c -P 16 4 build/ares.apk
+          [[ "$("$BT/aapt2" dump badging build/ares.apk | sed -n '1p')" == "package: name='io.solarae.ares'"*"versionName='$VERSION'"* ]]
+          (cd build && sha256sum ares.apk ares-*.tar.gz > SHA256SUMS)
+      - name: Publish checked assets from a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          gh release create "$tag" build/ares.apk build/ares-*.tar.gz build/SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Ares $tag" --notes "Signed Android APK and attested Sol desktop bundles for commit $GITHUB_SHA." --draft
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+            --jq '.isDraft and ([.assets[].name] | sort == ["SHA256SUMS","ares-darwin-amd64.tar.gz","ares-darwin-arm64.tar.gz","ares-linux-amd64.tar.gz","ares-linux-arm64.tar.gz","ares.apk"])' | grep -Fx true
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false

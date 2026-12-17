@@ -42,3 +42,10 @@ Not run:
 7. `ares set` and `ares profile` need a running node; consider an offline mode for first-time setup.
 8. A one-command disposable demo script (two hosts, two indexes) for manual checks, reusing the e2e setup.
 9. Choose a license.
+
+## Android and desktop release work
+
+- [x] Embed Ares in Android with a local authenticated UI and optional Sol Mobile approval.
+- [x] Build Android (arm64 and x86_64) and attested native Linux/macOS Sol bundles; add a verified installer and fail-closed installer tests.
+- [ ] Complete emulator and real-device playback, Sol approval, and onion verification. Local APK package, alignment and test signature verified; not a production signature.
+- [ ] Provision Ares-only Android signing secrets in the branch-restricted release environment, enable publishing, and verify the initial release assets and desktop install against it.
