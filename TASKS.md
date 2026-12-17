@@ -36,7 +36,7 @@ Not run:
 ## Next work
 
 1. Run the first slice for real: Ares under a running Sol on two machines, publish the media listener through `sol.onions.host`, and play and seek a track from Tor Browser on a phone with no login. Record the result here.
-2. Larger cold tracks still stream and verify separately. Metadata HEAD no longer starts a full fetch. For a future record version, sign fixed-size chunk digests or a Merkle root with a bounded proof format; verify each chunk before yielding it and cache those same checked bytes. Keep v1 behavior until both verification and seek are tested.
+2. Larger cold tracks still stream and verify separately. Malformed byte-range intervals, totals and declared lengths are rejected before proxying; a controlled HTTP test verifies mirror fallback. This does not authenticate the cold range. Metadata HEAD no longer starts a full fetch. For a future record version, sign fixed-size chunk digests or a Merkle root with a bounded proof format; verify each chunk before yielding it and cache those same checked bytes. Keep v1 behavior until both verification and seek are tested.
 3. Index restart/offline peer regression confirms an ordinary signed discovery withdrawal persists and blocks stale replay; design signed history beyond the latest record per artist separately.
 4. Expand browser verification to cover per-track crop, preserve original, and cancel.
 5. Native `ares mirror` requires the artist’s signed nomination. Controlled HTTP regression covers verification, ranges, route isolation, withdrawal and replay; real onion mirror failover remains to be checked.
@@ -49,5 +49,84 @@ Not run:
 
 - [x] Embed Ares in Android with a local authenticated UI and optional Sol Mobile approval.
 - [x] Build Android (arm64 and x86_64) and attested native Linux/macOS Sol bundles; add a verified installer and fail-closed installer tests.
-- [ ] Complete emulator and real-device playback, Sol approval, and onion verification. Local APK package, alignment and test signature verified; not a production signature.
-- [ ] Provision Ares-only Android signing secrets in the branch-restricted release environment, enable publishing, and verify the initial release assets and desktop install against it.
+- [ ] Complete emulator and real-device playback, Sol approval, and onion verification. Published v0.1.0 APK package, version, checksum, and production certificate were verified; launch and playback remain unverified.
+- [x] Published signed v0.1.0 from the branch-restricted Ares signing environment and verified its release assets.
+- [ ] Verify installation from the published desktop bundles under a real running Sol.
+
+## Sol-first distribution
+
+- [x] Prepared an offline record with the real Sol CLI and a disposable key from four desktop bundles; rejected overwrite and mismatched version.
+- [x] Install the signed v0.1.0 Linux amd64 desktop artifact and update to a locally built v0.1.1 fixture in a disposable real Sol daemon. The daemon's supported TCP test API and fake-Tor transport were used; the disposable publisher key, registered version, and executable were verified. No consumer GitHub login or official channel publication.
+- [ ] Verify the installed child process and app UI on a real host; this runner blocks the Unix sockets used by the Sol app host and Ares CLI. Keep Android APK and channel-signing keys separate.
+
+
+## Player parity priorities
+
+Match the useful [Spotify queue](https://support.spotify.com/us/article/play-queue/) and
+[YouTube Music offline library](https://support.google.com/youtubemusic/answer/6313535?co=GENIE_PLATFORM%3DAndroid)
+workflows without adopting accounts, cloud recommendations or commercial-stream harvesting.
+
+1. **Queue and player:** authenticated Firefox at a narrow 500 px verified queue, play-next, reorder, remove, advancing muted fixture audio and repeat. The queue is session-local; no history or suggestions run by default. Add back, shuffle and opt-in suggestions as separate controls; test physical touch, background audio and no-playback-on-open.
+2. **Offline library:** Firefox verified bookmarks versus explicit host downloads, artist filtering,
+   and title sorting over two signed fixtures. A real FLAC Go race test verified range playback
+   after restarting Ares with the origin down, oversize refusal before networking, and that a
+   truncated cache is not reported or played. The existing cache is evictable, not a pin; an
+   Anchor copy is not a copy on the phone. Add signed album/track metadata and playlists next.
+   Test long playback, interrupted download recovery and physical-device offline behavior separately.
+3. **Discovery without AI:** opt-in Play Next from already saved, still-published Library
+   entries only; explicit queue wins, a different artist is preferred, and up to 50 recent track
+   IDs are kept only in the current browser session while enabled. The reason is shown; Off
+   disables suggestions and clears the recent list. Firefox verified opt-in and Off, artist
+   variety and exclusion of the two just-played fixtures. Add authenticated category metadata
+   and user-controlled likes/follows ranking separately; no unsigned tags or hosted tracking.
+4. **Authorized sources and storage:** start with local licensed/owned files and rights-cleared
+   direct sources. Any future Anchor storage is explicit per device, quota-bound, with no
+   unintended replication and reverified transfers. No public tracker or blanket third-party
+   downloads. No AI or runtime dependency for ordinary playback.
+
+### Private import and album organization
+
+- Studio can add an authorized local audio upload directly to the Library without
+  publishing, downloading, or replacing the saved published variant. The library
+  reference uses the existing authenticated draft playback route and stops being
+  playable when its Studio source is removed. Verified with original FLAC, private
+  byte-range playback, and unauthenticated/public rejection in Go race tests.
+- Edit private album and track-number labels after saving, browse albums grouped
+  by stable artist key, sort tracks by number, and export metadata-only JSON.
+  Same-name albums from different artists are kept separate. Firefox verified
+  editing, grouping and the downloaded JSON, and Go verified persistence, validation
+  and dry-run. No catalog schema or publisher metadata is modified.
+- Native FLAC title, artist, album, and track-number tags are bounded, validated private suggestions.
+  No source bytes, signed records, identity, or existing labels are changed by inspection.
+  Firefox verified showing proposed tags, explicitly choosing the title field, and confirming
+  suggested private album/track labels from a tagged original fixture. Go race tests cover bad UTF-8,
+  controls, oversized/truncated metadata and duplicate fields/blocks.
+- Queue album adds the displayed, artist-key-scoped playable tracks to Up next without starting
+  playback or exceeding the existing 100-entry cap. Firefox verified selecting one of two
+  same-name albums added only that publisher's tracks.
+- Next: persisted playlists, other local tag formats, and truly device-local offline playback.
+
+### Private playlists
+
+- Save an explicit Up next queue of bookmarked tracks as a private host playlist.
+  Stable artist/track IDs preserve order and repetitions. A playlist has 1–100
+  entries and each host has up to 50 playlists. Unavailable or removed entries
+  stay referenced but do not queue; a playlist can be deleted without deleting
+  saved tracks. Verified Go race persistence, dry run, order and removal,
+  plus Firefox saving, clearing the queue, and getting it back from the playlist.
+- Next: playlist editing and direct selection, then opt-in shuffle and physical
+  phone/offline verification. No playlist federation or remote publish.
+
+### Playlist controls and local play history
+
+- Rename, reorder or remove entries in a private playlist. Saving checks its revision,
+  preserves ordering on disk, and rejects stale saves or newly injected references.
+  Firefox verified requeue after rename/reorder and removing a track. Go race tests
+  verified revision conflict, dry-run, ordered subset, and persistence on reopen.
+- Shuffle Up next explicitly without reordering saved playlists. Repeat current
+  track remains separate. Recent-play storage is off by default, capped at 50
+  successful plays in this browser only when enabled, and Off erases it.
+  Firefox exercised shuffle, enabling history, and storage removal on Off.
+- Untouched public master 401b3cb and this source both passed platform vet and
+  internal race checks but cannot pass the process acceptance test here: the
+  runner denies Unix sockets and index-a never starts its admin socket.

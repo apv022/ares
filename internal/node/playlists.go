@@ -1,0 +1,136 @@
+package node
+
+import (
+	"strings"
+
+	"github.com/apv022/ares/internal/record"
+	"github.com/apv022/ares/internal/store"
+	"github.com/apv022/sol/sdk/go/sol"
+)
+
+// PlaylistTrack is a stable reference to a saved Library entry.
+type PlaylistTrack struct {
+	Artist string `json:"artist"`
+	Track  string `json:"track"`
+}
+
+// Playlist is private host state and never part of a catalog.
+type Playlist struct {
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Tracks   []PlaylistTrack `json:"tracks"`
+	Revision uint64          `json:"revision"`
+}
+
+// Playlists returns snapshots of this host's private playlists.
+func (n *Node) Playlists() []Playlist {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := make([]Playlist, len(n.playlists))
+	for i, p := range n.playlists {
+		p.Tracks = append([]PlaylistTrack(nil), p.Tracks...)
+		out[i] = p
+	}
+	return out
+}
+
+// SavePlaylist creates a bounded playlist in queue order, preserving repetitions.
+func (n *Node) SavePlaylist(name string, refs []PlaylistTrack, dry bool) (Playlist, error) {
+	if err := record.ValidateText("playlist name", name, 1, 80, false); err != nil {
+		return Playlist{}, sol.Errorf("bad_request", err.Error())
+	}
+	if len(refs) < 1 || len(refs) > 100 {
+		return Playlist{}, sol.Errorf("bad_request", "a playlist must have 1 to 100 tracks")
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.playlists) >= 50 {
+		return Playlist{}, sol.Errorf("bad_request", "this host allows up to 50 playlists")
+	}
+	saved := make(map[PlaylistTrack]bool, len(n.library))
+	for _, t := range n.library {
+		saved[PlaylistTrack{t.Artist, t.Track}] = true
+	}
+	for _, ref := range refs {
+		if !saved[ref] {
+			return Playlist{}, sol.Errorf("bad_request", "save every queued track to Library before making a playlist")
+		}
+	}
+	p := Playlist{Name: strings.TrimSpace(name), Tracks: append([]PlaylistTrack(nil), refs...)}
+	if dry {
+		return p, nil
+	}
+	p.ID, p.Revision = record.NewTrackID(), 1
+	n.playlists = append(n.playlists, p)
+	if err := store.SaveJSON(n.path("playlists.json"), n.playlists); err != nil {
+		n.playlists = n.playlists[:len(n.playlists)-1]
+		return Playlist{}, err
+	}
+	return p, nil
+}
+
+// EditPlaylist renames, removes or reorders existing entries atomically.
+func (n *Node) EditPlaylist(id string, rev uint64, name string, refs []PlaylistTrack, dry bool) (Playlist, error) {
+	if err := record.ValidateText("playlist name", name, 1, 80, false); err != nil {
+		return Playlist{}, sol.Errorf("bad_request", err.Error())
+	}
+	if len(refs) > 100 {
+		return Playlist{}, sol.Errorf("bad_request", "at most 100 tracks")
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for i, old := range n.playlists {
+		if old.ID != id {
+			continue
+		}
+		if old.Revision != rev || rev >= 1<<53-1 {
+			return Playlist{}, sol.Errorf("conflict", "playlist changed; reopen it before editing")
+		}
+		counts := make(map[PlaylistTrack]int, len(old.Tracks))
+		for _, t := range old.Tracks {
+			counts[t]++
+		}
+		for _, t := range refs {
+			if counts[t] == 0 {
+				return Playlist{}, sol.Errorf("bad_request", "editing cannot add or duplicate tracks")
+			}
+			counts[t]--
+		}
+		next := old
+		next.Name = strings.TrimSpace(name)
+		next.Tracks = append([]PlaylistTrack{}, refs...)
+		next.Revision++
+		if dry {
+			return next, nil
+		}
+		n.playlists[i] = next
+		if err := store.SaveJSON(n.path("playlists.json"), n.playlists); err != nil {
+			n.playlists[i] = old
+			return Playlist{}, err
+		}
+		return next, nil
+	}
+	return Playlist{}, sol.Errorf("not_found", "no such playlist")
+}
+
+// RemovePlaylist removes only the playlist, not any library entry or media.
+func (n *Node) RemovePlaylist(id string, dry bool) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for i, p := range n.playlists {
+		if p.ID != id {
+			continue
+		}
+		if dry {
+			return nil
+		}
+		next := append([]Playlist(nil), n.playlists[:i]...)
+		next = append(next, n.playlists[i+1:]...)
+		if err := store.SaveJSON(n.path("playlists.json"), next); err != nil {
+			return err
+		}
+		n.playlists = next
+		return nil
+	}
+	return sol.Errorf("not_found", "no such playlist")
+}

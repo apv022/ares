@@ -53,17 +53,18 @@ type Node struct {
 	blobs store.Blobs
 	cache store.Disk // verified copies of other artists' media and artwork
 
-	mu       sync.Mutex
-	cfg      Config
-	key      *record.Key
-	creator  Creator
-	follows  map[string]*Follow
-	library  []LibraryItem
-	records  map[string]*cachedRecord
-	bad      map[string]time.Time // media hashes that failed verification
-	hosted   *record.Verified     // newest catalog of mine seen on my Sol feed (another device published)
-	index    *Index
-	fetching map[string]chan struct{}
+	mu        sync.Mutex
+	cfg       Config
+	key       *record.Key
+	creator   Creator
+	follows   map[string]*Follow
+	library   []LibraryItem
+	playlists []Playlist
+	records   map[string]*cachedRecord
+	bad       map[string]time.Time // media hashes that failed verification
+	hosted    *record.Verified     // newest catalog of mine seen on my Sol feed (another device published)
+	index     *Index
+	fetching  map[string]chan struct{}
 
 	client   *http.Client
 	stopping context.CancelFunc
@@ -114,7 +115,7 @@ func Open(opts Options) (*Node, error) {
 		return nil, err
 	}
 	for name, v := range map[string]any{"creator.json": &n.creator, "follows.json": &n.follows,
-		"library.json": &n.library, "cache/records.json": &n.records} {
+		"library.json": &n.library, "playlists.json": &n.playlists, "cache/records.json": &n.records} {
 		if err := store.LoadJSON(n.path(name), v); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}

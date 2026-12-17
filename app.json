@@ -320,6 +320,152 @@
       "effect": "read"
     },
     {
+      "name": "ares.playlists",
+      "description": "List this host's private playlists.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.playlist_save",
+      "description": "Save an ordered queue of Library tracks as a private playlist.",
+      "input": {
+        "type": "object",
+        "required": [
+          "name",
+          "tracks"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "artist",
+                "track"
+              ],
+              "properties": {
+                "artist": {
+                  "type": "string"
+                },
+                "track": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.playlist_edit",
+      "description": "Rename or reorder/remove existing entries in a private playlist.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id",
+          "revision",
+          "name",
+          "tracks"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "artist",
+                "track"
+              ],
+              "properties": {
+                "artist": {
+                  "type": "string"
+                },
+                "track": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.playlist_remove",
+      "description": "Remove a private playlist without removing its tracks.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.library_import_local",
+      "description": "Add an authorized Studio track to the private Library, without publishing.",
+      "input": {
+        "type": "object",
+        "required": [
+          "track"
+        ],
+        "properties": {
+          "track": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.library_edit",
+      "description": "Edit private album label and track number of a saved track.",
+      "input": {
+        "type": "object",
+        "required": [
+          "artist",
+          "track",
+          "album",
+          "track_number"
+        ],
+        "properties": {
+          "album": {
+            "type": "string"
+          },
+          "artist": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          },
+          "track_number": {
+            "type": "integer"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
       "name": "ares.save",
       "description": "Save a track to the library (artist key and track id); offline also downloads and checks it for offline play.",
       "input": {

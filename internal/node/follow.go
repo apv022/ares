@@ -50,11 +50,14 @@ type Follow struct {
 
 // LibraryItem is a saved track.
 type LibraryItem struct {
-	Artist string    `json:"artist"`
-	Track  string    `json:"track"`
-	Title  string    `json:"title"`
-	Name   string    `json:"name"`
-	Added  time.Time `json:"added"`
+	Artist      string    `json:"artist"`
+	Track       string    `json:"track"`
+	Title       string    `json:"title"`
+	Name        string    `json:"name"`
+	Added       time.Time `json:"added"`
+	Album       string    `json:"album,omitempty"`
+	TrackNumber int       `json:"track_number,omitempty"`
+	LocalImport bool      `json:"local_import,omitempty"`
 }
 
 // ingest verifies raw and keeps it if it is newer than what I know for that artist. It returns
@@ -523,6 +526,9 @@ func (n *Node) SaveTrack(artist, track string) (*LibraryItem, error) {
 	defer n.mu.Unlock()
 	for _, it := range n.library {
 		if it.Artist == artist && it.Track == track {
+			if it.LocalImport {
+				return nil, sol.Errorf("conflict", "remove the private local entry before saving the published variant")
+			}
 			cp := it
 			return &cp, nil
 		}
@@ -533,6 +539,73 @@ func (n *Node) SaveTrack(artist, track string) (*LibraryItem, error) {
 	it := LibraryItem{Artist: artist, Track: track, Title: t.Title, Name: v.Catalog.Name, Added: n.now().UTC()}
 	n.library = append(n.library, it)
 	return &it, n.saveLibrary()
+}
+
+// SaveLocalImport adds a track already stored privately in Studio. It never
+// publishes, fetches media, promotes a draft, or impersonates a remote artist.
+func (n *Node) SaveLocalImport(id string, dry bool) (*LibraryItem, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	t, _ := n.findTrack(id)
+	if t == nil {
+		return nil, sol.Errorf("not_found", "no such local Studio track")
+	}
+	artist := n.key.ID()
+	for _, old := range n.library {
+		if old.Artist == artist && old.Track == id {
+			item := old
+			if !item.LocalImport {
+				return nil, sol.Errorf("conflict", "remove the saved published entry before adding the private local import")
+			}
+			return &item, nil
+		}
+	}
+	if len(n.library) >= 5000 {
+		return nil, sol.Errorf("bad_request", "library is full (5000 tracks)")
+	}
+	it := LibraryItem{Artist: artist, Track: id, Title: t.Title, Name: n.creator.Name, Added: n.now().UTC(), LocalImport: true}
+	if !dry {
+		n.library = append(n.library, it)
+		if err := n.saveLibrary(); err != nil {
+			n.library = n.library[:len(n.library)-1]
+			return nil, err
+		}
+	}
+	return &it, nil
+}
+
+// EditLibraryMetadata updates private labels on one saved artist/track pair.
+// These labels do not change the signed catalog, publisher or playback source.
+func (n *Node) EditLibraryMetadata(artist, track, album string, number int, dry bool) (*LibraryItem, error) {
+	if number < 0 || number > 999 || (album == "" && number != 0) {
+		return nil, sol.Errorf("bad_request", "track number must be between 1 and 999 inside a named album, or left blank")
+	}
+	if err := record.ValidateText("album", album, 0, 120, false); err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	album = strings.TrimSpace(album)
+	if album == "" && number != 0 {
+		return nil, sol.Errorf("bad_request", "name the album before adding a track number")
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for i, old := range n.library {
+		if old.Artist != artist || old.Track != track {
+			continue
+		}
+		updated := old
+		updated.Album, updated.TrackNumber = album, number
+		if dry {
+			return &updated, nil
+		}
+		n.library[i] = updated
+		if err := n.saveLibrary(); err != nil {
+			n.library[i] = old
+			return nil, err
+		}
+		return &updated, nil
+	}
+	return nil, sol.Errorf("not_found", "not in library")
 }
 
 // RemoveTrack removes a library item.
@@ -551,8 +624,10 @@ func (n *Node) RemoveTrack(artist, track string) error {
 // LibraryView is a saved track with whether it is still published.
 type LibraryView struct {
 	LibraryItem
-	Available bool          `json:"available"`
-	Track     *record.Track `json:"track_record,omitempty"`
+	Available      bool          `json:"available"`
+	VerifiedOnHost bool          `json:"verified_on_host"`
+	OwnSource      bool          `json:"own_source"`
+	Track          *record.Track `json:"track_record,omitempty"`
 }
 
 // Library lists saved tracks, newest first.
@@ -563,11 +638,27 @@ func (n *Node) Library() []LibraryView {
 	for i := len(n.library) - 1; i >= 0; i-- {
 		it := n.library[i]
 		lv := LibraryView{LibraryItem: it}
+		if it.LocalImport {
+			if it.Artist == n.key.ID() {
+				if t, _ := n.findTrack(it.Track); t != nil {
+					lv.Title = t.Title
+					lv.Track = &record.Track{ID: t.ID, Title: t.Title, Media: t.Media, DurationMS: t.DurationMS}
+					lv.Available, lv.OwnSource = true, true
+				}
+			}
+			out = append(out, lv)
+			continue
+		}
 		if v := n.knownLocked(it.Artist); v != nil && v.Catalog != nil {
 			for j := range v.Catalog.Tracks {
 				if v.Catalog.Tracks[j].ID == it.Track {
 					t := v.Catalog.Tracks[j]
 					lv.Track, lv.Available = &t, true
+					lv.OwnSource = it.Artist == n.key.ID()
+					if !lv.OwnSource {
+						_, bad := n.bad[t.Media.Hash]
+						lv.VerifiedOnHost = !bad && n.cacheHasMedia(t.Media)
+					}
 				}
 			}
 		}

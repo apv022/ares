@@ -136,3 +136,9 @@ main { box-sizing: border-box; max-width: 1600px; padding: clamp(16px,3vw,44px);
 }
 
 #art-preview { width: min(100%, 340px); height: auto; display: block; margin: 12px auto; border-radius: 12px; background: var(--surface); }
+
+.queue-list { padding-inline-start: 0; list-style: none; }
+.queue-item { flex-wrap: wrap; }
+.queue-item .txt { flex: 1 1 9rem; }
+#queue { max-width: min(38rem, 94vw); max-height: 85vh; overflow: auto; }
+#open-queue { white-space: nowrap; }

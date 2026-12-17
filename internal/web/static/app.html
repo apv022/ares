@@ -51,8 +51,17 @@
   </section>
 
   <section id="library" class="view" hidden>
-    <div class="hero"><p class="eyebrow">YOUR COLLECTION</p><h1>Library</h1><p>Your saved music and offline listening.</p></div>
+    <div class="hero"><p class="eyebrow">YOUR COLLECTION</p><h1>Library</h1><p>Save bookmarks or download a verified copy on the host running Ares. A copy on Anchor does not download to this phone. The host cache can evict tracks.</p></div>
+    <div class="row-actions" id="library-controls">
+      <label>Find saved music <input id="library-filter" type="search" placeholder="Artist, album or title"></label>
+      <label>Sort <select id="library-sort">
+        <option value="recent">Recently saved</option><option value="artist">Artist</option><option value="title">Title</option><option value="album">Albums</option>
+      </select></label>
+    </div>
+    <button id="library-export" type="button" class="plain">Export library labels (JSON)</button>
     <div id="library-list"></div>
+    <h2>Private playlists</h2>
+    <div id="library-playlists"></div>
   </section>
 
   <section id="studio" class="view" hidden>
@@ -151,8 +160,52 @@
   <span class="time" id="t-cur">0:00</span>
   <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek">
   <span class="time" id="t-dur">0:00</span>
+  <button class="plain" id="open-queue" type="button">Up next</button>
   <audio id="audio" preload="metadata"></audio>
 </footer>
+<dialog id="library-editor" aria-labelledby="library-editor-title">
+  <h2 id="library-editor-title">Private library labels</h2>
+  <p class="hint">Labels organize your collection on this host. They do not change the artist’s catalog.</p>
+  <form id="library-editor-form">
+    <label>Album <input id="library-album" maxlength="120"></label>
+    <label>Track number <input id="library-track-number" type="number" min="1" max="999" step="1"></label>
+    <div class="row-actions">
+      <button type="submit" class="tinted">Save labels</button>
+      <button id="library-editor-close" type="button" class="plain">Cancel</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="playlist-editor" aria-labelledby="playlist-editor-title">
+  <h2 id="playlist-editor-title">Edit private playlist</h2>
+  <form id="playlist-editor-form">
+    <label>Name <input id="playlist-editor-name" required maxlength="80"></label>
+    <ol id="playlist-editor-tracks" class="queue-list"></ol>
+    <p id="playlist-editor-status" class="hint" aria-live="polite"></p>
+    <div class="row-actions"><button class="plain" type="submit">Save playlist</button>
+    <button id="playlist-editor-cancel" class="ghost" type="button">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="queue" aria-labelledby="queue-title">
+  <form method="dialog"><button id="close-queue" class="plain" type="submit">Close</button></form>
+  <h2 id="queue-title">Up next</h2>
+  <div class="row-actions">
+    <button class="plain" id="next-track" type="button">Play next track</button>
+    <button class="plain" id="shuffle-queue" type="button">Shuffle up next</button>
+    <button class="plain" id="clear-queue" type="button">Clear queue</button>
+    <label><input id="repeat-track" type="checkbox"> Repeat current track</label>
+  </div>
+  <label><input id="suggest-tracks" type="checkbox"> Continue with tracks from my Library</label>
+  <label><input id="remember-plays" type="checkbox"> Remember recent plays in this browser</label>
+  <button class="ghost" id="clear-play-history" type="button">Clear recent plays</button>
+  <p class="hint" id="history-info" aria-live="polite"></p>
+  <p class="hint" id="queue-suggestion" aria-live="polite"></p>
+  <form id="queue-save-playlist" class="row-actions">
+    <label>Playlist name <input id="queue-playlist-name" maxlength="80" required></label>
+    <button id="queue-playlist-submit" type="submit" class="plain">Save queue as playlist</button>
+    <p id="queue-playlist-status" class="hint" aria-live="polite"></p>
+  </form>
+  <ol id="queue-list" class="queue-list"></ol>
+</dialog>
 <script src="/static/app.js"></script>
 </body>
 </html>

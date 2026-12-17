@@ -123,11 +123,14 @@ func (n *Node) serveMedia(w http.ResponseWriter, r *http.Request, v *record.Veri
 		return
 	}
 	if f, size, err := n.cache.Open(r.Context(), m.Hash); err == nil {
-		defer f.Close()
-		now := time.Now()
-		_ = os.Chtimes(n.cachePath(m.Hash), now, now)
-		serveSeeker(w, r, m.Type, size, f)
-		return
+		if size == m.Size {
+			defer f.Close()
+			now := time.Now()
+			_ = os.Chtimes(n.cachePath(m.Hash), now, now)
+			serveSeeker(w, r, m.Type, size, f)
+			return
+		}
+		_ = f.Close()
 	}
 	// A metadata-only probe should never start a whole-track download.
 	if r.Method == http.MethodHead {
@@ -147,7 +150,10 @@ func (n *Node) serveMedia(w http.ResponseWriter, r *http.Request, v *record.Veri
 			return
 		}
 		f, size, err := n.cache.Open(r.Context(), m.Hash)
-		if err != nil {
+		if err != nil || size != m.Size {
+			if f != nil {
+				_ = f.Close()
+			}
 			writeErr(w, sol.Errorf("origin_offline", "could not download a verified copy from the artist's server"))
 			return
 		}
@@ -198,9 +204,9 @@ func (n *Node) proxy(w http.ResponseWriter, r *http.Request, c *record.Catalog, 
 		case http.StatusOK:
 			ok = resp.ContentLength == m.Size || (r.Method == http.MethodHead && resp.ContentLength <= 0)
 		case http.StatusPartialContent:
-			ok = contentRangeTotal(resp.Header.Get("Content-Range")) == m.Size
+			ok = validPartialMedia(resp.Header.Get("Content-Range"), resp.ContentLength, m.Size)
 		case http.StatusRequestedRangeNotSatisfiable:
-			ok = true
+			ok = req.Header.Get("Range") != "" && resp.Header.Get("Content-Range") == fmt.Sprintf("bytes */%d", m.Size)
 		}
 		if !ok {
 			resp.Body.Close()
@@ -236,6 +242,27 @@ func contentRangeTotal(cr string) int64 {
 		return -1
 	}
 	return v
+}
+
+// validPartialMedia verifies the range envelope before any upstream bytes are
+// forwarded. A signed whole-file hash still cannot authenticate a cold range.
+func validPartialMedia(cr string, length, total int64) bool {
+	interval, ok := strings.CutPrefix(cr, "bytes ")
+	if !ok || total <= 0 || contentRangeTotal(cr) != total {
+		return false
+	}
+	interval, suffix, ok := strings.Cut(interval, "/")
+	if !ok || strings.Contains(suffix, "/") {
+		return false
+	}
+	first, last, ok := strings.Cut(interval, "-")
+	if !ok {
+		return false
+	}
+	start, a := strconv.ParseUint(first, 10, 63)
+	end, b := strconv.ParseUint(last, 10, 63)
+	return a == nil && b == nil && start <= end && end < uint64(total) &&
+		(length == -1 || length == int64(end-start+1))
 }
 
 // startFetch downloads and verifies media in the background, once per hash at a time.
@@ -281,7 +308,7 @@ func (n *Node) WaitFetch(ctx context.Context, hash string) {
 // artwork) image type, and stores it in the cache. Sources that send other bytes are skipped;
 // if one did, the hash is marked bad only when no source has the right bytes.
 func (n *Node) fetchVerified(ctx context.Context, c *record.Catalog, m record.Media) error {
-	if n.cache.Has(ctx, m.Hash) {
+	if n.cacheHasMedia(m) {
 		return nil
 	}
 	pol, cl := n.currentPolicy()
@@ -413,7 +440,14 @@ func (n *Node) trimCache() {
 	}
 }
 
-// SaveOffline downloads and verifies every track of an artist I follow, for offline play.
+// cacheHasMedia checks the cache entry we previously admitted after full validation.
+func (n *Node) cacheHasMedia(m record.Media) bool {
+	info, err := os.Lstat(n.cachePath(m.Hash))
+	return err == nil && info.Mode().IsRegular() && info.Size() == m.Size
+}
+
+// SaveOffline downloads and verifies tracks for playback on this host.
+// Offline copies use the existing bounded cache and may be evicted.
 func (n *Node) SaveOffline(ctx context.Context, artist, track string) (map[string]string, error) {
 	v := n.known(artist)
 	if v == nil || v.Catalog == nil {
@@ -424,8 +458,14 @@ func (n *Node) SaveOffline(ctx context.Context, artist, track string) (map[strin
 		if track != "" && t.ID != track {
 			continue
 		}
-		if err := n.fetchVerified(ctx, v.Catalog, t.Media); err != nil {
+		if artist == n.ArtistID() {
+			out[t.ID] = "This is your source track; no additional cache copy was made."
+		} else if t.Media.Size > int64(n.Config().CacheMB)<<20 {
+			out[t.ID] = "Track exceeds this host's cache limit."
+		} else if err := n.fetchVerified(ctx, v.Catalog, t.Media); err != nil {
 			out[t.ID] = err.Error()
+		} else if n.isBad(t.Media.Hash) || !n.cacheHasMedia(t.Media) {
+			out[t.ID] = "No verified copy remains in this host's cache."
 		} else {
 			out[t.ID] = "ok"
 		}

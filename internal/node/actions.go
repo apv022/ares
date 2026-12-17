@@ -236,6 +236,69 @@ var Actions = []Action{
 		}),
 	act("ares.library", "List saved tracks.", sol.EffectRead, obj(nil, nil),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Library(), nil }),
+	act("ares.playlists", "List this host's private playlists.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Playlists(), nil }),
+	act("ares.playlist_save", "Save an ordered queue of Library tracks as a private playlist.", sol.EffectWrite,
+		obj([]string{"name", "tracks"}, map[string]*sol.Schema{"name": str(), "tracks": {Type: "array",
+			Items: obj([]string{"artist", "track"}, map[string]*sol.Schema{"artist": str(), "track": str()})}}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				Name   string
+				Tracks []PlaylistTrack
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.SavePlaylist(in.Name, in.Tracks, c.DryRun)
+		}),
+	act("ares.playlist_edit", "Rename or reorder/remove existing entries in a private playlist.", sol.EffectWrite,
+		obj([]string{"id", "revision", "name", "tracks"}, map[string]*sol.Schema{"id": str(), "revision": integer(), "name": str(),
+			"tracks": {Type: "array", Items: obj([]string{"artist", "track"}, map[string]*sol.Schema{"artist": str(), "track": str()})}}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				ID, Name string
+				Revision uint64
+				Tracks   []PlaylistTrack
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.EditPlaylist(in.ID, in.Revision, in.Name, in.Tracks, c.DryRun)
+		}),
+	act("ares.playlist_remove", "Remove a private playlist without removing its tracks.", sol.EffectWrite,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return map[string]bool{"removed": !c.DryRun}, n.RemovePlaylist(in.ID, c.DryRun)
+		}),
+	act("ares.library_import_local", "Add an authorized Studio track to the private Library, without publishing.", sol.EffectWrite,
+		obj([]string{"track"}, map[string]*sol.Schema{"track": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Track string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.SaveLocalImport(in.Track, c.DryRun)
+		}),
+	act("ares.library_edit", "Edit private album label and track number of a saved track.", sol.EffectWrite,
+		obj([]string{"artist", "track", "album", "track_number"}, map[string]*sol.Schema{
+			"artist": str(), "track": str(), "album": str(), "track_number": integer(),
+		}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				Artist      string `json:"artist"`
+				Track       string `json:"track"`
+				Album       string `json:"album"`
+				TrackNumber int    `json:"track_number"`
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.EditLibraryMetadata(in.Artist, in.Track, in.Album, in.TrackNumber, c.DryRun)
+		}),
 	act("ares.save", "Save a track to the library (artist key and track id); offline also downloads and checks it for offline play.", sol.EffectWrite,
 		obj([]string{"artist", "track"}, map[string]*sol.Schema{"artist": str(), "track": str(), "offline": boolean()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {

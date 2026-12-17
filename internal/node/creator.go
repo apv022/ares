@@ -26,16 +26,17 @@ const (
 
 // Track is a creator's track as kept locally (draft or published).
 type Track struct {
-	ID         string          `json:"id"`
-	Title      string          `json:"title"`
-	Credits    []record.Credit `json:"credits,omitempty"`
-	Rights     string          `json:"rights,omitempty"`
-	Media      record.Media    `json:"media"`
-	DurationMS int64           `json:"duration_ms,omitempty"`
-	Artwork    *record.Media   `json:"artwork,omitempty"`
-	Visibility string          `json:"visibility"`
-	FileName   string          `json:"file_name,omitempty"`
-	Uploaded   time.Time       `json:"uploaded"`
+	ID             string          `json:"id"`
+	Title          string          `json:"title"`
+	Credits        []record.Credit `json:"credits,omitempty"`
+	Rights         string          `json:"rights,omitempty"`
+	Media          record.Media    `json:"media"`
+	DurationMS     int64           `json:"duration_ms,omitempty"`
+	Artwork        *record.Media   `json:"artwork,omitempty"`
+	Visibility     string          `json:"visibility"`
+	FileName       string          `json:"file_name,omitempty"`
+	Uploaded       time.Time       `json:"uploaded"`
+	TagSuggestions *media.FLACTags `json:"tag_suggestions,omitempty"`
 }
 
 // Submission is the outcome of sending my record to one index.
@@ -130,9 +131,17 @@ func (n *Node) UploadAudio(ctx context.Context, r io.Reader, fileName string) (*
 		return nil, err
 	}
 	dur := int64(0)
+	var suggestions *media.FLACTags
 	if f, sz, err := n.blobs.Open(ctx, hash); err == nil {
 		if ra, ok := f.(io.ReaderAt); ok {
 			dur = media.DurationMS(typ, ra, sz)
+		}
+		if typ == "audio/flac" {
+			if _, err := f.Seek(0, io.SeekStart); err == nil {
+				if tags, err := media.ReadFLACTags(f); err == nil && tags != (media.FLACTags{}) {
+					suggestions = &tags
+				}
+			}
 		}
 		f.Close()
 	}
@@ -145,7 +154,7 @@ func (n *Node) UploadAudio(ctx context.Context, r io.Reader, fileName string) (*
 		title = "Untitled"
 	}
 	t := &Track{ID: record.NewTrackID(), Title: title, Media: record.Media{Hash: hash, Type: typ, Size: size},
-		DurationMS: dur, Visibility: Draft, FileName: name, Uploaded: n.now().UTC()}
+		DurationMS: dur, Visibility: Draft, FileName: name, TagSuggestions: suggestions, Uploaded: n.now().UTC()}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.creator.Tracks = append(n.creator.Tracks, t)
