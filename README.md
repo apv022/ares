@@ -119,7 +119,17 @@ For an index node, use `--mode index` (or `both`) and publish `127.0.0.1:8792` t
 
 Install Ares as a Sol app; `app.json` is its manifest and Sol starts `ares serve` with `SOL_APP_LISTEN` set. Sol serves the UI to your own devices only, media goes into Sol blobs, and each published record is appended to your `catalog` feed, so another of your devices that holds the same artist key (`ares keys export` / `ares keys import`) serves the same catalog. Every CLI command has a matching Sol action (`sol do ares.publish`, `sol do ares.search`, and so on).
 
-To publish the media listener, press **Get an onion address from Sol** in Studio or run `ares onion`. Ares asks Sol's own public onion publisher (`sol.onions.host`) to publish its separate read-only listener; Sol asks you to approve, and refuses Sol's and apps' own ports. Ares never exposes Sol, the app port, admin routes, drafts or uploads.
+To publish the media listener, press **Request onion address from Sol** in Studio or run `ares onion`. Ares asks Sol's own public onion publisher (`sol.onions.host`) to publish its separate read-only listener; Sol asks you to approve, and refuses Sol's and apps' own ports. Ares never exposes Sol, the app port, admin routes, drafts or uploads.
+
+### Check the paired Sol workflow on Linux
+
+With Go, FFmpeg and a trusted Sol executable (tested with Sol v0.3.2), run from the Ares checkout
+
+```sh
+ARES_TEST_SOL="$(command -v sol)" go test -race -count=1 -v ./e2e -run '^TestPairedSol$'
+```
+
+Check for PASS. Without ARES_TEST_SOL the test skips. It creates two disposable homes, pairs two Sol daemons over loopback, installs the current checkout and opens both app origins. The test rejects a foreign origin and denies a media-hosting request in Sol Inbox. It uses no Tor transport or public index. It publishes a generated FLAC on loopback, follows and saves it, stops both daemons and restarts only the listener. It checks metadata and full and partial audio responses through Sol. A browser or device test is still needed to check decoding and controls.
 
 ## CLI
 
