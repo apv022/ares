@@ -71,13 +71,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: unsigned-ares-apk
           path: build
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
