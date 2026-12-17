@@ -32,7 +32,7 @@ More: [following](site/assets/screens/following.png), [library](site/assets/scre
 - **Discover:** one search box. Results come from this device's cache and every index you configured; each is verified, merged by artist key and playable at once.
 - **Library:** saved tracks. "Save offline" keeps a hash-checked copy that plays while the artist is offline.
 - **Index mode:** run your own Discover index. You choose your peers, your listing policy (open or allowlist) and your deny list. Indexes exchange only signed, opt-in records and never store or proxy audio.
-- **Design:** true black, green actions, white text, Discover / Following / Library tabs, a compact player that fits a phone, and operator settings behind the gear. The mark is a hollow circle over an inverted V, drawn as a small SVG.
+- **Design:** a responsive workspace with Discover, Following, Library and Studio, a compact phone player, and a customizable accent under Settings → Appearance. The mark is a hollow circle over an inverted V, drawn as a small SVG.
 
 ## How it fits together
 

@@ -129,10 +129,11 @@ func (n *Node) serveMedia(w http.ResponseWriter, r *http.Request, v *record.Veri
 		serveSeeker(w, r, m.Type, size, f)
 		return
 	}
-	// Not cached: start the verified download and stream from the origin meanwhile.
+	// Verify small cold tracks before playback, using one upstream transfer including
+	// subsequent seeks. For large tracks retain range-first playback so startup
+	// doesn't depend on downloading the whole track.
 	n.startFetch(v.Catalog, m)
-	if r.Header.Get("X-Ares-Verified") == "1" {
-		// Downloads (the CLI's fetch) wait for the hash-checked copy instead of streaming.
+	if r.Header.Get("X-Ares-Verified") == "1" || m.Size <= 2<<20 {
 		n.WaitFetch(r.Context(), m.Hash)
 		if n.isBad(m.Hash) {
 			writeErr(w, sol.Errorf("bad_media", "the artist's server sent audio that does not match the signed catalog"))

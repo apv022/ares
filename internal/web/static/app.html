@@ -27,6 +27,7 @@
 
 <main id="main">
   <section id="discover" class="view">
+    <div class="hero"><p class="eyebrow">EXPLORE</p><h1>Discover</h1><p>Find music from independent Ares libraries, or open a link directly.</p><button id="start-hosting" class="tinted">Host your library</button></div>
     <form id="search-form" class="searchbar" role="search">
       <input type="search" id="q" placeholder="Search artists, tracks, credits" autocomplete="off" maxlength="100" aria-label="Search">
     </form>
@@ -40,6 +41,7 @@
   </section>
 
   <section id="following" class="view" hidden>
+    <div class="hero"><p class="eyebrow">YOUR NETWORK</p><h1>Following</h1><p>Subscribe to artist libraries. Following never grants access to your Sol devices.</p></div>
     <form id="follow-form" class="openlink">
       <input id="follow-link" placeholder="Follow from a link or artist key" autocomplete="off" aria-label="Follow link">
       <button class="primary">Follow</button>
@@ -49,26 +51,29 @@
   </section>
 
   <section id="library" class="view" hidden>
+    <div class="hero"><p class="eyebrow">YOUR COLLECTION</p><h1>Library</h1><p>Your saved music and offline listening.</p></div>
     <div id="library-list"></div>
   </section>
 
   <section id="studio" class="view" hidden>
+    <div class="hero"><p class="eyebrow">CREATOR TOOLS</p><h1>Host your library</h1><p>Prepare tracks privately, then decide how people can find your catalog.</p></div>
     <div class="card pad">
-      <h2>Profile</h2>
+      <h2>1. Set up a public profile</h2><p class="hint">Use an artist alias if you don’t want to publish your real name. An onion address doesn’t hide information you put in your music, artwork or profile.</p>
       <label>Artist name<input id="p-name" maxlength="100"></label>
       <label>Bio<textarea id="p-bio" maxlength="2000" rows="3"></textarea></label>
       <label>Endpoints <small>(onion address of your media listener, one per line)</small><textarea id="p-endpoints" rows="2" placeholder="http://….onion"></textarea></label>
       <div class="art-row"><div class="art big" id="p-art-view"></div><label class="btn plain file">Choose artwork<input type="file" id="p-art" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label></div>
-      <label class="switch"><input type="checkbox" role="switch" id="p-discoverable"> Let indexes list this catalog in Discover</label>
+      <p class="hint">Square artwork works best. You can preview and crop it before saving.</p>
+      <label class="switch"><input type="checkbox" role="switch" id="p-discoverable"> List this catalog in Discover</label>
       <div class="row-actions"><button class="tinted" id="p-save">Save profile</button><button class="plain" id="p-onion">Get an onion address from Sol</button></div>
     </div>
     <div class="card pad">
-      <div class="headrow"><h2>Tracks</h2><label class="btn tinted file">Upload audio<input type="file" id="upload" accept="audio/*,.mp3,.ogg,.opus,.flac,.wav,.m4a,.webm" hidden multiple></label></div>
+      <div class="headrow"><h2>2. Prepare tracks</h2><label class="btn tinted file">Upload audio<input type="file" id="upload" accept="audio/*,.mp3,.ogg,.opus,.flac,.wav,.m4a,.webm" hidden multiple></label></div>
       <p class="hint">Uploads start as drafts. Only tracks marked published, and only after you press Publish, are public.</p>
       <div id="tracks"></div>
     </div>
     <div class="card pad">
-      <h2>Publish</h2>
+      <h2>3. Share your catalog</h2>
       <p class="hint" id="pub-state"></p>
       <div class="row-actions"><button class="primary large" id="publish">Publish catalog</button></div>
       <div id="links"></div>
@@ -83,6 +88,9 @@
 <dialog id="settings" class="sheet">
   <form method="dialog" class="sheet-head"><h2>Settings</h2><button class="plain">Done</button></form>
   <div class="sheet-body">
+    <h3>Appearance</h3>
+    <div id="accents" class="row-actions" aria-label="Accent presets"></div>
+    <label class="custom-accent">Custom accent <input id="custom-accent" type="color"></label>
     <h3>Mode</h3>
     <div class="segmented" id="mode">
       <button data-mode="listener">Listener</button><button data-mode="creator">Creator</button><button data-mode="index">Index</button><button data-mode="both">Both</button>
@@ -113,6 +121,21 @@
       <div class="row-actions"><button class="plain" id="o-sync">Sync now</button></div>
     </details>
     <p class="hint mono" id="s-artist"></p>
+  </div>
+</dialog>
+
+<dialog id="art-crop" class="sheet">
+  <div class="sheet-head"><h2>Square artwork</h2></div>
+  <div class="sheet-body">
+    <p class="hint">Slide to frame the square cover, keep the original, or cancel.</p>
+    <canvas id="art-preview" width="512" height="512" role="img" aria-label="Preview of the square crop"></canvas>
+    <label>Horizontal position<input id="art-x" type="range" min="0" max="100" value="50"></label>
+    <label>Vertical position<input id="art-y" type="range" min="0" max="100" value="50"></label>
+    <form method="dialog" class="row-actions">
+      <button class="plain" value="cancel">Cancel</button>
+      <button class="plain" value="original">Keep original</button>
+      <button class="primary" value="crop">Use crop</button>
+    </form>
   </div>
 </dialog>
 

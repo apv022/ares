@@ -10,6 +10,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,10 +55,11 @@ func TestIndexAcceptsOnlyNewerValidListedRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	k, _ := record.NewKey()
-	if ok, err := ix.Accept(catalog(t, k, 10, true, "Harbor"), "test"); !ok || err != nil {
+	first := catalog(t, k, 10, true, "Harbor")
+	if ok, err := ix.Accept(first, "test"); !ok || err != nil {
 		t.Fatalf("first submit: %v %v", ok, err)
 	}
-	if ok, err := ix.Accept(catalog(t, k, 10, true, "Harbor"), "test"); ok || err != nil {
+	if ok, err := ix.Accept(first, "test"); ok || err != nil {
 		t.Fatalf("same record again should be a no-op: %v %v", ok, err)
 	}
 	if _, err := ix.Accept(catalog(t, k, 9, true, "Older"), "test"); !errors.Is(err, ErrStale) {
@@ -191,7 +193,8 @@ func openTestNode(t *testing.T) *Node {
 func TestListenerKeepsCatalogWhenDiscoveryIsWithdrawn(t *testing.T) {
 	n := openTestNode(t)
 	k, _ := record.NewKey()
-	if _, err := n.ingest(catalog(t, k, 10, true, "Kept"), "test"); err != nil {
+	first := catalog(t, k, 10, true, "Kept")
+	if _, err := n.ingest(first, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if hits := n.localMatches("kept", nil); len(hits) != 1 {
@@ -207,7 +210,7 @@ func TestListenerKeepsCatalogWhenDiscoveryIsWithdrawn(t *testing.T) {
 		t.Fatal("delisted catalog still in Discover")
 	}
 	// Replaying the older discoverable catalog does not relist it.
-	if _, err := n.ingest(catalog(t, k, 10, true, "Kept"), "test"); err != nil && !errors.Is(err, ErrStale) {
+	if _, err := n.ingest(first, "test"); err != nil && !errors.Is(err, ErrStale) {
 		t.Fatal(err)
 	}
 	if hits := n.localMatches("kept", nil); len(hits) != 0 {
@@ -329,5 +332,46 @@ func TestSubstitutedMediaIsRefused(t *testing.T) {
 	n.ServePlay(rec, httptest.NewRequest("GET", "/api/play/x", nil), k.ID(), c.Tracks[0].ID)
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("streaming after a bad hash: %d", rec.Code)
+	}
+}
+
+func TestColdSmallTrackVerifiesOnceAndSeeksOnMirror(t *testing.T) {
+	body := []byte("OggS" + strings.Repeat("a", 2000))
+	var requests atomic.Int64
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }))
+	defer origin.Close()
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write(body)
+	}))
+	defer mirror.Close()
+	k, _ := record.NewKey()
+	c := &record.Catalog{Type: record.TypeCatalog, V: 1, Artist: k.ID(), Catalog: "c" + strings.Repeat("a", 25), Seq: 5,
+		Time: time.Now().Unix(), Name: "Fixture Artist", Endpoints: []string{origin.URL}, Mirrors: []string{mirror.URL},
+		Tracks: []record.Track{{ID: "t" + strings.Repeat("a", 25), Title: "Fixture",
+			Media: record.Media{Hash: record.HashBytes(sum(body)), Type: "audio/ogg", Size: int64(len(body))}}}}
+	env, err := record.Sign(k, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := openTestNode(t)
+	yes := true
+	if _, err := n.SetSettings(SettingsInput{AllowLocal: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.ingest(env.Marshal(), "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	for _, rangeHeader := range []string{"bytes=0-3", "bytes=4-7"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/api/play/fixture", nil)
+		req.Header.Set("Range", rangeHeader)
+		n.ServePlay(rec, req, k.ID(), c.Tracks[0].ID)
+		if rec.Code != http.StatusPartialContent || rec.Body.Len() != 4 {
+			t.Fatalf("seek status=%d body=%q", rec.Code, rec.Body.String())
+		}
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("upstream whole-track transfers = %d, want 1", requests.Load())
 	}
 }

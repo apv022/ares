@@ -21,6 +21,12 @@ Not run:
 - **Real Sol daemon:** Sol was exercised through its in-memory SDK (`memsol`) only; installing the app in a running Sol, the UI under `<app>.localhost`, and `sol.onions.host` approval were not tried.
 - **Android and physical devices:** no phone, Tor Browser or Sol Android test. Mobile layout was checked only in a headless browser at phone size.
 
+## Studio and playback follow-up
+
+- Headless Firefox against Ares’s authenticated private handler: 1440 px desktop and 500 px narrow viewport, no horizontal overflow, accent persists after reload, creator mode opens, profile saves, and the catalog artwork crop uploads. New Studio and narrow Following previews were captured separately.
+- Small tracks (up to 2 MiB) verify before playback. A synthetic origin failure test verifies one transfer from an authorized mirror and cached range seeks; larger cold tracks retain range-first behavior.
+- The current managed sandbox blocks Unix admin sockets, so the process acceptance suite could not be rerun here. Real Sol, Tor and physical Android remain unverified.
+
 ## Website
 
 - [ ] Turn on the website. `site/` is the project website (muhssg; screenshots in `site/assets/screens/`, also used by README.md) and `.github/workflows/pages.yml` deploys it to https://apv022.github.io/ares/. The owner turns on Settings > Pages > Source: GitHub Actions, then re-runs the Pages workflow. Retake the screenshots when the UI changes.
@@ -28,11 +34,11 @@ Not run:
 ## Next work
 
 1. Run the first slice for real: Ares under a running Sol on two machines, publish the media listener through `sol.onions.host`, and play and seek a track from Tor Browser on a phone with no login. Record the result here.
-2. First stream of an uncached track plays bytes from the origin while the verified download runs; a bad hash is caught at the end and refused from then on. Consider buffering small files fully, or checking a signed chunk list, so even the first play is verified.
+2. Larger cold tracks still stream and verify separately; design verified chunks to retain fast startup and seeking without a second transfer.
 3. Pass on discovery withdrawals between index peers beyond the latest record per artist (today an index exports the newest record; check behaviour after an index restart with a long-offline peer).
-4. Track and catalog artwork editing in the UI exists, but there is no image crop or size guidance; add both.
+4. Expand browser verification to cover per-track crop, preserve original, and cancel.
 5. Mirrors: the record carries mirrors, but there is no command to run or verify a mirror host. Add `ares mirror` that fetches a catalog's media, checks hashes and serves it read-only.
-6. Listener-side search ranking and paging beyond 50 results; per-index error details in the UI.
+6. Listener-side search ranking and paging beyond 50 results. Per-index errors are rendered in Discover; verify the error disclosure in the browser.
 7. `ares set` and `ares profile` need a running node; consider an offline mode for first-time setup.
 8. A one-command disposable demo script (two hosts, two indexes) for manual checks, reusing the e2e setup.
 9. Choose a license.

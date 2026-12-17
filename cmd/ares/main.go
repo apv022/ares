@@ -79,6 +79,11 @@ Global flags: --dir DIR (data directory; default $ARES_DIR or ~/.local/share/are
 
 func main() {
 	args, dir, asJSON := globalFlags(os.Args[1:])
+	// Sol runs the manifest executable without arguments. Keep the no-argument
+	// help screen for normal CLI users.
+	if len(args) == 0 && os.Getenv("SOL_APP_LISTEN") != "" {
+		args = []string{"serve"}
+	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		fmt.Print(usage)
 		return

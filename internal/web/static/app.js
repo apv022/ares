@@ -26,6 +26,36 @@
   const fmt = (s) => { if (!isFinite(s) || s < 0) s = 0; s = Math.floor(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
   const credits = (cs) => (cs || []).map((c) => c.name + ' (' + c.role + ')').join(', ');
 
+  // Appearance is local to this browser, never sent to indexes or artist hosts.
+  const accents = { Iris: '#a99aff', Ocean: '#70c9ff', Peach: '#ffae91', Mint: '#74d9ac', Reset: '#a99aff' };
+  function tint(hex, active = '') {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) hex = accents.Iris;
+    let l = 0;
+    for (const [i, c] of [.2126, .7152, .0722].entries()) {
+      const v = parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16) / 255;
+      l += c * (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+    }
+    const vars = document.documentElement.style;
+    vars.setProperty('--tint', hex);
+    vars.setProperty('--on-tint', l > .179 ? '#000' : '#fff');
+    vars.setProperty('--tint-text', l >= .25 ? hex : '#e3dfff');
+    $('custom-accent').value = hex;
+    for (const b of $('accents').children) b.setAttribute('aria-pressed', String(active ? b.textContent === active && active !== 'Reset' : b.textContent !== 'Reset' && accents[b.textContent] === hex));
+  }
+  function storeAccent(hex, active) {
+    try { if (active === 'Reset') localStorage.removeItem('ares-accent'); else localStorage.setItem('ares-accent', hex); } catch (_) {}
+    tint(hex, active);
+  }
+  for (const [name, hex] of Object.entries(accents)) {
+    const b = el('button', 'plain accent-choice', name); b.type = 'button';
+    b.style.setProperty('--swatch', hex);
+    b.addEventListener('click', () => storeAccent(hex, name)); $('accents').append(b);
+  }
+  let cachedAccent = null;
+  try { cachedAccent = localStorage.getItem('ares-accent'); } catch (_) {}
+  tint(cachedAccent || accents.Iris);
+  $('custom-accent').addEventListener('input', (e) => storeAccent(e.target.value, 'custom'));
+
   // Tabs.
   function show(tab) {
     for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
@@ -36,6 +66,14 @@
     history.replaceState(null, '', '#' + tab);
   }
   $('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) show(b.dataset.tab); });
+
+  $('start-hosting').addEventListener('click', guard(async () => {
+    if ($('tabs').querySelector('[data-tab="studio"]').hidden) {
+      await act('ares.set', { mode: state.config.mode === 'index' ? 'both' : 'creator' });
+      await loadSettings();
+    }
+    show('studio');
+  }));
 
   // Player.
   const audio = $('audio');
@@ -95,11 +133,18 @@
   function button(label, cls, fn) { const b = el('button', cls, label); b.addEventListener('click', guard(fn)); return b; }
 
   // Discover.
+  let searchSerial = 0;
   $('search-form').addEventListener('submit', guard(async (e) => {
     e.preventDefault();
     const q = $('q').value.trim(); if (!q) return;
     const box = $('results'); box.replaceChildren(el('p', 'hint', 'Searching…'));
-    const r = await act('ares.search', { query: q });
+    const serial = ++searchSerial;
+    let r;
+    try { r = await act('ares.search', { query: q }); } catch (err) {
+      if (serial === searchSerial) box.replaceChildren(el('p', 'hint', err.message));
+      return;
+    }
+    if (serial !== searchSerial) return;
     box.replaceChildren();
     if (!r.hits || !r.hits.length) box.append(el('p', 'empty-note', 'Nothing found.'));
     for (const h of r.hits || []) {
@@ -116,7 +161,15 @@
         box.append(row);
       }
     }
-    const errs = r.errors ? Object.keys(r.errors).length : 0;
+    const failures = Object.entries(r.errors || {});
+    const errs = failures.length;
+    if (errs) {
+      const details = el('details', 'hint');
+      details.append(el('summary', null, 'Index errors'));
+      const list = el('ul');
+      for (const [index, error] of failures) list.append(el('li', 'mono', index + ': ' + error));
+      details.append(list); box.prepend(details);
+    }
     $('discover-hint').textContent = (r.indexes ? 'Searched ' + r.indexes + (r.indexes === 1 ? ' index' : ' indexes') : 'No indexes: searching only what this device knows') +
       (errs ? ', ' + errs + ' could not be reached' : '') + '.';
   }));
@@ -194,7 +247,7 @@
       'Published: ' + pub.tracks + ' track' + (pub.tracks === 1 ? '' : 's') + (pub.discoverable ? ', listed in Discover' : ', not listed in Discover') + '. Changes above go live when you publish again.') :
       'Nothing published yet.';
     const links = $('links'); links.replaceChildren();
-    for (const l of (state.links && state.links.links) || []) { const p = el('p', 'mono'); p.textContent = l; links.append(p); }
+    for (const l of (state.links && state.links.links) || []) { const p = el('div', 'item share-link'); p.append(el('code', 'mono', l), button('Copy', 'plain', async () => { await navigator.clipboard.writeText(l); toast('Link copied'); })); links.append(p); }
   }
   function trackEditor(t) {
     const box = el('div', 'track-edit');
@@ -213,7 +266,7 @@
     const artBtn = el('label', 'btn plain file', t.artwork ? 'Change artwork' : 'Add artwork');
     const artIn = el('input'); artIn.type = 'file'; artIn.hidden = true; artIn.accept = 'image/png,image/jpeg,image/webp,image/gif';
     artBtn.append(artIn);
-    artIn.addEventListener('change', guard(async () => { const f = artIn.files[0]; if (!f) return; const m = await uploadArt(f); await act('ares.track_edit', { id: t.id, artwork: m.hash }); toast('Artwork set'); loadStudio(); }));
+    artIn.addEventListener('change', guard(async () => { const f = artIn.files[0]; if (!f) return; const m = await uploadArt(f); if (!m) return; await act('ares.track_edit', { id: t.id, artwork: m.hash }); toast('Artwork set'); loadStudio(); }));
     const row = el('div', 'row-actions');
     row.append(button('Save', 'tinted', async () => {
       const creditsIn = cr.value.split(',').map((s) => s.trim()).filter(Boolean).map((s) => { const i = s.lastIndexOf(':'); return i < 0 ? null : { name: s.slice(0, i).trim(), role: s.slice(i + 1).trim() }; });
@@ -230,11 +283,36 @@
   }));
   $('p-onion').addEventListener('click', guard(async () => { const r = await act('ares.onion', { listener: 'media' }); toast(r.note); }));
   async function uploadArt(file) {
+    const dialog = $('art-crop');
+    const canvas = $('art-preview');
+    const x = $('art-x'); const y = $('art-y');
+    const bitmap = await createImageBitmap(file);
+    try {
+      const side = Math.min(bitmap.width, bitmap.height);
+      const draw = () => {
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, 512, 512);
+        ctx.drawImage(bitmap, (bitmap.width - side) * Number(x.value) / 100, (bitmap.height - side) * Number(y.value) / 100, side, side, 0, 0, 512, 512);
+      };
+      x.value = y.value = '50';
+      x.disabled = bitmap.width === side; y.disabled = bitmap.height === side;
+      x.oninput = y.oninput = draw; draw();
+      dialog.returnValue = 'cancel';
+      const done = new Promise((resolve) => dialog.addEventListener('close', resolve, { once: true }));
+      dialog.showModal();
+      await done;
+      if (dialog.returnValue === 'cancel') return null;
+      if (dialog.returnValue === 'crop') {
+        const crop = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        if (!crop) throw new Error('Could not create a crop');
+        file = new File([crop], 'cover.png', { type: 'image/png' });
+      }
+    } finally { x.oninput = y.oninput = null; bitmap.close(); }
     return api('/api/upload?kind=artwork&name=' + encodeURIComponent(file.name), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
   }
   $('p-art').addEventListener('change', guard(async (e) => {
     const f = e.target.files[0]; if (!f) return;
-    const m = await uploadArt(f); e.target.value = '';
+    const m = await uploadArt(f); e.target.value = ''; if (!m) return;
     await act('ares.profile', { artwork: m.hash }); toast('Artwork set. Publish to make it public.'); loadStudio();
   }));
   $('upload').addEventListener('change', guard(async (e) => {
