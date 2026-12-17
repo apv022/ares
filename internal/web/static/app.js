@@ -77,7 +77,7 @@
 
   // Player.
   const audio = $('audio');
-  let current = null;
+  let current = null, previous = null;
   // The queue is explicit and session-local: no history, network, or hidden autoplay.
   const upcoming = [];
   let suggestions = false, suggestionEpoch = 0;
@@ -109,12 +109,12 @@
   }
   $('remember-plays').addEventListener('change', e => {
     historyEnabled = e.target.checked;
-    if (!historyEnabled) { playedHistory = []; recent.length = 0; }
+    if (!historyEnabled) { playedHistory = []; recent.length = 0; previous = null; }
     historyStatus(storePlayHistory() ? '' : 'Browser storage is unavailable; changes may not persist.');
     renderQueue();
   });
   $('clear-play-history').addEventListener('click', () => {
-    playedHistory = []; recent.length = 0;
+    playedHistory = []; recent.length = 0; previous = null;
     historyStatus(storePlayHistory() ? 'Recent plays cleared.' : 'Browser storage could not be cleared.');
     renderQueue();
   });
@@ -140,6 +140,15 @@
     $('player').hidden = false;
     renderQueue();
   }
+  // One back step in memory only. Going back returns the interrupted
+  // track to the front without displacing any explicit queue entry.
+  function goBack() {
+    if (!previous || !current || upcoming.length >= 100) return;
+    const target = previous;
+    upcoming.unshift(current);
+    previous = current = null;
+    play(target.artist, target.track, target.title, target.name, target.reason, target.draftHash);
+  }
   function advance() {
     const next = upcoming.shift() || suggestedTrack();
     if (next) play(next.artist, next.track, next.title, next.name, next.reason, next.draftHash);
@@ -150,6 +159,7 @@
     box.replaceChildren();
     $('open-queue').textContent = upcoming.length ? 'Up next (' + upcoming.length + ')' : 'Up next';
     const suggestion = upcoming.length ? null : suggestedTrack();
+    $('previous-track').disabled = !previous || !current || upcoming.length >= 100;
     $('next-track').disabled = !upcoming.length && !suggestion;
     $('queue-suggestion').textContent = suggestion ?
       suggestion.title + ' · ' + suggestion.name + ' — ' + suggestion.reason : '';
@@ -179,6 +189,13 @@
       }
       control('Earlier', () => move(-1), i === 0);
       control('Later', () => move(1), i === upcoming.length - 1);
+      control('Play now', () => {
+        upcoming.splice(i, 1);
+        play(track.artist, track.track, track.title, track.name, track.reason, track.draftHash);
+        const neighbor = box.children[Math.min(i, upcoming.length - 1)];
+        (neighbor ? neighbor.querySelector('button[aria-label^="Play now:"]') : $('close-queue')).focus();
+        $('queue-change').textContent = track.title + ' selected.';
+      }, false);
       control('Remove', () => {
         upcoming.splice(i, 1);
         renderQueue();
@@ -190,6 +207,7 @@
     });
   }
   $('open-queue').addEventListener('click', () => $('queue').showModal());
+  $('previous-track').addEventListener('click', goBack);
   $('next-track').addEventListener('click', advance);
   $('queue-save-playlist').addEventListener('submit', guard(async e => {
     e.preventDefault();
@@ -232,15 +250,18 @@
       recent.push(trackKey(artist, track));
       if (recent.length > 50) recent.shift();
     }
-    current = { artist, track };
+    if (current?.started) previous = current;
+    current = { artist, track, title, name, reason, draftHash };
     audio.src = draftHash ? '/api/draft/' + encodeURIComponent(draftHash.replace(/^sha256:/, '')) :
       '/api/play/' + encodeURIComponent(artist) + '/' + encodeURIComponent(track);
     $('now-title').textContent = title; $('now-sub').textContent = reason ? name + ' · ' + reason : name;
     $('player').hidden = false;
     renderQueue();
-    const started = current;
+    const selected = current;
     audio.play().then(() => {
-      if (!historyEnabled || current !== started) return;
+      if (current !== selected) return;
+      selected.started = true;
+      if (!historyEnabled) return;
       const key = trackKey(artist, track);
       playedHistory = [...playedHistory.filter(k => k !== key), key].slice(-50);
       historyStatus(storePlayHistory() ? '' : 'Browser storage is unavailable; recent plays are not persisted.');
@@ -269,7 +290,12 @@
   if ('mediaSession' in navigator) {
     navigator.mediaSession.setActionHandler('play', () => audio.play());
     navigator.mediaSession.setActionHandler('pause', () => audio.pause());
-    navigator.mediaSession.setActionHandler('seekto', (d) => { audio.currentTime = d.seekTime; });
+    for (const [action, handler] of Object.entries({
+      previoustrack: goBack, nexttrack: advance, seekto: d => { audio.currentTime = d.seekTime; }
+    })) {
+      try { navigator.mediaSession.setActionHandler(action, handler); }
+      catch (_) { /* Some WebViews expose only a subset of media controls. */ }
+    }
   }
 
   // A track row: art, title, artist, play button, optional extra buttons.
@@ -438,6 +464,14 @@
     await loadPlaylists();
   }
   let playlistPick = null;
+  function pickerMode() {
+    const create = $('playlist-picker-list').value === 'new';
+    $('playlist-new').hidden = !create;
+    $('playlist-new-name').disabled = !create;
+    $('playlist-picker-add').textContent = create ? 'Create playlist' : 'Add track';
+    $('playlist-picker-status').textContent = '';
+  }
+  $('playlist-picker-list').addEventListener('change', pickerMode);
   async function openPlaylistPicker(it) {
     const lists = await act('ares.playlists');
     const options = $('playlist-picker-list');
@@ -448,9 +482,14 @@
       options.append(option);
     }
     playlistPick = { artist: it.artist, track: it.track, lists };
-    $('playlist-picker-add').disabled = !lists.length;
-    $('playlist-picker-status').textContent = lists.length ? '' :
-      'Save an Up next queue as a playlist first.';
+    if (lists.length < 50) {
+      const option = el('option', null, 'Create new playlist…');
+      option.value = 'new';
+      options.append(option);
+    }
+    $('playlist-new-name').value = '';
+    $('playlist-picker-add').disabled = false;
+    pickerMode();
     $('playlist-picker').showModal();
   }
   $('playlist-picker-close').addEventListener('click', () => $('playlist-picker').close());
@@ -460,11 +499,16 @@
     const pick = playlistPick;
     const selection = pick?.lists.find(p => p.id === $('playlist-picker-list').value);
     const add = $('playlist-picker-add');
-    if (!selection || add.disabled) return;
+    const create = $('playlist-picker-list').value === 'new';
+    if (!pick || (!selection && !create) || add.disabled) return;
     add.disabled = true;
     try {
-      await act('ares.playlist_append', { id: selection.id, revision: selection.revision || 0,
-        artist: pick.artist, track: pick.track });
+      const ref = { artist: pick.artist, track: pick.track };
+      if (create) {
+        await act('ares.playlist_save', { name: $('playlist-new-name').value, tracks: [ref] });
+      } else {
+        await act('ares.playlist_append', { id: selection.id, revision: selection.revision || 0, ...ref });
+      }
       if (playlistPick === pick) $('playlist-picker').close();
       await loadPlaylists();
       toast('Added to private playlist');
@@ -679,7 +723,7 @@
     const head = el('div', 'headrow');
     const title = el('strong', null, t.title);
     const vis = el('span', 'badge', t.visibility === 'published' ? 'Published' : 'Draft');
-    const prev = button('Preview', 'ghost', async () => { current = null; audio.src = '/api/draft/' + t.media.hash.replace('sha256:', ''); $('now-title').textContent = t.title; $('now-sub').textContent = 'Preview'; $('player').hidden = false; await audio.play(); });
+    const prev = button('Preview', 'ghost', async () => { previous = current = null; renderQueue(); audio.src = '/api/draft/' + t.media.hash.replace('sha256:', ''); $('now-title').textContent = t.title; $('now-sub').textContent = 'Preview'; $('player').hidden = false; await audio.play(); });
     const library = button('Add to private Library', 'plain', async () => {
       const item = await act('ares.library_import_local', { track: t.id });
       toast('Added privately; not published');

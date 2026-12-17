@@ -151,3 +151,9 @@ workflows without adopting accounts, cloud recommendations or commercial-stream 
 
 - Play an album or private playlist immediately, keeping the previous queue behind it. Filter Library and playlist choices to local sources and verified host copies. Tested a private album, an excluded remote bookmark, cached playlist repeats, preserved queue, natural advance and viewport width at 390 px in Chromium. The process acceptance test now restarts the listener after stopping the origin.
 - Job 154705883138 timed out waiting for ADB with the emulator already gone. Bound AVD creation, use the Android emulator software GPU mode, detect early exit and print the emulator log on failure. YAML and Bash syntax checked, simulated early exit and boot success checked. Actual boot and Android playback require separate verification.
+
+### Player controls and interrupted transfers
+
+- Chromium at 390 px verified creating the first and another private playlist directly from saved tracks, keyboard selection of a later Up next entry with focus retained, one-step Previous across a local import and a verified cached FLAC, forward playback, no persisted history by default and no autoplay on reload. Media Session hardware buttons remain unverified.
+- The offline Library regression now interrupts the HTTP response halfway through the FLAC. The incomplete copy stays unverified and a fresh user retry succeeds without clearing the signed hash. This retries from the start.
+- CI job 154720444070 identified a missing ares-ci.ini before boot. Use one explicit AVD home, an explicit device profile and preflight both the file and emulator device list. YAML and Bash syntax verified locally. Cloud has no KVM device.

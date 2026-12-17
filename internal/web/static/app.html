@@ -180,6 +180,7 @@
   <h2 id="playlist-picker-title">Add saved track to playlist</h2>
   <form id="playlist-picker-form">
     <label>Playlist <select id="playlist-picker-list" required></select></label>
+    <label id="playlist-new" hidden>New playlist name <input id="playlist-new-name" required maxlength="80" disabled></label>
     <p id="playlist-picker-status" class="hint" aria-live="polite"></p>
     <div class="row-actions"><button id="playlist-picker-add" class="plain" type="submit">Add track</button>
       <button id="playlist-picker-close" class="ghost" type="button">Cancel</button></div>
@@ -199,6 +200,7 @@
   <form method="dialog"><button id="close-queue" class="plain" type="submit">Close</button></form>
   <h2 id="queue-title">Up next</h2>
   <div class="row-actions">
+    <button class="plain" id="previous-track" type="button">Previous track</button>
     <button class="plain" id="next-track" type="button">Play next track</button>
     <button class="plain" id="shuffle-queue" type="button">Shuffle up next</button>
     <button class="plain" id="clear-queue" type="button">Clear queue</button>

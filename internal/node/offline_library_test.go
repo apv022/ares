@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,7 +22,11 @@ func TestOfflineLibrarySurvivesRestartAndOriginLoss(t *testing.T) {
 	}
 	var requests atomic.Int64
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
+		if requests.Add(1) == 1 {
+			w.Header().Set("Content-Length", strconv.Itoa(len(fixture)))
+			_, _ = w.Write(fixture[:len(fixture)/2])
+			return
+		}
 		_, _ = w.Write(fixture)
 	}))
 	defer origin.Close()
@@ -58,6 +63,14 @@ func TestOfflineLibrarySurvivesRestartAndOriginLoss(t *testing.T) {
 	}
 	if got, err := n.SaveOffline(ctx, k.ID(), large.ID); err != nil || !strings.Contains(got[large.ID], "cache limit") || requests.Load() != 0 {
 		t.Fatalf("over-quota transfer not denied before network: %v %v (%d requests)", got, err, requests.Load())
+	}
+	// A transport interruption must not publish partial audio or permanently
+	// blacklist the signed hash. Retrying starts a fresh verified transfer.
+	if got, err := n.SaveOffline(ctx, k.ID(), track.ID); err != nil || got[track.ID] == "ok" || requests.Load() != 1 {
+		t.Fatalf("interrupted transfer: %v %v", got, err)
+	}
+	if n.Library()[0].VerifiedOnHost || n.isBad(track.Media.Hash) {
+		t.Fatal("incomplete response was cached or marked as substituted audio")
 	}
 	if got, err := n.SaveOffline(ctx, k.ID(), track.ID); err != nil || got[track.ID] != "ok" {
 		t.Fatalf("download: %v %v", got, err)
