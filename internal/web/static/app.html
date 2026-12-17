@@ -62,6 +62,7 @@
       <label>Artist name<input id="p-name" maxlength="100"></label>
       <label>Bio<textarea id="p-bio" maxlength="2000" rows="3"></textarea></label>
       <label>Endpoints <small>(onion address of your media listener, one per line)</small><textarea id="p-endpoints" rows="2" placeholder="http://….onion"></textarea></label>
+      <details><summary>Authorized mirrors</summary><label>Mirror addresses<textarea id="p-mirrors" rows="2" placeholder="One onion address per line"></textarea></label><p class="hint">Only add operators authorized to redistribute this catalog. Mirror changes take effect on the next publish.</p></details>
       <div class="art-row"><div class="art big" id="p-art-view"></div><label class="btn plain file">Choose artwork<input type="file" id="p-art" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label></div>
       <p class="hint">Square artwork works best. You can preview and crop it before saving.</p>
       <label class="switch"><input type="checkbox" role="switch" id="p-discoverable"> List this catalog in Discover</label>

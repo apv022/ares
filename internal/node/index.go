@@ -360,6 +360,15 @@ func MatchCatalog(c *record.Catalog, q string) (int, []string) {
 
 // Search returns listed artists matching q, best first.
 func (ix *Index) Search(q string) []SearchHit {
+	hits, _ := ix.SearchPage(q, 0)
+	return hits
+}
+
+// SearchPage retains deterministic ordering and bounds serialized complete catalogs.
+func (ix *Index) SearchPage(q string, offset int) ([]SearchHit, int) {
+	if offset < 0 || offset >= maxIndexSearchPageHits {
+		return []SearchHit{}, 0
+	}
 	ix.mu.Lock()
 	var raws []json.RawMessage
 	for _, e := range ix.state.Entries {
@@ -384,10 +393,22 @@ func (ix *Index) Search(q string) []SearchHit {
 		}
 		return hits[i].Artist < hits[j].Artist
 	})
-	if len(hits) > maxSearchHits {
-		hits = hits[:maxSearchHits]
+	if offset >= len(hits) {
+		return []SearchHit{}, 0
 	}
-	return hits
+	end, size := offset, 0
+	for end < len(hits) && end < maxIndexSearchPageHits && end-offset < maxSearchHits {
+		size += len(hits[end].Record)
+		if size > 6<<20 && end > offset {
+			break
+		}
+		end++
+	}
+	next := 0
+	if end < len(hits) && end < maxIndexSearchPageHits {
+		next = end
+	}
+	return hits[offset:end], next
 }
 
 // Rules returns a copy of the operator's rules.

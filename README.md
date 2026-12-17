@@ -34,6 +34,22 @@ More: [following](site/assets/screens/following.png), [library](site/assets/scre
 - **Index mode:** run your own Discover index. You choose your peers, your listing policy (open or allowlist) and your deny list. Indexes exchange only signed, opt-in records and never store or proxy audio.
 - **Design:** a responsive workspace with Discover, Following, Library and Studio, a compact phone player, and a customizable accent under Settings → Appearance. The mark is a hollow circle over an inverted V, drawn as a small SVG.
 
+## Authorized mirrors
+
+For catalogs you have permission to redistribute, the artist adds the mirror's onion URL
+with `ares profile --mirror URL` and republishes. Start the mirror on the separate mirror host:
+
+```sh
+ares mirror --origin http://ARTIST.onion --artist ARTIST_KEY --as http://MIRROR.onion
+```
+
+The mirror checks the pinned artist key, the signed nomination and every blob before serving.
+It listens on loopback only; explicitly route your onion service to that listener if you want
+to make it reachable. It has no upload, management or private routes. It checks the origin
+every five minutes, stops serving on a signed full withdrawal or removal, and stops serving an
+unchanged cached revision after 24 hours without a successful origin check. A cold mirror needs
+the origin on first start. This is an availability aid, not a guarantee of anonymity.
+
 ## How it fits together
 
 ```

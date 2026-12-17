@@ -147,7 +147,12 @@
     if (serial !== searchSerial) return;
     box.replaceChildren();
     if (!r.hits || !r.hits.length) box.append(el('p', 'empty-note', 'Nothing found.'));
-    for (const h of r.hits || []) {
+    const hits = r.hits || [];
+    let offset = 0;
+    const more = button('Show more', 'plain', async () => appendPage());
+    function appendPage() {
+      more.remove();
+    for (const h of hits.slice(offset, offset + 30)) {
       const extra = [];
       if (!h.following) extra.push(button('Follow', 'tinted', async () => { await act('ares.follow', { link: h.artist }); toast('Following ' + h.name); }));
       if (h.track) {
@@ -161,6 +166,10 @@
         box.append(row);
       }
     }
+      offset += 30;
+      if (offset < hits.length) box.append(more);
+    }
+    appendPage();
     const failures = Object.entries(r.errors || {});
     const errs = failures.length;
     if (errs) {
@@ -236,7 +245,8 @@
     state = await api('/api/state');
     const c = state.creator;
     $('p-name').value = c.name || ''; $('p-bio').value = c.bio || '';
-    $('p-endpoints').value = (c.endpoints || []).join('\n'); $('p-discoverable').checked = !!c.discoverable;
+    $('p-endpoints').value = (c.endpoints || []).join('\n');
+    $('p-mirrors').value = (c.mirrors || []).join('\n'); $('p-discoverable').checked = !!c.discoverable;
     const pv = $('p-art-view'); pv.replaceChildren();
     if (c.artwork) { const i = el('img', 'art big'); i.alt = 'Artwork'; i.src = '/api/draft/' + c.artwork.hash.replace('sha256:', ''); pv.replaceWith(i); i.id = 'p-art-view'; }
     const box = $('tracks'); box.replaceChildren();
@@ -278,7 +288,7 @@
     return box;
   }
   $('p-save').addEventListener('click', guard(async () => {
-    await act('ares.profile', { name: $('p-name').value, bio: $('p-bio').value, endpoints: $('p-endpoints').value.split('\n').map((s) => s.trim()).filter(Boolean), discoverable: $('p-discoverable').checked });
+    await act('ares.profile', { name: $('p-name').value, bio: $('p-bio').value, endpoints: $('p-endpoints').value.split('\n').map((s) => s.trim()).filter(Boolean), mirrors: $('p-mirrors').value.split('\n').map((s) => s.trim()).filter(Boolean), discoverable: $('p-discoverable').checked });
     toast('Profile saved. Publish to make it public.'); loadStudio();
   }));
   $('p-onion').addEventListener('click', guard(async () => { const r = await act('ares.onion', { listener: 'media' }); toast(r.note); }));

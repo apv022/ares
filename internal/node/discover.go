@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,7 @@ type SearchResult struct {
 var ErrDiscoveryOff = sol.Errorf("discovery_off", "Discover is off: open direct links, or turn discovery on in settings")
 
 const maxQueryLen = 100
+const maxIndexSearchPageHits = 200
 
 // Search asks every enabled index (and my own index, when I run one) at once, verifies each
 // record, keeps the newest per artist key, and matches tracks locally. Records I already know
@@ -73,8 +75,15 @@ func (n *Node) Search(ctx context.Context, q string) (*SearchResult, error) {
 	}
 	if cfg.index() {
 		res.Indexes++
-		for _, h := range n.index.Search(q) {
-			take(h.Record, "this node")
+		for offset := 0; ; {
+			hits, next := n.index.SearchPage(q, offset)
+			for _, h := range hits {
+				take(h.Record, "this node")
+			}
+			if next <= offset {
+				break
+			}
+			offset = next
 		}
 	}
 	pol, cl := n.currentPolicy()
@@ -87,29 +96,40 @@ func (n *Node) Search(ctx context.Context, q string) (*SearchResult, error) {
 			defer wg.Done()
 			cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
-			body, err := pol.Get(cctx, cl, u+"/ares/v1/index/search?q="+url.QueryEscape(q), 8<<20)
-			if err != nil {
+			for offset, page := 0, 0; page < 4; page++ {
+				values := url.Values{"q": {q}}
+				if offset > 0 {
+					values.Set("offset", strconv.Itoa(offset))
+				}
+				body, err := pol.Get(cctx, cl, u+"/ares/v1/index/search?"+values.Encode(), 8<<20)
+				if err != nil {
+					mu.Lock()
+					res.Errors[u] = errText(err)
+					mu.Unlock()
+					return
+				}
+				var resp struct {
+					Hits []SearchHit `json:"hits"`
+					Next int         `json:"next_offset"`
+				}
+				if json.Unmarshal(body, &resp) != nil {
+					mu.Lock()
+					res.Errors[u] = "bad reply"
+					mu.Unlock()
+					return
+				}
+				if len(resp.Hits) > maxSearchHits {
+					resp.Hits = resp.Hits[:maxSearchHits]
+				}
 				mu.Lock()
-				res.Errors[u] = errText(err)
+				for _, h := range resp.Hits {
+					take(h.Record, u)
+				}
 				mu.Unlock()
-				return
-			}
-			var resp struct {
-				Hits []SearchHit `json:"hits"`
-			}
-			if json.Unmarshal(body, &resp) != nil {
-				mu.Lock()
-				res.Errors[u] = "bad reply"
-				mu.Unlock()
-				return
-			}
-			if len(resp.Hits) > maxSearchHits {
-				resp.Hits = resp.Hits[:maxSearchHits]
-			}
-			for _, h := range resp.Hits {
-				mu.Lock()
-				take(h.Record, u)
-				mu.Unlock()
+				if resp.Next <= offset || resp.Next >= maxIndexSearchPageHits {
+					break
+				}
+				offset = resp.Next
 			}
 		}(ix.URL)
 	}

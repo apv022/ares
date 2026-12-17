@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,6 +52,17 @@ func serveStatic(w http.ResponseWriter, r *http.Request, name, typ string) {
 // no-login pages for people and players. It answers GET and HEAD only and knows nothing else:
 // drafts, uploads, settings and keys are unreachable from here.
 func (n *Node) MediaHandler() http.Handler {
+	return publicMedia{served: n.Served, open: func(ctx context.Context, hash string) (io.ReadSeekCloser, int64, error) {
+		return n.blobs.Open(ctx, hash)
+	}}.handler()
+}
+
+type publicMedia struct {
+	served func() *record.Verified
+	open   func(context.Context, string) (io.ReadSeekCloser, int64, error)
+}
+
+func (n publicMedia) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		publicHeaders(w)
 		if !readOnly(w, r) {
@@ -78,8 +90,8 @@ func (n *Node) MediaHandler() http.Handler {
 	})
 }
 
-func (n *Node) serveCatalog(w http.ResponseWriter, r *http.Request) {
-	v := n.Served()
+func (n publicMedia) serveCatalog(w http.ResponseWriter, r *http.Request) {
+	v := n.served()
 	if v == nil {
 		writeErr(w, sol.Errorf("not_found", "nothing published"))
 		return
@@ -93,9 +105,9 @@ func (n *Node) serveCatalog(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(raw))
 }
 
-func (n *Node) servePublicMedia(w http.ResponseWriter, r *http.Request, hx string) {
+func (n publicMedia) servePublicMedia(w http.ResponseWriter, r *http.Request, hx string) {
 	hash := "sha256:" + hx
-	v := n.Served()
+	v := n.served()
 	if !record.ValidHash(hash) || v == nil {
 		writeErr(w, sol.Errorf("not_found", "not found"))
 		return
@@ -122,7 +134,7 @@ func (n *Node) servePublicMedia(w http.ResponseWriter, r *http.Request, hx strin
 		writeErr(w, sol.Errorf("not_found", "not found"))
 		return
 	}
-	f, size, err := n.blobs.Open(r.Context(), m.Hash)
+	f, size, err := n.open(r.Context(), m.Hash)
 	if err != nil {
 		writeErr(w, sol.Errorf("not_found", "media missing on this host"))
 		return
@@ -184,8 +196,8 @@ var pageTmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 
 var gonePage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Withdrawn · Ares</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/public.css"></head><body><header><img src="/static/logo.svg" alt=""><b>Ares</b></header><main><h1>Withdrawn</h1><p class="note">The artist withdrew this catalog.</p></main></body></html>`
 
-func (n *Node) servePage(w http.ResponseWriter, r *http.Request, track string) {
-	v := n.Served()
+func (n publicMedia) servePage(w http.ResponseWriter, r *http.Request, track string) {
+	v := n.served()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	if v == nil {
@@ -275,7 +287,13 @@ func (n *Node) IndexHandler() http.Handler {
 				writeErr(w, sol.Errorf("bad_request", "q is 1 to 100 characters"))
 				return
 			}
-			writeJSON(w, map[string]any{"hits": ix.Search(qs)})
+			offset, err := strconv.Atoi(q.Get("offset"))
+			if q.Has("offset") && (err != nil || offset < 0 || offset >= maxIndexSearchPageHits) {
+				writeErr(w, sol.Errorf("bad_request", "invalid search offset"))
+				return
+			}
+			hits, next := ix.SearchPage(qs, offset)
+			writeJSON(w, map[string]any{"hits": hits, "next_offset": next})
 		case strings.HasPrefix(p, "/ares/v1/index/artist/"):
 			a := strings.TrimPrefix(p, "/ares/v1/index/artist/")
 			raw := ix.Lookup(a)

@@ -34,11 +34,11 @@ Not run:
 ## Next work
 
 1. Run the first slice for real: Ares under a running Sol on two machines, publish the media listener through `sol.onions.host`, and play and seek a track from Tor Browser on a phone with no login. Record the result here.
-2. Larger cold tracks still stream and verify separately; design verified chunks to retain fast startup and seeking without a second transfer.
-3. Pass on discovery withdrawals between index peers beyond the latest record per artist (today an index exports the newest record; check behaviour after an index restart with a long-offline peer).
+2. Larger cold tracks still stream and verify separately. Metadata HEAD no longer starts a full fetch. For a future record version, sign fixed-size chunk digests or a Merkle root with a bounded proof format; verify each chunk before yielding it and cache those same checked bytes. Keep v1 behavior until both verification and seek are tested.
+3. Index restart/offline peer regression confirms an ordinary signed discovery withdrawal persists and blocks stale replay; design signed history beyond the latest record per artist separately.
 4. Expand browser verification to cover per-track crop, preserve original, and cancel.
-5. Mirrors: the record carries mirrors, but there is no command to run or verify a mirror host. Add `ares mirror` that fetches a catalog's media, checks hashes and serves it read-only.
-6. Listener-side search ranking and paging beyond 50 results. Per-index errors are rendered in Discover; verify the error disclosure in the browser.
+5. Native `ares mirror` requires the artist’s signed nomination. Controlled HTTP regression covers verification, ranges, route isolation, withdrawal and replay; real onion mirror failover remains to be checked.
+6. Bounded Discover paging lifts the 50-result index limit, with progressive rendering and per-index errors. Tune ranking with a larger real catalog.
 7. `ares set` and `ares profile` need a running node; consider an offline mode for first-time setup.
 8. A one-command disposable demo script (two hosts, two indexes) for manual checks, reusing the e2e setup.
 9. Choose a license.

@@ -129,6 +129,13 @@ func (n *Node) serveMedia(w http.ResponseWriter, r *http.Request, v *record.Veri
 		serveSeeker(w, r, m.Type, size, f)
 		return
 	}
+	// A metadata-only probe should never start a whole-track download.
+	if r.Method == http.MethodHead {
+		if err := n.proxy(w, r, v.Catalog, m); err != nil {
+			writeErr(w, err)
+		}
+		return
+	}
 	// Verify small cold tracks before playback, using one upstream transfer including
 	// subsequent seeks. For large tracks retain range-first playback so startup
 	// doesn't depend on downloading the whole track.

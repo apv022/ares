@@ -375,3 +375,78 @@ func TestColdSmallTrackVerifiesOnceAndSeeksOnMirror(t *testing.T) {
 		t.Fatalf("upstream whole-track transfers = %d, want 1", requests.Load())
 	}
 }
+
+func TestRestartedIndexDeliversWithdrawalToAnOfflinePeer(t *testing.T) {
+	dir := t.TempDir()
+	origin, err := openIndex(dir, time.Now, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := openIndex(t.TempDir(), time.Now, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, _ := record.NewKey()
+	listed := catalog(t, k, 11, true, "Harbor")
+	for _, ix := range []*Index{origin, peer} {
+		if ok, err := ix.Accept(listed, "fixture"); !ok || err != nil {
+			t.Fatalf("accept catalog: %t %v", ok, err)
+		}
+	}
+	cursor := origin.Info().Pos
+	if ok, err := origin.Accept(withdrawal(t, k, 12, record.ScopeDiscovery), "fixture"); !ok || err != nil {
+		t.Fatalf("accept withdrawal: %t %v", ok, err)
+	}
+	origin, err = openIndex(dir, time.Now, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, next := origin.Since(cursor, 1)
+	if next <= cursor || len(page) != 1 {
+		t.Fatalf("missing withdrawal after restart: next=%d page=%v", next, page)
+	}
+	if ok, err := peer.Accept(page[0].Record, "peer"); !ok || err != nil {
+		t.Fatalf("peer accepts withdrawal: %t %v", ok, err)
+	}
+	if len(peer.Search("harbor")) != 0 {
+		t.Fatal("withdrawn artist kept in peer search")
+	}
+	if _, err := peer.Accept(listed, "replay"); !errors.Is(err, ErrStale) {
+		t.Fatalf("peer accepted replay: %v", err)
+	}
+}
+
+func TestDiscoverFetchesTheNextIndexPage(t *testing.T) {
+	index := openTestNode(t)
+	for i := 0; i < maxSearchHits+5; i++ {
+		k, _ := record.NewKey()
+		if _, err := index.index.Accept(catalog(t, k, 1, true, "Shared title"), "fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, next := index.index.SearchPage("shared", 0)
+	second, end := index.index.SearchPage("shared", next)
+	if len(first) != maxSearchHits || next != maxSearchHits || len(second) != 5 || end != 0 {
+		t.Fatalf("index page lengths %d/%d, cursors %d/%d", len(first), len(second), next, end)
+	}
+	if first[len(first)-1].Artist >= second[0].Artist {
+		t.Fatal("search page ordering is not stable")
+	}
+	srv := httptest.NewServer(index.IndexHandler())
+	defer srv.Close()
+	listener := openTestNode(t)
+	yes := true
+	if _, err := listener.SetSettings(SettingsInput{AllowLocal: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := listener.AddIndex(srv.URL, "Fixture Index"); err != nil {
+		t.Fatal(err)
+	}
+	results, err := listener.Search(context.Background(), "shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results.Hits) != 55 || len(results.Errors) != 0 {
+		t.Fatalf("merged search got %d hits, errors %v", len(results.Hits), results.Errors)
+	}
+}

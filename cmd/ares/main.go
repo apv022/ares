@@ -37,6 +37,7 @@ const usage = `Ares: music you host yourself.
 Run the node:
   ares serve [--ui 127.0.0.1:8790]       standalone node with a private web UI on loopback
   ares ui                                print the private UI's sign-in link
+  ares mirror --origin URL --artist KEY --as MY_URL [--listen 127.0.0.1:8793]
   (under Sol, Sol starts "ares" itself; use "sol do ares.<action>" or this CLI with --dir)
 
 Creator:
@@ -171,6 +172,8 @@ func (c *CLI) Run(args []string) error {
 	switch cmd {
 	case "serve":
 		return c.serve(rest)
+	case "mirror":
+		return c.mirror(rest)
 	case "version":
 		return c.print(map[string]any{"version": ares.Version})
 	case "manifest":
