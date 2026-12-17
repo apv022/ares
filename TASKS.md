@@ -146,3 +146,8 @@ workflows without adopting accounts, cloud recommendations or commercial-stream 
 
 - Passed make check including real processes and race tests. At 390 px in headless Chromium, uploaded a generated FLAC through Studio, accepted title and album/track suggestions, queued the album and saved a private playlist. Published the fixture only to loopback. A separate listener followed and bookmarked via CLI, labeled the track independently in Library, queued and saved the album, appended a repeat and used Download on host.
 - Stopped both processes and restarted only the listener. A fresh browser loaded the playlist, moved a track by keyboard, played the cached FLAC to its natural end with automatic advance off, then played the next entry manually. This verifies host caching. Device-local offline, Android hardware, Tor and live Sol remain untested here.
+
+### Collection playback and Android diagnostics
+
+- Play an album or private playlist immediately, keeping the previous queue behind it. Filter Library and playlist choices to local sources and verified host copies. Tested a private album, an excluded remote bookmark, cached playlist repeats, preserved queue, natural advance and viewport width at 390 px in Chromium. The process acceptance test now restarts the listener after stopping the origin.
+- Job 154705883138 timed out waiting for ADB with the emulator already gone. Bound AVD creation, use the Android emulator software GPU mode, detect early exit and print the emulator log on failure. YAML and Bash syntax checked, simulated early exit and boot success checked. Actual boot and Android playback require separate verification.

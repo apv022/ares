@@ -491,6 +491,9 @@ func TestAcceptance(t *testing.T) {
 		second := tr[1].(map[string]any)["id"].(string)
 		ln.run("save", a2, first, "--offline")
 		art2.stop()
+		// Require a persistent cache and catalog, independent of in-memory state.
+		ln.stop()
+		ln.start()
 		out := filepath.Join(t.TempDir(), "x")
 		ln.run("fetch", a2, first, "--out", out) // saved offline: still plays
 		ln.wantErr("origin_offline", "fetch", a2, second, "--out", out)

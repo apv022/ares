@@ -142,3 +142,6 @@ main { box-sizing: border-box; max-width: 1600px; padding: clamp(16px,3vw,44px);
 .queue-item .txt { flex: 1 1 9rem; }
 #queue { max-width: min(38rem, 94vw); max-height: 85vh; overflow: auto; }
 #open-queue { white-space: nowrap; }
+#library-list .item, #library-playlists .item { flex-wrap: wrap; }
+#library-list .txt, #library-playlists .txt { flex: 1 1 12rem; overflow-wrap: anywhere; }
+.library-group > button { margin: 0 8px 4px 0; }

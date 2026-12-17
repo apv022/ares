@@ -526,31 +526,56 @@
       if (playlistDraft === draft) $('playlist-editor-status').textContent = err.message;
     } finally { submit.disabled = false; }
   }));
+  function includedOnHost(t) {
+    return !$('host-only').checked || (t.available && (t.own_source || t.verified_on_host));
+  }
+  // Keep the existing queue behind the selected collection. Never silently
+  // discard a listener's choices or partially insert an oversized collection.
+  function collectionActions(kind, entries) {
+    function start(now) {
+      if (!entries.length) return;
+      if (upcoming.length + entries.length - Number(now) > 100) {
+        toast('This ' + kind + ' will not fit in Up next', true);
+        return;
+      }
+      if (now) {
+        const [first, ...rest] = entries;
+        upcoming.unshift(...rest);
+        play(first.artist, first.track, first.title, first.name, undefined, first.draftHash);
+      } else {
+        upcoming.push(...entries);
+        $('player').hidden = false;
+      }
+      renderQueue();
+    }
+    const controls = [button('Play ' + kind, 'tinted', () => start(true)),
+      button('Queue ' + kind, 'plain', () => start(false))];
+    for (const b of controls) b.disabled = !entries.length;
+    return controls;
+  }
+  let savedPlaylists = [];
   async function loadPlaylists() {
-    const lists = await act('ares.playlists');
+    savedPlaylists = await act('ares.playlists');
+    renderPlaylists();
+  }
+  function renderPlaylists() {
+    const lists = savedPlaylists;
     const box = $('library-playlists');
     box.replaceChildren();
     if (!lists.length) box.append(el('p', 'hint', 'Save an explicit Up next queue as a playlist.'));
+    const byTrack = new Map(savedTracks.filter(it => it.available && it.track_record && includedOnHost(it))
+      .map(t => [trackKey(t.artist, t.track), t]));
     for (const p of lists) {
       const row = el('div', 'item');
       const txt = el('div', 'txt');
-      const byTrack = new Map(savedTracks.filter(it => it.available && it.track_record)
-        .map(t => [trackKey(t.artist, t.track), t]));
       const entries = p.tracks.flatMap(ref => {
         const t = byTrack.get(trackKey(ref.artist, ref.track));
         return t ? [{ artist: t.artist, track: t.track, title: t.title, name: t.name,
           draftHash: t.local_import ? t.track_record.media.hash : undefined }] : [];
       });
       txt.append(el('strong', null, p.name), el('div', 'hint',
-        entries.length + ' playable of ' + p.tracks.length + ' tracks'));
-      const add = button('Queue playlist', 'plain', () => {
-        if (upcoming.length + entries.length > 100) { toast('This playlist will not fit in Up next', true); return; }
-        upcoming.push(...entries);
-        $('player').hidden = false;
-        renderQueue();
-      });
-      add.disabled = !entries.length;
-      row.append(txt, add, button('Edit playlist', 'ghost', () => openPlaylistEditor(p)), button('Delete playlist', 'ghost', async () => {
+        entries.length + ($('host-only').checked ? ' on host of ' : ' playable of ') + p.tracks.length + ' tracks'));
+      row.append(txt, ...collectionActions('playlist', entries), button('Edit playlist', 'ghost', () => openPlaylistEditor(p)), button('Delete playlist', 'ghost', async () => {
         if (!confirm('Delete this playlist? Your saved tracks stay.')) return;
         await act('ares.playlist_remove', { id: p.id });
         await loadPlaylists();
@@ -561,7 +586,7 @@
   function renderLibrary() {
     const needle = $('library-filter').value.trim().toLocaleLowerCase();
     const order = $('library-sort').value;
-    const list = savedTracks.filter(it => [it.name, it.title, it.album].some(x => (x || '').toLocaleLowerCase().includes(needle)));
+    const list = savedTracks.filter(it => includedOnHost(it) && [it.name, it.title, it.album].some(x => (x || '').toLocaleLowerCase().includes(needle)));
     if (order === 'artist' || order === 'title') list.sort((a, b) => {
       const key = order === 'artist' ? 'name' : 'title';
       return (a[key] || '').localeCompare(b[key] || '') || (a.title || '').localeCompare(b.title || '');
@@ -582,19 +607,10 @@
         if (!groups.has(key)) {
           const group = el('section', 'library-group');
           const entries = [];
-          const action = button('Queue album', 'plain', () => {
-            if (upcoming.length + entries.length > 100) {
-              toast('This album will not fit in Up next', true);
-              return;
-            }
-            upcoming.push(...entries);
-            $('player').hidden = false;
-            renderQueue();
-          });
-          action.disabled = true;
+          const controls = collectionActions('album', entries);
           group.append(el('h2', null, (it.album || 'Unfiled') + ' · ' + it.name));
-          if (it.album) group.append(action);
-          groups.set(key, { group, entries, action });
+          if (it.album) group.append(...controls);
+          groups.set(key, { group, entries, controls });
           box.append(group);
         }
         const albumGroup = groups.get(key);
@@ -603,7 +619,7 @@
         if (it.available && it.track_record) {
           albumGroup.entries.push({ artist: it.artist, track: it.track, title: it.title, name: it.name,
             draftHash: it.local_import ? it.track_record.media.hash : undefined });
-          albumGroup.action.disabled = false;
+          for (const b of albumGroup.controls) b.disabled = false;
         }
       }
       const edit = button('Edit labels', 'ghost', () => editLabels(it));
@@ -636,6 +652,7 @@
   }
 
   $('library-filter').addEventListener('input', renderLibrary);
+  $('host-only').addEventListener('change', () => { renderLibrary(); renderPlaylists(); });
   $('library-sort').addEventListener('change', renderLibrary);
 
   // Studio.

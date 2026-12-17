@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           sdkmanager emulator 'system-images;android-35;google_apis;x86_64' platform-tools
-          printf 'no\n' | avdmanager create avd --force --name ares-ci \
+          printf 'no\n' | timeout 90 avdmanager create avd --force --name ares-ci \
             --package 'system-images;android-35;google_apis;x86_64'
           if [[ -e /dev/kvm ]]; then
             sudo chown "$USER" /dev/kvm
@@ -46,11 +46,28 @@ jobs:
             accel=(-accel off)
           fi
           "$ANDROID_HOME/emulator/emulator" @ares-ci -no-window -no-audio -no-boot-anim \
-            "${accel[@]}" -gpu swiftshader_indirect -no-snapshot > "$RUNNER_TEMP/ares-emulator.log" 2>&1 &
+            "${accel[@]}" -gpu software -no-snapshot > "$RUNNER_TEMP/ares-emulator.log" 2>&1 &
           emulator_pid=$!
-          trap 'adb emu kill || kill "$emulator_pid" || true' EXIT
-          timeout 240 adb wait-for-device
-          timeout 240 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 3; done'
+          cleanup() {
+            result=$?
+            if (( result != 0 )); then
+              tail -100 "$RUNNER_TEMP/ares-emulator.log" || true
+            fi
+            kill "$emulator_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          deadline=$((SECONDS + 480))
+          until [[ $(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo "Emulator exited before Android finished booting" >&2
+              exit 1
+            fi
+            if (( SECONDS >= deadline )); then
+              echo "Timed out waiting for Android boot" >&2
+              exit 1
+            fi
+            sleep 3
+          done
           BT="$ANDROID_HOME/build-tools/35.0.0"
           keytool -genkeypair -keystore "$RUNNER_TEMP/ares-test.p12" -storepass android -keypass android \
             -alias test -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=Disposable Ares CI'
