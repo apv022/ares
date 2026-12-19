@@ -65,6 +65,16 @@ Not run:
 
 - [x] Prepared an offline record with the real Sol CLI and a disposable key from four desktop bundles; rejected overwrite and mismatched version.
 - [x] Install the signed v0.1.0 Linux amd64 desktop artifact and update to a locally built v0.1.1 fixture in a disposable real Sol daemon. The daemon's supported TCP test API and fake-Tor transport were used; the disposable publisher key, registered version, and executable were verified. No consumer GitHub login or official channel publication.
+- [ ] Verify hosted playback before opting the generated Sol manifest into
+  `paired_ui`. Ares currently declares a local UI only. Use Sol’s verified
+  `sol.CallerOf` identity for private requests and keep artist controls
+  and the public listener separate. Open and seek a synthetic recording
+  from a paired browser without installing Ares there. Reject a non-owner
+  on the same private route and verify revocation stops new requests.
+  Keep Android playback controls separate. For hosted updates, sign a
+  Sol channel offer for the actual bundle and declare the exact compatible
+  predecessor only after proving bundle rollback preserves the library
+  and artist identity. A standalone CLI attestation cannot authorize it.
 - [ ] Verify the installed child process and app UI on a real host; this runner blocks the Unix sockets used by the Sol app host and Ares CLI. Keep Android APK and channel-signing keys separate.
 
 
