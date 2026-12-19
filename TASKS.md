@@ -2,6 +2,8 @@
 
 ## Local CLI update
 
+- [x] Installer fixture checks the exact archive digest, release commit and workflow policy. Missing or rejected evidence leaves Sol registration and the executable untouched.
+
 - [x] Add `ares update [--check]` for the personal installer binary using the shared Sol CLI updater. Reject peer targeting. The transient attestation storage URL returned Forbidden. Verify the inline bundle from the digest API against the official workflow and exact tag commit. Verified the 0.1.4 Linux archive through the installer verification steps and replaced a disposable CLI. That release predates the command.
 - [ ] Confirm the first released version containing the new command before directing users of older builds to it.
 
