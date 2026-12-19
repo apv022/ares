@@ -1,5 +1,11 @@
 # Ares tasks
 
+## Local CLI update
+
+- [x] Add `ares update [--check]` for the personal installer binary using the shared Sol CLI updater. Reject peer targeting. The transient attestation storage URL returned Forbidden. Verify the inline bundle from the digest API against the official workflow and exact tag commit. Verified the 0.1.4 Linux archive through the installer verification steps and replaced a disposable CLI. That release predates the command.
+- [ ] Confirm the first released version containing the new command before directing users of older builds to it.
+
+
 ## Done in 0.1.0 (unreleased)
 
 - [x] **M1: Publish and play.** Creator upload with audio and artwork sniffing, credits, rights and per-track draft or published visibility; atomic signed catalog publication; separate read-only media listener (loopback, opt-in by mode) with HTML artist and track pages, byte ranges and seek; share links; private UI and CLI; Sol app manifest, Sol blobs, Sol `catalog` feed and a request to Sol's public onion publisher for the media listener.

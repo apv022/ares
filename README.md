@@ -4,7 +4,13 @@
 
 Ares is a Sol-native music player and artist-hosted publishing network. An artist hosts their own tracks, adds credits, rights and artwork, and publishes a signed catalog. Anyone with the link can play, seek and follow from another device: no account, no login, no Sol contact. Independent index nodes make opt-in catalogs findable in Discover; none of them is required, and none of them hosts audio. Noise Machine is for making music; Ares is for listening and sharing.
 
-Status: version 0.1.0, the first end-to-end slice. Nothing is released. [TASKS.md](TASKS.md) records what was verified, what was not, and what is next.
+The [0.1.4 release](https://github.com/apv022/ares/releases/tag/v0.1.4) predates the CLI update command. [TASKS.md](TASKS.md) records what was verified, what was not, and what is next.
+
+## Update the standalone CLI
+
+On versions with this command, run `ares update --check` to check the latest stable build without replacing anything, then `ares update` to replace only the personal executable in `~/.local/bin`. Use a recent authenticated GitHub CLI with attestation support. Verification requires the official Ares workflow and release commit on Linux or macOS. A missing build attestation blocks replacement.
+
+The previous executable stays beside it as `ares.previous`. Restart running CLI sessions deliberately. This leaves Sol app data, other devices and running services alone. For the Sol-managed bundle use the original verified bundle installer or `sol do sol.apps.update --id ares` if listed by `sol do sol.apps.updates`. Source and package installs should use their original build or package manager. Older versions need the verified distribution path for the first upgrade.
 
 ## Screenshots
 

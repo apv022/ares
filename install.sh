@@ -34,7 +34,19 @@ printf '%s\n' "$tag" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-
 asset="$tmp/ares-$os-$arch.tar.gz"
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
   --output "$asset" "https://github.com/$repo/releases/download/$tag/${asset##*/}"
-gh attestation verify "$asset" --repo "$repo" --deny-self-hosted-runners \
+# Fetch the inline bundle by digest. Do not depend on transient blob URLs.
+commit=$(gh api "repos/$repo/commits/$tag" --jq .sha)
+printf '%s\n' "$commit" | grep -Eq '^[0-9a-f]{40}$' || fail 'cannot resolve release commit'
+if command -v sha256sum >/dev/null 2>&1; then
+  digest=$(sha256sum "$asset" | awk '{print $1}')
+else
+  digest=$(shasum -a 256 "$asset" | awk '{print $1}')
+fi
+printf '%s\n' "$digest" | grep -Eq '^[0-9a-f]{64}$' || fail 'cannot hash release archive'
+bundle="$tmp/ares.sigstore.json"
+gh api "repos/$repo/attestations/sha256:$digest" --jq '.attestations[].bundle | select(. != null)' > "$bundle"
+[ -s "$bundle" ] || fail 'missing build attestation'
+gh attestation verify "$asset" --bundle "$bundle" --source-digest "$commit" --repo "$repo" --deny-self-hosted-runners \
   --cert-identity "https://github.com/$repo/.github/workflows/android-release.yml@refs/heads/master" \
   >/dev/null || fail 'release attestation did not match the official Ares build'
 [ "$(tar -tzf "$asset" | sort)" = "$(printf 'app.json\nares\nicon.svg\n')" ] || fail 'unexpected files in signed archive'

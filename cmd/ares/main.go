@@ -29,6 +29,7 @@ import (
 	"github.com/apv022/ares"
 	"github.com/apv022/ares/internal/node"
 	"github.com/apv022/ares/internal/store"
+	"github.com/apv022/sol/sdk/go/cliupdate"
 	"github.com/apv022/sol/sdk/go/sol"
 )
 
@@ -74,6 +75,7 @@ Index operator:
   ares node peer add URL [--name N] | peer remove URL | sync | delist ARTIST_KEY
 
 Other:
+  ares update [--check]    standalone CLI only
   ares status    ares manifest    ares version
 
 Global flags: --dir DIR (data directory; default $ARES_DIR or ~/.local/share/ares), --json (machine-readable output).
@@ -175,6 +177,8 @@ func (c *CLI) Run(args []string) error {
 		return c.serve(rest)
 	case "mirror":
 		return c.mirror(rest)
+	case "update":
+		return cliupdate.Run(context.Background(), "ares", ares.Version, rest, c.out)
 	case "version":
 		return c.print(map[string]any{"version": ares.Version})
 	case "manifest":
