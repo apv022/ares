@@ -62,11 +62,23 @@ Listening:
   ares fetch ARTIST_KEY TRACK_ID --out FILE   download a track through the node (checked against its hash)
   ares library    ares save ARTIST_KEY TRACK_ID [--offline]    ares unsave ARTIST_KEY TRACK_ID
 
+Library folder (kept copies and imported audio, Artist/Album/NN Title):
+  ares library folder                     show the folder, the incoming folder and keep settings
+  ares library dir PATH|default           move the library folder (this machine's CLI only)
+  ares library import                     import audio dropped in the incoming folder
+  ares keep ARTIST_KEY TRACK_ID           keep a verified copy of a published track
+  ares downloader set PATH|clear|show     a program with yt-dlp's command syntax (this machine's CLI only)
+  ares download URL    ares downloads     run it for one link, list recent runs
+  ares search-source set PATH --key KEY|clear|show   a program answering yt-dlp searches (KEYN:query)
+  ares find QUERY [--limit N]             search with it; results carry links for ares download
+  ares torrent add FILE|-   ares torrents  hand magnet links (one per line) to Transmission, show progress
+
 Settings:
   ares config                             ares config export
   ares set [--mode listener|creator|index|both] [--discovery=true|false] [--tor-socks URL]
            [--allow-local=true|false] [--allow-clearnet=true|false] [--cache-mb N] [--max-upload-mb N]
-           [--media-addr HOST:PORT] [--index-addr HOST:PORT]
+           [--media-addr HOST:PORT] [--index-addr HOST:PORT] [--keep-played=true|false]
+           [--keep-format any|lossless] [--torrent-rpc URL] [--torrent-user U] [--torrent-pass P]
   ares index list | add URL [--name N] | remove URL|all | defaults
   ares keys show | export --out FILE | import FILE [--force]
 
@@ -332,7 +344,120 @@ func (c *CLI) Run(args []string) error {
 		}
 		return call("ares.search", map[string]any{"query": strings.Join(pos, " ")})
 	case "library":
+		if len(pos) > 0 {
+			switch pos[0] {
+			case "folder":
+				return call("ares.library_folder", nil)
+			case "import":
+				return call("ares.library_import", nil)
+			case "dir":
+				if err := needArgs(pos, 2, "dir PATH|default"); err != nil {
+					return err
+				}
+				d := ""
+				if pos[1] != "default" {
+					d, _ = filepath.Abs(pos[1])
+				}
+				out, err := ad.post("/api/admin/library", map[string]any{"library_dir": d})
+				if err != nil {
+					return err
+				}
+				return c.printRaw(out)
+			}
+			return usageErr{"library takes folder, dir or import (or nothing to list saved tracks)"}
+		}
 		return call("ares.library", nil)
+	case "keep":
+		if err := needArgs(pos, 2, "ARTIST_KEY TRACK_ID"); err != nil {
+			return err
+		}
+		return call("ares.keep", map[string]any{"artist": pos[0], "track": pos[1]})
+	case "downloader":
+		if err := needArgs(pos, 1, "set PATH, clear or show"); err != nil {
+			return err
+		}
+		switch pos[0] {
+		case "show":
+			return call("ares.library_folder", nil)
+		case "clear", "set":
+			p := ""
+			if pos[0] == "set" {
+				if err := needArgs(pos, 2, "set PATH"); err != nil {
+					return err
+				}
+				p, _ = filepath.Abs(pos[1])
+			}
+			out, err := ad.post("/api/admin/library", map[string]any{"downloader": p})
+			if err != nil {
+				return err
+			}
+			return c.printRaw(out)
+		}
+		return usageErr{"downloader takes set PATH, clear or show"}
+	case "search-source":
+		if err := needArgs(pos, 1, "set PATH --key KEY, clear or show"); err != nil {
+			return err
+		}
+		switch pos[0] {
+		case "show":
+			return call("ares.library_folder", nil)
+		case "clear", "set":
+			body := map[string]any{"search_source": "", "search_key": ""}
+			if pos[0] == "set" {
+				if err := needArgs(pos, 2, "set PATH --key KEY"); err != nil {
+					return err
+				}
+				p, _ := filepath.Abs(pos[1])
+				k := f.str("key")
+				if k == "" {
+					return usageErr{"search-source set needs --key KEY (the part before the number in KEY10:query)"}
+				}
+				body = map[string]any{"search_source": p, "search_key": k}
+			}
+			out, err := ad.post("/api/admin/library", body)
+			if err != nil {
+				return err
+			}
+			return c.printRaw(out)
+		}
+		return usageErr{"search-source takes set PATH --key KEY, clear or show"}
+	case "find":
+		if len(pos) == 0 {
+			return usageErr{"find QUERY"}
+		}
+		a := map[string]any{"query": strings.Join(pos, " ")}
+		if l := f.str("limit"); l != "" {
+			v, err := strconv.Atoi(l)
+			if err != nil {
+				return usageErr{"--limit takes a number"}
+			}
+			a["limit"] = v
+		}
+		return call("ares.source_search", a)
+	case "download":
+		if err := needArgs(pos, 1, "URL"); err != nil {
+			return err
+		}
+		return call("ares.download", map[string]any{"url": pos[0]})
+	case "downloads":
+		return call("ares.downloads", nil)
+	case "torrent":
+		if err := needArgs(pos, 2, "add FILE (magnet links, one per line; - for stdin)"); err != nil {
+			return err
+		}
+		var data []byte
+		var err error
+		if pos[1] == "-" {
+			data, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+		} else {
+			data, err = os.ReadFile(pos[1])
+		}
+		if err != nil {
+			return err
+		}
+		return call("ares.torrent_add", map[string]any{"list": string(data)})
+	case "torrents":
+		return call("ares.torrents", nil)
 	case "save":
 		if err := needArgs(pos, 2, "ARTIST_KEY TRACK_ID"); err != nil {
 			return err
@@ -367,7 +492,11 @@ func (c *CLI) Run(args []string) error {
 		f.setStr(a, "tor-socks", "tor_socks")
 		f.setStr(a, "media-addr", "media_addr")
 		f.setStr(a, "index-addr", "index_addr")
-		for fl, key := range map[string]string{"discovery": "discovery", "allow-local": "allow_local", "allow-clearnet": "allow_clearnet"} {
+		f.setStr(a, "keep-format", "keep_format")
+		f.setStr(a, "torrent-rpc", "torrent_rpc")
+		f.setStr(a, "torrent-user", "torrent_user")
+		f.setStr(a, "torrent-pass", "torrent_pass")
+		for fl, key := range map[string]string{"discovery": "discovery", "allow-local": "allow_local", "allow-clearnet": "allow_clearnet", "keep-played": "keep_played"} {
 			if err := f.setBool(a, fl, key); err != nil {
 				return err
 			}

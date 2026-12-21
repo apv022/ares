@@ -47,10 +47,7 @@ func (n *Node) SavePlaylist(name string, refs []PlaylistTrack, dry bool) (Playli
 	if len(n.playlists) >= 50 {
 		return Playlist{}, sol.Errorf("bad_request", "this host allows up to 50 playlists")
 	}
-	saved := make(map[PlaylistTrack]bool, len(n.library))
-	for _, t := range n.library {
-		saved[PlaylistTrack{t.Artist, t.Track}] = true
-	}
+	saved := n.savedRefsLocked()
 	for _, ref := range refs {
 		if !saved[ref] {
 			return Playlist{}, sol.Errorf("bad_request", "save every queued track to Library before making a playlist")
@@ -127,14 +124,7 @@ func (n *Node) AppendPlaylistTrack(id string, rev uint64, ref PlaylistTrack, dry
 		if len(old.Tracks) >= 100 {
 			return Playlist{}, sol.Errorf("bad_request", "playlist already has 100 entries")
 		}
-		saved := false
-		for _, t := range n.library {
-			if t.Artist == ref.Artist && t.Track == ref.Track {
-				saved = true
-				break
-			}
-		}
-		if !saved {
+		if !n.savedRefsLocked()[ref] {
 			return Playlist{}, sol.Errorf("not_found", "track is not saved in your Library")
 		}
 		next := old
@@ -173,4 +163,21 @@ func (n *Node) RemovePlaylist(id string, dry bool) error {
 		return nil
 	}
 	return sol.Errorf("not_found", "no such playlist")
+}
+
+// savedRefsLocked is every Library reference a playlist may hold: saved tracks and imported
+// files. Callers hold n.mu.
+func (n *Node) savedRefsLocked() map[PlaylistTrack]bool {
+	saved := make(map[PlaylistTrack]bool, len(n.library))
+	for _, t := range n.library {
+		saved[PlaylistTrack{t.Artist, t.Track}] = true
+	}
+	if n.lib != nil {
+		n.lib.mu.Lock()
+		for _, lt := range n.lib.local {
+			saved[PlaylistTrack{n.key.ID(), lt.ID}] = true
+		}
+		n.lib.mu.Unlock()
+	}
+	return saved
 }

@@ -71,6 +71,11 @@ func (n *Node) ServePlay(w http.ResponseWriter, r *http.Request, artist, track s
 		return
 	}
 	n.serveMedia(w, r, v, t.Media)
+	// Keep after serving, so the copy comes from the download the player just verified (or is
+	// still running) instead of a second transfer.
+	if r.Method == http.MethodGet && artist != n.ArtistID() && n.keptPath(t.Media.Hash) == "" {
+		n.maybeKeep(artist, track)
+	}
 }
 
 // ServeArt writes artwork the artist's catalog names (cover or a track's), verified first.
@@ -131,6 +136,12 @@ func (n *Node) serveMedia(w http.ResponseWriter, r *http.Request, v *record.Veri
 			return
 		}
 		_ = f.Close()
+	}
+	// A copy kept in the library folder plays without the artist's server.
+	if f, ok := n.openKept(m); ok {
+		defer f.Close()
+		serveSeeker(w, r, m.Type, m.Size, f)
+		return
 	}
 	// A metadata-only probe should never start a whole-track download.
 	if r.Method == http.MethodHead {
@@ -468,6 +479,12 @@ func (n *Node) SaveOffline(ctx context.Context, artist, track string) (map[strin
 			out[t.ID] = "No verified copy remains in this host's cache."
 		} else {
 			out[t.ID] = "ok"
+			if track != "" {
+				// An explicit download also lands in the library folder.
+				if _, err := n.Keep(ctx, artist, t.ID, true); err != nil && !errors.Is(err, errSkipped) {
+					n.logf("ares: keep %s: %v", t.ID, err)
+				}
+			}
 		}
 	}
 	return out, nil

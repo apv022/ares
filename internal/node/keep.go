@@ -1,0 +1,586 @@
+package node
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/apv022/ares/internal/media"
+	"github.com/apv022/ares/internal/record"
+	"github.com/apv022/ares/internal/store"
+	"github.com/apv022/sol/sdk/go/sol"
+)
+
+// The music library folder: verified copies of what you play ("keep what you play") and audio
+// imported from the incoming folder or a torrent client, laid out as
+// Artist/Album/NN Title.ext. Unlike the media cache it is never evicted. It is private host
+// state: nothing in it is published, sent to indexes or served on the public listeners.
+
+const (
+	maxImportFiles = 2000
+	incomingName   = ".incoming"
+)
+
+// Keep formats.
+const (
+	KeepAny      = "any"
+	KeepLossless = "lossless"
+)
+
+// KeptFile is a verified copy of a published track in the library folder.
+type KeptFile struct {
+	Artist string    `json:"artist"`
+	Track  string    `json:"track"`
+	Path   string    `json:"path"` // relative to the library folder
+	Hash   string    `json:"hash"`
+	Size   int64     `json:"size"`
+	Kept   time.Time `json:"kept"`
+}
+
+// LocalTrack is an audio file imported into the library folder from outside Ares (the incoming
+// folder or a torrent). It has no artist key or signature: it is labelled from its tags or
+// folder names, which are unverified.
+type LocalTrack struct {
+	ID          string    `json:"id"`
+	Title       string    `json:"title"`
+	Artist      string    `json:"artist"`
+	Album       string    `json:"album,omitempty"`
+	TrackNumber int       `json:"track_number,omitempty"`
+	Path        string    `json:"path"`
+	Hash        string    `json:"hash"`
+	Type        string    `json:"type"`
+	Size        int64     `json:"size"`
+	DurationMS  int64     `json:"duration_ms,omitempty"`
+	Source      string    `json:"source,omitempty"`
+	Added       time.Time `json:"added"`
+}
+
+type libraryFolder struct {
+	mu       sync.Mutex
+	kept     map[string]*KeptFile // by media hash
+	local    []LocalTrack
+	inflight map[string]bool
+	verified map[string]time.Time // kept paths whose bytes matched their hash, by mtime
+	keepSem  chan struct{}
+}
+
+func (n *Node) folder() *libraryFolder {
+	n.libOnce.Do(func() {
+		lf := &libraryFolder{kept: map[string]*KeptFile{}, inflight: map[string]bool{},
+			verified: map[string]time.Time{}, keepSem: make(chan struct{}, 1)}
+		_ = store.LoadJSON(n.path("kept.json"), &lf.kept)
+		_ = store.LoadJSON(n.path("local.json"), &lf.local)
+		if lf.kept == nil {
+			lf.kept = map[string]*KeptFile{}
+		}
+		n.lib = lf
+	})
+	return n.lib
+}
+
+// LibraryDir is the music library folder.
+func (n *Node) LibraryDir() string {
+	c := n.Config()
+	if c.LibraryDir != "" {
+		return c.LibraryDir
+	}
+	return filepath.Join(n.dir, "library")
+}
+
+var unsafeName = regexp.MustCompile(`[/\\:*?"<>|]`)
+
+// pathPart makes one folder or file name safe on Linux, macOS, Windows and Android storage.
+func pathPart(s, fallback string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = unsafeName.ReplaceAllString(s, "_")
+	s = strings.Trim(strings.TrimSpace(s), ". ")
+	if r := []rune(s); len(r) > 80 {
+		s = strings.TrimSpace(string(r[:80]))
+	}
+	if s == "" || s == "." || s == ".." {
+		return fallback
+	}
+	return s
+}
+
+// libraryPath is Artist/Album/NN Title.ext, relative to the library folder.
+func libraryPath(artist, album string, number int, title, typ string) string {
+	name := pathPart(title, "Untitled")
+	if number > 0 {
+		name = fmt.Sprintf("%02d %s", number, name)
+	}
+	return filepath.Join(pathPart(artist, "Unknown artist"), pathPart(album, "Singles"), name+media.Extension(typ))
+}
+
+// placeFile moves or copies src to a free path under the library folder, never overwriting a
+// different file. It returns the relative path used.
+func placeFile(root, rel, src string, move bool) (string, error) {
+	ext := filepath.Ext(rel)
+	base := strings.TrimSuffix(rel, ext)
+	for i := 1; i < 1000; i++ {
+		cand := rel
+		if i > 1 {
+			cand = fmt.Sprintf("%s (%d)%s", base, i, ext)
+		}
+		dst := filepath.Join(root, cand)
+		if _, err := os.Lstat(dst); err == nil {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return "", err
+		}
+		if move {
+			if err := os.Rename(src, dst); err == nil {
+				return cand, nil
+			}
+		}
+		if err := copyFile(src, dst); err != nil {
+			return "", err
+		}
+		if move {
+			_ = os.Remove(src)
+		}
+		return cand, nil
+	}
+	return "", errors.New("too many files with the same name")
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := dst + ".part"
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+func hashFile(path string) (string, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	size, err := io.Copy(h, io.LimitReader(f, record.MaxMediaBytes+1))
+	if err != nil {
+		return "", 0, err
+	}
+	if size > record.MaxMediaBytes {
+		return "", 0, errors.New("file too large")
+	}
+	return record.HashBytes(h.Sum(nil)), size, nil
+}
+
+func keepFormatOK(format, typ string) bool {
+	return format != KeepLossless || typ == "audio/flac" || typ == "audio/wav"
+}
+
+// maybeKeep starts keeping a played track in the background when "keep what you play" is on.
+func (n *Node) maybeKeep(artist, track string) {
+	c := n.Config()
+	if !c.KeepPlayed || artist == n.ArtistID() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		if _, err := n.Keep(ctx, artist, track, false); err != nil && !errors.Is(err, errSkipped) {
+			n.logf("ares: keep %s: %v", track, err)
+		}
+	}()
+}
+
+var errSkipped = errors.New("skipped")
+
+// Keep saves a verified copy of a published track in the library folder and the track in the
+// Library. explicit is a listener's own request (Download), which ignores the automatic switch
+// but still honours the format setting.
+func (n *Node) Keep(ctx context.Context, artist, track string, explicit bool) (*KeptFile, error) {
+	v, t, err := n.locate(artist, track)
+	if err != nil {
+		return nil, err
+	}
+	if artist == n.ArtistID() {
+		return nil, fmt.Errorf("%w: your own source track", errSkipped)
+	}
+	c := n.Config()
+	if !keepFormatOK(c.KeepFormat, t.Media.Type) {
+		return nil, fmt.Errorf("%w: only lossless tracks are kept (Settings → Library)", errSkipped)
+	}
+	if t.Media.Size > int64(c.CacheMB)<<20 {
+		return nil, sol.Errorf("too_large", "track exceeds this host's cache limit")
+	}
+	lf := n.folder()
+	lf.mu.Lock()
+	if k := lf.kept[t.Media.Hash]; k != nil {
+		cp := *k
+		lf.mu.Unlock()
+		if _, err := os.Stat(filepath.Join(n.LibraryDir(), k.Path)); err == nil {
+			return &cp, nil
+		}
+		lf.mu.Lock()
+		delete(lf.kept, t.Media.Hash)
+	}
+	if lf.inflight[t.Media.Hash] {
+		lf.mu.Unlock()
+		return nil, fmt.Errorf("%w: already being kept", errSkipped)
+	}
+	lf.inflight[t.Media.Hash] = true
+	lf.mu.Unlock()
+	defer func() { lf.mu.Lock(); delete(lf.inflight, t.Media.Hash); lf.mu.Unlock() }()
+	select {
+	case lf.keepSem <- struct{}{}:
+		defer func() { <-lf.keepSem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	// Share the player's background download of the same file rather than racing it.
+	if !n.cacheHasMedia(t.Media) {
+		n.startFetch(v.Catalog, t.Media)
+		n.WaitFetch(ctx, t.Media.Hash)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	if n.isBad(t.Media.Hash) || !n.cacheHasMedia(t.Media) {
+		return nil, sol.Errorf("bad_media", "no verified copy to keep")
+	}
+	if _, err := n.SaveTrack(artist, track); err != nil && !strings.Contains(err.Error(), "private local") {
+		return nil, err
+	}
+	album, number := "", 0
+	n.mu.Lock()
+	for _, it := range n.library {
+		if it.Artist == artist && it.Track == track {
+			album, number = it.Album, it.TrackNumber
+		}
+	}
+	n.mu.Unlock()
+	rel, err := placeFile(n.LibraryDir(), libraryPath(v.Catalog.Name, album, number, t.Title, t.Media.Type), n.cachePath(t.Media.Hash), false)
+	if err != nil {
+		return nil, err
+	}
+	k := &KeptFile{Artist: artist, Track: track, Path: rel, Hash: t.Media.Hash, Size: t.Media.Size, Kept: n.now().UTC()}
+	lf.mu.Lock()
+	lf.kept[t.Media.Hash] = k
+	err = store.SaveJSON(n.path("kept.json"), lf.kept)
+	lf.mu.Unlock()
+	return k, err
+}
+
+// openKept opens the library copy of a track's media when its bytes still match the signed
+// hash. It checks the hash once per file version.
+func (n *Node) openKept(m record.Media) (*os.File, bool) {
+	lf := n.folder()
+	lf.mu.Lock()
+	k := lf.kept[m.Hash]
+	lf.mu.Unlock()
+	if k == nil || k.Size != m.Size {
+		return nil, false
+	}
+	p := filepath.Join(n.LibraryDir(), k.Path)
+	info, err := os.Lstat(p)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != m.Size {
+		return nil, false
+	}
+	lf.mu.Lock()
+	ok := lf.verified[p].Equal(info.ModTime())
+	lf.mu.Unlock()
+	if !ok {
+		if h, _, err := hashFile(p); err != nil || h != m.Hash {
+			return nil, false
+		}
+		lf.mu.Lock()
+		lf.verified[p] = info.ModTime()
+		lf.mu.Unlock()
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, false
+	}
+	return f, true
+}
+
+// keptPath returns where a track's media is kept, if it is.
+func (n *Node) keptPath(hash string) string {
+	lf := n.folder()
+	lf.mu.Lock()
+	defer lf.mu.Unlock()
+	if k := lf.kept[hash]; k != nil {
+		return k.Path
+	}
+	return ""
+}
+
+// Locals lists imported local tracks.
+func (n *Node) Locals() []LocalTrack {
+	lf := n.folder()
+	lf.mu.Lock()
+	defer lf.mu.Unlock()
+	return append([]LocalTrack(nil), lf.local...)
+}
+
+func (n *Node) localByID(id string) *LocalTrack {
+	lf := n.folder()
+	lf.mu.Lock()
+	defer lf.mu.Unlock()
+	for i := range lf.local {
+		if lf.local[i].ID == id {
+			lt := lf.local[i]
+			return &lt
+		}
+	}
+	return nil
+}
+
+func (n *Node) localByHash(hash string) *LocalTrack {
+	lf := n.folder()
+	lf.mu.Lock()
+	defer lf.mu.Unlock()
+	for i := range lf.local {
+		if lf.local[i].Hash == hash {
+			lt := lf.local[i]
+			return &lt
+		}
+	}
+	return nil
+}
+
+// openLocal opens an imported file by hash, checking its size (the hash was checked on import).
+func (n *Node) openLocal(hash string) (*os.File, *LocalTrack, error) {
+	lt := n.localByHash(hash)
+	if lt == nil {
+		return nil, nil, sol.Errorf("not_found", "not in the library folder")
+	}
+	p := filepath.Join(n.LibraryDir(), lt.Path)
+	info, err := os.Lstat(p)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != lt.Size {
+		return nil, nil, sol.Errorf("not_found", "the file was moved or changed in the library folder")
+	}
+	f, err := os.Open(p)
+	return f, lt, err
+}
+
+// RemoveLocal forgets an imported track. The file stays in the library folder.
+func (n *Node) RemoveLocal(id string) error {
+	lf := n.folder()
+	lf.mu.Lock()
+	defer lf.mu.Unlock()
+	for i := range lf.local {
+		if lf.local[i].ID == id {
+			lf.local = append(lf.local[:i], lf.local[i+1:]...)
+			return store.SaveJSON(n.path("local.json"), lf.local)
+		}
+	}
+	return sol.Errorf("not_found", "not in library")
+}
+
+var leadingNumber = regexp.MustCompile(`^\s*(\d{1,3})\s*[-._)\s]\s*(.+)$`)
+
+// ImportResult says what an import did.
+type ImportResult struct {
+	Imported []LocalTrack `json:"imported"`
+	Skipped  []string     `json:"skipped,omitempty"`
+}
+
+// ImportFolder moves audio files from dir (the incoming folder or a finished torrent) into the
+// library folder, organised by tags (FLAC) or folder and file names, and lists them in the
+// Library. Files that are not audio, too large, duplicates or filtered by the format setting
+// stay where they are. source names where they came from.
+func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportResult, error) {
+	root := n.LibraryDir()
+	res := &ImportResult{Imported: []LocalTrack{}}
+	c := n.Config()
+	var files []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if d.Type().IsRegular() && len(files) < maxImportFiles {
+			files = append(files, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	for _, p := range files {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		rel, _ := filepath.Rel(dir, p)
+		skip := func(why string) { res.Skipped = append(res.Skipped, rel+": "+why) }
+		f, err := os.Open(p)
+		if err != nil {
+			skip("unreadable")
+			continue
+		}
+		head := make([]byte, 64)
+		nr, _ := io.ReadFull(f, head)
+		typ, err := media.SniffAudio(head[:nr])
+		f.Close()
+		if err != nil {
+			skip("not audio")
+			continue
+		}
+		if !keepFormatOK(c.KeepFormat, typ) {
+			skip("not lossless (Settings → Library keeps lossless only)")
+			continue
+		}
+		hash, size, err := hashFile(p)
+		if err != nil {
+			skip(err.Error())
+			continue
+		}
+		if n.localByHash(hash) != nil || n.keptPath(hash) != "" {
+			skip("already in the library")
+			continue
+		}
+		title, artist, album, number := guessLabels(dir, p, typ)
+		if typ == "audio/flac" {
+			if fh, err := os.Open(p); err == nil {
+				if tags, err := media.ReadFLACTags(fh); err == nil {
+					title = firstNonEmpty(tags.Title, title)
+					artist = firstNonEmpty(tags.Artist, artist)
+					album = firstNonEmpty(tags.Album, album)
+					if tags.TrackNumber > 0 {
+						number = tags.TrackNumber
+					}
+				}
+				fh.Close()
+			}
+		}
+		var dur int64
+		if fh, err := os.Open(p); err == nil {
+			dur = media.DurationMS(typ, fh, size)
+			fh.Close()
+		}
+		placed, err := placeFile(root, libraryPath(artist, album, number, title, typ), p, true)
+		if err != nil {
+			skip(err.Error())
+			continue
+		}
+		lt := LocalTrack{ID: record.NewTrackID(), Title: title, Artist: artist, Album: album, TrackNumber: number,
+			Path: placed, Hash: hash, Type: typ, Size: size, DurationMS: dur, Source: source, Added: n.now().UTC()}
+		lf := n.folder()
+		lf.mu.Lock()
+		if len(lf.local) >= 20000 {
+			lf.mu.Unlock()
+			skip("the library holds at most 20000 imported files")
+			continue
+		}
+		lf.local = append(lf.local, lt)
+		err = store.SaveJSON(n.path("local.json"), lf.local)
+		lf.mu.Unlock()
+		if err != nil {
+			return res, err
+		}
+		res.Imported = append(res.Imported, lt)
+	}
+	return res, nil
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return strings.TrimSpace(a)
+	}
+	return b
+}
+
+// guessLabels reads "Artist - Album/NN Title.ext" style names. Unverified, like tags.
+func guessLabels(root, p, typ string) (title, artist, album string, number int) {
+	name := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+	// yt-dlp style downloaders write "NA" for a field they don't know.
+	name = strings.TrimPrefix(name, "NA ")
+	if m := leadingNumber.FindStringSubmatch(name); m != nil {
+		if v, err := strconv.Atoi(m[1]); err == nil && v > 0 && v < 1000 {
+			number, name = v, m[2]
+		}
+	}
+	title = strings.TrimSpace(name)
+	if a, t, ok := strings.Cut(title, " - "); ok && number == 0 {
+		artist, title = strings.TrimSpace(a), strings.TrimSpace(t)
+	}
+	parent := filepath.Base(filepath.Dir(p))
+	if filepath.Clean(filepath.Dir(p)) == filepath.Clean(root) {
+		parent = ""
+	}
+	if a, al, ok := strings.Cut(parent, " - "); ok {
+		if a = strings.TrimSpace(a); artist == "" && a != "NA" {
+			artist = a
+		}
+		if al = strings.TrimSpace(al); al != "NA" {
+			album = al
+		}
+	} else if parent != "" {
+		album = parent
+		if gp := filepath.Base(filepath.Dir(filepath.Dir(p))); artist == "" && filepath.Clean(filepath.Dir(filepath.Dir(p))) != filepath.Clean(root) && gp != "." {
+			artist = gp
+		}
+	}
+	if artist == "" || artist == "NA" {
+		artist = "Unknown artist"
+	}
+	if album == "NA" {
+		album = ""
+	}
+	_ = typ
+	return
+}
+
+// ImportIncoming imports everything in the library's incoming folder.
+func (n *Node) ImportIncoming(ctx context.Context) (*ImportResult, error) {
+	dir := filepath.Join(n.LibraryDir(), incomingName)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return n.ImportFolder(ctx, dir, "incoming folder")
+}
+
+// LibraryFolderInfo describes the folder for the UI and CLI.
+func (n *Node) LibraryFolderInfo() map[string]any {
+	lf := n.folder()
+	lf.mu.Lock()
+	kept, local := len(lf.kept), len(lf.local)
+	lf.mu.Unlock()
+	c := n.Config()
+	return map[string]any{"dir": n.LibraryDir(), "incoming": filepath.Join(n.LibraryDir(), incomingName),
+		"keep_played": c.KeepPlayed, "keep_format": c.KeepFormat, "kept": kept, "imported": local,
+		"downloader": c.Downloader, "search_source": c.SearchSource, "search_key": c.SearchKey,
+		"torrents_on": c.TorrentRPC != ""}
+}

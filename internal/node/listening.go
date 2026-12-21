@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -269,7 +270,10 @@ func (n *Node) resolveLocked(artist, track, draft string) TrackView {
 		}
 	}
 	if draft != "" {
-		return v // a private import whose Studio source is gone
+		if lt := n.localByHash(draft); lt != nil && lt.ID == track {
+			v.Title, v.Name, v.DurationMS, v.Available = lt.Title, lt.Artist, lt.DurationMS, true
+		}
+		return v // otherwise a private import whose source is gone
 	}
 	if rec := n.knownLocked(artist); rec != nil && rec.Catalog != nil {
 		v.Name = rec.Catalog.Name
@@ -500,6 +504,12 @@ func (n *Node) Lyrics(ctx context.Context, artist, track, draft string) (map[str
 		}
 	}
 	n.mu.Unlock()
+	local := false
+	if m.Hash == "" && artist == n.ArtistID() {
+		if lt := n.localByID(track); lt != nil {
+			m, local = record.Media{Hash: lt.Hash, Type: lt.Type, Size: lt.Size}, true
+		}
+	}
 	if m.Hash == "" {
 		return unavailable("This track is not in a catalog this host knows."), nil
 	}
@@ -510,8 +520,16 @@ func (n *Node) Lyrics(ctx context.Context, artist, track, draft string) (map[str
 		f   io.ReadCloser
 		err error
 	)
-	if own {
+	if local {
+		var lf *os.File
+		lf, _, err = n.openLocal(m.Hash)
+		if err == nil {
+			f = lf
+		}
+	} else if own {
 		f, _, err = n.blobs.Open(ctx, m.Hash)
+	} else if kf, ok := n.openKept(m); ok {
+		f = kf
 	} else {
 		if n.isBad(m.Hash) || !n.cacheHasMedia(m) {
 			return unavailable("Download on host to read lyrics embedded in the artist's signed file."), nil
@@ -530,7 +548,7 @@ func (n *Node) Lyrics(ctx context.Context, artist, track, draft string) (map[str
 	if err != nil || tags.Lyrics == "" {
 		return unavailable("The artist did not embed lyrics in this track."), nil
 	}
-	out := map[string]any{"available": true, "source": "Embedded by the artist in the signed audio file", "text": tags.Lyrics}
+	out := map[string]any{"available": true, "source": map[bool]string{true: "Embedded in the imported file (unverified)", false: "Embedded by the artist in the signed audio file"}[local], "text": tags.Lyrics}
 	if lines := parseLRC(tags.Lyrics); len(lines) > 0 {
 		out["synced"] = lines
 	}

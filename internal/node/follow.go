@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -611,8 +613,11 @@ func (n *Node) EditLibraryMetadata(artist, track, album string, number int, dry 
 	return nil, sol.Errorf("not_found", "not in library")
 }
 
-// RemoveTrack removes a library item.
+// RemoveTrack removes a library item. An imported file is forgotten but stays on disk.
 func (n *Node) RemoveTrack(artist, track string) error {
+	if artist == n.ArtistID() && n.localByID(track) != nil {
+		return n.RemoveLocal(track)
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for i, it := range n.library {
@@ -631,15 +636,54 @@ type LibraryView struct {
 	VerifiedOnHost bool          `json:"verified_on_host"`
 	OwnSource      bool          `json:"own_source"`
 	Track          *record.Track `json:"track_record,omitempty"`
+	// KeptPath is where a verified copy sits in the library folder (relative).
+	KeptPath string `json:"kept_path,omitempty"`
+	// LocalFile marks an audio file imported into the library folder (unverified labels).
+	LocalFile bool   `json:"local_file,omitempty"`
+	Source    string `json:"source,omitempty"`
 	// Artwork is the catalog's artwork, for tracks without their own.
 	Artwork *record.Media `json:"artwork,omitempty"`
 }
 
 // Library lists saved tracks, newest first.
 func (n *Node) Library() []LibraryView {
+	locals := n.Locals()
+	root := n.LibraryDir()
+	keptByHash := map[string]string{}
+	lf := n.folder()
+	lf.mu.Lock()
+	for h, k := range lf.kept {
+		// A kept copy counts only while it is still a regular file of the signed size; playing
+		// re-hashes it whenever its modification time changes.
+		if info, err := os.Lstat(filepath.Join(root, k.Path)); err == nil && info.Mode().IsRegular() && info.Size() == k.Size {
+			keptByHash[h] = k.Path
+		}
+	}
+	lf.mu.Unlock()
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	out := []LibraryView{}
+	for i := len(locals) - 1; i >= 0; i-- {
+		lt := locals[i]
+		lv := LibraryView{LibraryItem: LibraryItem{Artist: n.key.ID(), Track: lt.ID, Title: lt.Title, Name: lt.Artist, Added: lt.Added,
+			Album: lt.Album, TrackNumber: lt.TrackNumber, LocalImport: true}, LocalFile: true, Source: lt.Source, KeptPath: lt.Path}
+		if info, err := os.Lstat(filepath.Join(root, lt.Path)); err == nil && info.Size() == lt.Size {
+			lv.Available = true
+			lv.Track = &record.Track{ID: lt.ID, Title: lt.Title, DurationMS: lt.DurationMS,
+				Media: record.Media{Hash: lt.Hash, Type: lt.Type, Size: lt.Size}}
+		}
+		out = append(out, lv)
+	}
+	defer func() {
+		for i := range out {
+			if out[i].Track != nil && !out[i].LocalFile {
+				out[i].KeptPath = keptByHash[out[i].Track.Media.Hash]
+				if out[i].KeptPath != "" {
+					out[i].VerifiedOnHost = true
+				}
+			}
+		}
+	}()
 	for i := len(n.library) - 1; i >= 0; i-- {
 		it := n.library[i]
 		lv := LibraryView{LibraryItem: it}

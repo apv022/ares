@@ -752,6 +752,109 @@
       "effect": "read"
     },
     {
+      "name": "ares.library_folder",
+      "description": "Show the music library folder, the incoming folder, whether played tracks are kept and in which formats.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.keep",
+      "description": "Keep a verified copy of a published track in the library folder (Artist/Album/NN Title).",
+      "input": {
+        "type": "object",
+        "required": [
+          "artist",
+          "track"
+        ],
+        "properties": {
+          "artist": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.library_import",
+      "description": "Move audio files from the library's incoming folder into the library, organised by tags or folder names.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.download",
+      "description": "Run the downloader set up on this machine (yt-dlp command syntax) for one link, then import and list what it wrote.",
+      "input": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.source_search",
+      "description": "Search with the search program set up on this machine (yt-dlp search syntax). Results carry links for ares.download.",
+      "input": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.downloads",
+      "description": "List recent downloader runs and what they imported.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.torrent_add",
+      "description": "Hand magnet links (one per line in list) to the Transmission daemon set up on this machine; finished audio is imported into the library.",
+      "input": {
+        "type": "object",
+        "required": [
+          "list"
+        ],
+        "properties": {
+          "list": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.torrents",
+      "description": "Show torrents handed to Transmission, with progress, and import any that finished.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
       "name": "ares.config",
       "description": "Show settings (no keys or secrets).",
       "input": {
@@ -761,7 +864,7 @@
     },
     {
       "name": "ares.set",
-      "description": "Change settings: mode (listener, creator, index, both), discovery, tor_socks, allow_local, allow_clearnet, cache_mb, max_upload_mb, media_addr, index_addr.",
+      "description": "Change settings: mode (listener, creator, index, both), discovery, tor_socks, allow_local, allow_clearnet, cache_mb, max_upload_mb, media_addr, index_addr, keep_played, keep_format (any or lossless), torrent_rpc (loopback Transmission URL), torrent_user, torrent_pass.",
       "input": {
         "type": "object",
         "properties": {
@@ -780,6 +883,12 @@
           "index_addr": {
             "type": "string"
           },
+          "keep_format": {
+            "type": "string"
+          },
+          "keep_played": {
+            "type": "boolean"
+          },
           "max_upload_mb": {
             "type": "integer"
           },
@@ -796,6 +905,15 @@
             ]
           },
           "tor_socks": {
+            "type": "string"
+          },
+          "torrent_pass": {
+            "type": "string"
+          },
+          "torrent_rpc": {
+            "type": "string"
+          },
+          "torrent_user": {
             "type": "string"
           }
         }

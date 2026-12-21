@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -90,7 +91,15 @@ func TestOfflineLibrarySurvivesRestartAndOriginLoss(t *testing.T) {
 	if r.Code != http.StatusPartialContent || r.Body.String() != "fLaC" {
 		t.Fatalf("offline seek: HTTP %d %q", r.Code, r.Body.String())
 	}
+	// The explicit download also left a verified copy in the library folder; damage both.
+	kept := reopened.Library()[0].KeptPath
+	if kept == "" {
+		t.Fatal("explicit download was not kept in the library folder")
+	}
 	if err := os.Truncate(reopened.cachePath(track.Media.Hash), 4); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(filepath.Join(reopened.LibraryDir(), kept), 4); err != nil {
 		t.Fatal(err)
 	}
 	if library := reopened.Library(); library[0].VerifiedOnHost {

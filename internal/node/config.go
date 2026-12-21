@@ -43,11 +43,32 @@ type Config struct {
 	AllowClearnet  bool   `json:"allow_clearnet"`
 	CacheMB        int    `json:"cache_mb"`
 	MaxUploadMB    int    `json:"max_upload_mb"`
+	// KeepPlayed saves a verified copy of every played track in the library folder.
+	KeepPlayed bool `json:"keep_played"`
+	// KeepFormat is any or lossless (FLAC and WAV only), for kept and imported audio.
+	KeepFormat string `json:"keep_format"`
+	// LibraryDir overrides the library folder (default <data dir>/library).
+	LibraryDir string `json:"library_dir,omitempty"`
+	// TorrentRPC is a loopback Transmission RPC URL; empty means torrent lists are off.
+	TorrentRPC  string `json:"torrent_rpc,omitempty"`
+	TorrentUser string `json:"torrent_user,omitempty"`
+	TorrentPass string `json:"torrent_pass,omitempty"`
+	// TorrentPassSet is shown instead of the password.
+	TorrentPassSet bool `json:"torrent_pass_set,omitempty"`
+	// Downloader is an executable with yt-dlp's command-line syntax. It can only be set from the
+	// local CLI (admin socket), never from the browser or Sol actions.
+	Downloader string `json:"downloader,omitempty"`
+	// SearchSource is an executable that answers yt-dlp style searches
+	// (--flat-playlist --dump-json "KEYN:query"); SearchKey is the KEY part. Like Downloader,
+	// only the local CLI can set them.
+	SearchSource string `json:"search_source,omitempty"`
+	SearchKey    string `json:"search_key,omitempty"`
 }
 
 func defaultConfig() Config {
 	return Config{Mode: ModeListener, MediaAddr: "127.0.0.1:8791", IndexAddr: "127.0.0.1:8792", Discovery: true,
-		TorSOCKS: "socks5h://127.0.0.1:9050", CacheMB: 512, MaxUploadMB: 200}
+		TorSOCKS: "socks5h://127.0.0.1:9050", CacheMB: 512, MaxUploadMB: 200,
+		KeepPlayed: true, KeepFormat: KeepAny}
 }
 
 func (c Config) creator() bool { return c.Mode == ModeCreator || c.Mode == ModeBoth }

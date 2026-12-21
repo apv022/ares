@@ -65,6 +65,9 @@ type Node struct {
 	hosted    *record.Verified     // newest catalog of mine seen on my Sol feed (another device published)
 	index     *Index
 	fetching  map[string]chan struct{}
+	libOnce   sync.Once
+	lib       *libraryFolder
+	torrents  *torrentState
 
 	client   *http.Client
 	stopping context.CancelFunc
@@ -163,6 +166,10 @@ func (n *Node) Config() Config {
 	defer n.mu.Unlock()
 	c := n.cfg
 	c.Indexes = append([]IndexRef(nil), n.cfg.Indexes...)
+	c.TorrentPassSet, c.TorrentPass = c.TorrentPass != "", ""
+	if c.KeepFormat == "" {
+		c.KeepFormat = KeepAny
+	}
 	return c
 }
 
@@ -249,6 +256,8 @@ func (n *Node) Start(ctx context.Context) {
 	n.stopping = cancel
 	n.wg.Add(1)
 	go func() { defer n.wg.Done(); n.runPeers(ctx) }()
+	n.wg.Add(1)
+	go func() { defer n.wg.Done(); n.runTorrentWatch(ctx) }()
 	if n.sol != nil {
 		n.wg.Add(1)
 		go func() { defer n.wg.Done(); n.watchSolFeed(ctx) }()

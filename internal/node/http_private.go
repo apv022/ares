@@ -70,11 +70,27 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 			writeErr(w, sol.Errorf("method_not_allowed", "POST"))
 			return
 		}
+		kind := r.URL.Query().Get("kind")
+		if kind == "torrent" {
+			// A .torrent file for the owner's Transmission; never stored or published by Ares.
+			defer r.Body.Close()
+			data, err := io.ReadAll(io.LimitReader(r.Body, 4<<20+1))
+			if err != nil || len(data) > 4<<20 {
+				writeErr(w, sol.Errorf("bad_request", "a .torrent file is at most 4 MB"))
+				return
+			}
+			out, err := n.AddTorrents(r.Context(), nil, [][]byte{data})
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, out)
+			return
+		}
 		if err := n.needCreator(); err != nil {
 			writeErr(w, err)
 			return
 		}
-		kind := r.URL.Query().Get("kind")
 		name := r.URL.Query().Get("name")
 		defer r.Body.Close()
 		if kind == "artwork" {
@@ -115,7 +131,15 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 		}
 		n.mu.Unlock()
 		if m == nil {
-			writeErr(w, sol.Errorf("not_found", "not my media"))
+			// An audio file imported into the library folder.
+			f, lt, err := n.openLocal(hash)
+			if err != nil {
+				writeErr(w, sol.Errorf("not_found", "not my media"))
+				return
+			}
+			defer f.Close()
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+			serveSeeker(w, r, lt.Type, lt.Size, f)
 			return
 		}
 		f, size, err := n.blobs.Open(r.Context(), m.Hash)
@@ -143,6 +167,27 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 				return
 			}
 			out, err := n.ExportKeyTo(in.Path)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, out)
+		})
+		mux.HandleFunc("/api/admin/library", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				LibraryDir   *string `json:"library_dir"`
+				Downloader   *string `json:"downloader"`
+				SearchSource *string `json:"search_source"`
+				SearchKey    *string `json:"search_key"`
+			}
+			if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&in) != nil {
+				writeErr(w, sol.Errorf("bad_request", "bad body"))
+				return
+			}
+			out, err := n.SetLocalPaths(in.LibraryDir, in.Downloader)
+			if err == nil && (in.SearchSource != nil || in.SearchKey != nil) {
+				out, err = n.SetSearchSource(in.SearchSource, in.SearchKey)
+			}
 			if err != nil {
 				writeErr(w, err)
 				return

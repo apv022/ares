@@ -423,13 +423,86 @@ var Actions = []Action{
 			return n.Lyrics(ctx, in.Artist, in.Track, in.Draft)
 		}),
 
+	// Library folder: kept copies and imported files. Private host state.
+	act("ares.library_folder", "Show the music library folder, the incoming folder, whether played tracks are kept and in which formats.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.LibraryFolderInfo(), nil }),
+	act("ares.keep", "Keep a verified copy of a published track in the library folder (Artist/Album/NN Title).", sol.EffectWrite,
+		obj([]string{"artist", "track"}, map[string]*sol.Schema{"artist": str(), "track": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Artist, Track string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return n.Keep(ctx, in.Artist, in.Track, true)
+		}),
+	act("ares.library_import", "Move audio files from the library's incoming folder into the library, organised by tags or folder names.", sol.EffectWrite, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return n.ImportIncoming(ctx)
+		}),
+	act("ares.download", "Run the downloader set up on this machine (yt-dlp command syntax) for one link, then import and list what it wrote.", sol.EffectWrite,
+		obj([]string{"url"}, map[string]*sol.Schema{"url": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ URL string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return n.Download(in.URL)
+		}),
+	act("ares.source_search", "Search with the search program set up on this machine (yt-dlp search syntax). Results carry links for ares.download.", sol.EffectRead,
+		obj([]string{"query"}, map[string]*sol.Schema{"query": str(), "limit": integer()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				Query string
+				Limit int
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			res, err := n.SourceSearch(ctx, in.Query, in.Limit)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"results": res}, nil
+		}),
+	act("ares.downloads", "List recent downloader runs and what they imported.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Jobs(), nil }),
+	act("ares.torrent_add", "Hand magnet links (one per line in list) to the Transmission daemon set up on this machine; finished audio is imported into the library.", sol.EffectWrite,
+		obj([]string{"list"}, map[string]*sol.Schema{"list": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ List string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			ok, bad := ParseTorrentList(in.List)
+			if c.DryRun {
+				return map[string]any{"dry_run": true, "magnets": len(ok), "ignored": bad}, nil
+			}
+			out, err := n.AddTorrents(ctx, ok, nil)
+			if out != nil && len(bad) > 0 {
+				out["ignored"] = bad
+			}
+			return out, err
+		}),
+	act("ares.torrents", "Show torrents handed to Transmission, with progress, and import any that finished.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Torrents(ctx) }),
+
 	// Settings.
 	act("ares.config", "Show settings (no keys or secrets).", sol.EffectRead, obj(nil, nil),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Config(), nil }),
-	act("ares.set", "Change settings: mode (listener, creator, index, both), discovery, tor_socks, allow_local, allow_clearnet, cache_mb, max_upload_mb, media_addr, index_addr.", sol.EffectWrite,
+	act("ares.set", "Change settings: mode (listener, creator, index, both), discovery, tor_socks, allow_local, allow_clearnet, cache_mb, max_upload_mb, media_addr, index_addr, keep_played, keep_format (any or lossless), torrent_rpc (loopback Transmission URL), torrent_user, torrent_pass.", sol.EffectWrite,
 		obj(nil, map[string]*sol.Schema{"mode": {Type: "string", Enum: []json.RawMessage{json.RawMessage(`"listener"`), json.RawMessage(`"creator"`), json.RawMessage(`"index"`), json.RawMessage(`"both"`)}},
 			"discovery": boolean(), "tor_socks": str(), "allow_local": boolean(), "allow_clearnet": boolean(),
-			"cache_mb": integer(), "max_upload_mb": integer(), "media_addr": str(), "index_addr": str()}),
+			"cache_mb": integer(), "max_upload_mb": integer(), "media_addr": str(), "index_addr": str(),
+			"keep_played": boolean(), "keep_format": str(), "torrent_rpc": str(), "torrent_user": str(), "torrent_pass": str()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in SettingsInput
 			if err := decode(c, &in); err != nil {
@@ -631,6 +704,11 @@ type SettingsInput struct {
 	MaxUploadMB   *int    `json:"max_upload_mb,omitempty"`
 	MediaAddr     *string `json:"media_addr,omitempty"`
 	IndexAddr     *string `json:"index_addr,omitempty"`
+	KeepPlayed    *bool   `json:"keep_played,omitempty"`
+	KeepFormat    *string `json:"keep_format,omitempty"`
+	TorrentRPC    *string `json:"torrent_rpc,omitempty"`
+	TorrentUser   *string `json:"torrent_user,omitempty"`
+	TorrentPass   *string `json:"torrent_pass,omitempty"`
 }
 
 // SetSettings changes settings. Listener changes apply through the listener manager.
@@ -673,6 +751,32 @@ func (n *Node) SetSettings(in SettingsInput) (map[string]any, error) {
 			return nil, sol.Errorf("bad_request", "max_upload_mb is 1 to 512")
 		}
 		c.MaxUploadMB = *in.MaxUploadMB
+	}
+	if in.KeepPlayed != nil {
+		c.KeepPlayed = *in.KeepPlayed
+	}
+	if in.KeepFormat != nil {
+		if *in.KeepFormat != KeepAny && *in.KeepFormat != KeepLossless {
+			n.mu.Unlock()
+			return nil, sol.Errorf("bad_request", "keep_format is any or lossless")
+		}
+		c.KeepFormat = *in.KeepFormat
+	}
+	if in.TorrentRPC != nil {
+		u := strings.TrimSpace(*in.TorrentRPC)
+		if u != "" {
+			if err := checkTorrentRPC(u); err != nil {
+				n.mu.Unlock()
+				return nil, err
+			}
+		}
+		c.TorrentRPC = u
+	}
+	if in.TorrentUser != nil {
+		c.TorrentUser = *in.TorrentUser
+	}
+	if in.TorrentPass != nil {
+		c.TorrentPass = *in.TorrentPass
 	}
 	for _, p := range []struct {
 		in  *string
@@ -815,7 +919,9 @@ func (n *Node) ExportConfig() map[string]any {
 		follows = append(follows, a)
 	}
 	sort.Strings(follows)
-	return map[string]any{"type": "ares-config", "v": 1, "config": n.cfg, "follows": follows,
+	cfg := n.cfg
+	cfg.TorrentPass, cfg.Downloader, cfg.SearchSource, cfg.SearchKey = "", "", "", ""
+	return map[string]any{"type": "ares-config", "v": 1, "config": cfg, "follows": follows,
 		"index_rules": n.index.Rules()}
 }
 
