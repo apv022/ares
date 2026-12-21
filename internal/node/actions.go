@@ -490,7 +490,7 @@ var Actions = []Action{
 			}
 			return n.ImportIncoming(ctx)
 		}),
-	act("ares.download", "Run the downloader set up on this machine (yt-dlp command syntax) for one link, then import and list what it wrote.", sol.EffectWrite,
+	act("ares.download", "Run the downloader set up on this machine (yt-dlp command syntax) for one link, saving audio as a private Studio draft.", sol.EffectWrite,
 		obj([]string{"url"}, map[string]*sol.Schema{"url": str()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct{ URL string }
@@ -501,6 +501,43 @@ var Actions = []Action{
 				return map[string]any{"dry_run": true}, nil
 			}
 			return n.Download(in.URL)
+		}),
+	act("ares.download_preview", "Review one operator-provided link or up to 24 playlist entries without downloading audio.", sol.EffectRead,
+		obj([]string{"url"}, map[string]*sol.Schema{"url": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ URL string }
+			if e := decode(c, &in); e != nil {
+				return nil, e
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			v, e := n.PreviewDownload(ctx, in.URL)
+			return map[string]any{"results": v}, e
+		}),
+	act("ares.download_batch", "Queue explicitly selected links as private Studio drafts.", sol.EffectWrite,
+		obj([]string{"urls"}, map[string]*sol.Schema{"urls": strs()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ URLs []string }
+			if e := decode(c, &in); e != nil {
+				return nil, e
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return n.DownloadBatch(in.URLs)
+		}),
+	act("ares.download_control", "Cancel a private import job or retry a failed or cancelled job.", sol.EffectWrite,
+		obj([]string{"id", "action"}, map[string]*sol.Schema{"id": str(), "action": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID, Action string }
+			if e := decode(c, &in); e != nil {
+				return nil, e
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return n.ControlDownload(in.ID, in.Action)
 		}),
 	act("ares.source_search", "Search with the search program set up on this machine (yt-dlp search syntax). Results carry links for ares.download.", sol.EffectRead,
 		obj([]string{"query"}, map[string]*sol.Schema{"query": str(), "limit": integer()}),
@@ -520,7 +557,7 @@ var Actions = []Action{
 		}),
 	act("ares.downloads", "List recent downloader runs and what they imported.", sol.EffectRead, obj(nil, nil),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Jobs(), nil }),
-	act("ares.torrent_add", "Hand magnet links (one per line in list) to the Transmission daemon set up on this machine; finished audio is imported into the library.", sol.EffectWrite,
+	act("ares.torrent_add", "Hand magnet links (one per line in list) to the local Transmission daemon in a paused state.", sol.EffectWrite,
 		obj([]string{"list"}, map[string]*sol.Schema{"list": str()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct{ List string }
@@ -537,8 +574,21 @@ var Actions = []Action{
 			}
 			return out, err
 		}),
-	act("ares.torrents", "Show torrents handed to Transmission, with progress, and import any that finished.", sol.EffectRead, obj(nil, nil),
+	act("ares.torrents", "Show torrents handed to Transmission, with progress, and import completed audio as private Studio drafts.", sol.EffectRead, obj(nil, nil),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Torrents(ctx) }),
+
+	act("ares.torrent_control", "Start, pause, explicitly seed, or forget an operator torrent; forget preserves files.", sol.EffectWrite,
+		obj([]string{"hash", "action"}, map[string]*sol.Schema{"hash": str(), "action": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Hash, Action string }
+			if e := decode(c, &in); e != nil {
+				return nil, e
+			}
+			if c.DryRun {
+				return map[string]any{"dry_run": true}, nil
+			}
+			return n.ControlTorrent(ctx, in.Hash, in.Action)
+		}),
 
 	// Settings.
 	act("ares.config", "Show settings (no keys or secrets).", sol.EffectRead, obj(nil, nil),
@@ -668,11 +718,32 @@ var Actions = []Action{
 
 func init() {
 	for i := range Actions {
+		a := &Actions[i]
+		if operatorAcquisition(a.Spec.Name) {
+			next := a.Fn
+			a.Fn = func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+				if !c.Caller.Self || c.Caller.IsAgent() {
+					return nil, sol.Errorf("forbidden", "only your human node operator can acquire media")
+				}
+				if err := n.needCreator(); err != nil {
+					return nil, err
+				}
+				return next(ctx, n, c)
+			}
+		}
 		if Actions[i].Spec.Name == "ares.key_export" {
 			Actions[i].Spec.OutputSecret = true
 			Actions[i].Spec.Approval = sol.ApprovalAlways
 		}
 	}
+}
+
+func operatorAcquisition(name string) bool {
+	switch name {
+	case "ares.download", "ares.downloads", "ares.download_preview", "ares.download_batch", "ares.download_control", "ares.torrent_add", "ares.torrents", "ares.torrent_control", "ares.source_search":
+		return true
+	}
+	return false
 }
 
 // ActionByName finds an action in the table.

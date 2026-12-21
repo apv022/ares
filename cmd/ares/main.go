@@ -68,10 +68,12 @@ Library folder (kept copies and imported audio, Artist/Album/NN Title):
   ares library import                     import audio dropped in the incoming folder
   ares keep ARTIST_KEY TRACK_ID           keep a verified copy of a published track
   ares downloader set PATH|clear|show     a program with yt-dlp's command syntax (this machine's CLI only)
-  ares download URL    ares downloads     run it for one link, list recent runs
+  ares download URL... | preview URL | cancel ID | retry ID
+  ares downloads                           list private Studio import jobs
   ares search-source set PATH --key KEY|clear|show   a program answering yt-dlp searches (KEYN:query)
   ares find QUERY [--limit N]             search with it; results carry links for ares download
-  ares torrent add FILE|-   ares torrents  hand magnet links (one per line) to Transmission, show progress
+  ares torrent add FILE|-                 stage a magnet list; ares torrents shows progress
+  ares torrent start|pause|seed|forget HASH
 
 Settings:
   ares config                             ares config export
@@ -435,7 +437,16 @@ func (c *CLI) Run(args []string) error {
 		}
 		return call("ares.source_search", a)
 	case "download":
-		if err := needArgs(pos, 1, "URL"); err != nil {
+		if len(pos) == 2 && pos[0] == "preview" {
+			return call("ares.download_preview", map[string]any{"url": pos[1]})
+		}
+		if len(pos) == 2 && (pos[0] == "cancel" || pos[0] == "retry") {
+			return call("ares.download_control", map[string]any{"id": pos[1], "action": pos[0]})
+		}
+		if len(pos) > 1 {
+			return call("ares.download_batch", map[string]any{"urls": pos})
+		}
+		if err := needArgs(pos, 1, "URL... | preview URL | cancel ID | retry ID"); err != nil {
 			return err
 		}
 		return call("ares.download", map[string]any{"url": pos[0]})
@@ -444,6 +455,13 @@ func (c *CLI) Run(args []string) error {
 	case "torrent":
 		if err := needArgs(pos, 2, "add FILE (magnet links, one per line; - for stdin)"); err != nil {
 			return err
+		}
+		switch pos[0] {
+		case "start", "pause", "seed", "forget":
+			return call("ares.torrent_control", map[string]any{"hash": pos[1], "action": pos[0]})
+		case "add":
+		default:
+			return usageErr{"torrent add FILE|- or start|pause|seed|forget HASH"}
 		}
 		var data []byte
 		var err error

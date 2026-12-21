@@ -1070,6 +1070,7 @@
   function show(tab, keepHash) {
     if (tab !== 'artist') tabBefore = tab;
     tabNow = tab;
+    if (tab !== 'studio') stopFetchPoll();
     for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-current', String(b.dataset.tab === tab || (tab === 'artist' && b.dataset.tab === tabBefore)));
     for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== tab;
     if (tab === 'home') guard(renderHome)();
@@ -1561,7 +1562,7 @@
     $('get-music').hidden = libTab !== 'downloads';
     $('stats').hidden = libTab !== 'stats';
     if (libTab === 'stats') { $('library-controls').hidden = true; $('library-export').hidden = true; renderStats(); return; }
-    if (libTab === 'downloads') refreshGetMusic(); else stopFetchPoll();
+    if (libTab === 'downloads') act('ares.library_folder').then((f) => { $('incoming-path').textContent = 'Library folder: ' + f.dir + ' · incoming: ' + f.incoming; }).catch(() => {});
     const listTab = ['saved', 'liked', 'downloads'].includes(libTab);
     $('library-controls').hidden = !listTab && libTab !== 'albums';
     $('library-sort').parentElement.hidden = libTab !== 'saved';
@@ -1801,6 +1802,7 @@
   async function loadStudio() {
     state = await api('/api/state');
     const c = state.creator;
+    if ($('studio-imports').open) refreshGetMusic();
     $('p-name').value = c.name || ''; $('p-bio').value = c.bio || '';
     $('p-endpoints').value = (c.endpoints || []).join('\n');
     $('p-mirrors').value = (c.mirrors || []).join('\n'); $('p-discoverable').checked = !!c.discoverable;
@@ -1841,7 +1843,7 @@
       grid.append(hint);
     }
     const cr = mk('Credits (Name: role, Name: role)', (t.credits || []).map((c) => c.name + ': ' + c.role).join(', '));
-    const ri = mk('Rights', t.rights);
+    const ri = mk(t.acquired ? 'Redistribution permission (required to publish this import)' : 'Rights', t.rights);
     const sw = el('label', 'switch'); const cb = el('input'); cb.type = 'checkbox'; cb.setAttribute('role', 'switch'); cb.checked = t.visibility === 'published';
     sw.append(cb, document.createTextNode(' Include in the next publish'));
     const artBtn = el('label', 'btn plain file', t.artwork ? 'Change artwork' : 'Add artwork');
@@ -1938,27 +1940,39 @@
     $('magnet-add').disabled = !folderInfo.torrents_on;
     $('magnet-note').textContent = folderInfo.torrents_on ? '' : 'Set up Transmission in Settings first.';
     $('fetch-note').textContent = fetchNote();
-    $('incoming-path').textContent = 'Library folder: ' + folderInfo.dir + ' · incoming: ' + folderInfo.incoming;
     const box = $('fetch-jobs'); box.replaceChildren();
     let busy = false;
-    for (const j of jobs.slice(0, 8)) {
-      busy = busy || j.state === 'running';
+    let draftCount = 0;
+    for (const j of jobs.slice(0, 50)) {
+      const moving = ['queued', 'running', 'cancelling'].includes(j.state);
+      busy = busy || moving;
       const n = j.result ? j.result.imported.length : 0;
-      const sub = j.state === 'running' ? 'Downloading…' : j.state === 'done' ? 'Added ' + n + (n === 1 ? ' track' : ' tracks') : 'Failed: ' + (j.error || '');
-      box.append(jobRow(j.url, sub, j.state === 'running' ? null : 1));
+      draftCount += n;
+      const labels = { queued: 'Queued', running: 'Downloading…', cancelling: 'Cancelling…', cancelled: 'Cancelled', done: n ? 'Added ' + n + ' private draft(s)' : 'No new drafts', failed: j.error || 'Import failed' };
+      const row = jobRow(j.url, labels[j.state] || j.state, j.progress ?? null);
+      const control = (action) => act('ares.download_control', { id: j.id, action }).then(refreshGetMusic);
+      if (j.state === 'queued' || j.state === 'running') row.append(button('Cancel', 'plain small', () => control('cancel')));
+      if (j.state === 'failed' || j.state === 'cancelled') row.append(button('Retry', 'plain small', () => control('retry')));
+      box.append(row);
     }
-    for (const t of (tor.torrents || []).slice(-8).reverse()) {
-      busy = busy || !t.done;
-      const sub = t.error ? 'Error: ' + t.error : t.done ? 'Added ' + t.imported + (t.imported === 1 ? ' track' : ' tracks') : Math.round((t.progress || 0) * 100) + '% downloaded';
-      box.append(jobRow(t.name || 'Torrent', sub, t.done ? 1 : t.progress || 0));
+    for (const t of (tor.torrents || []).slice().reverse()) {
+      const moving = t.status > 0 && t.status !== 6;
+      busy = busy || moving || t.status === 6;
+      draftCount += t.imported || 0;
+      const detail = t.error || (t.status === 6 ? 'Seeding' : t.done ? 'Added ' + t.imported + ' private draft(s)' : t.status === 0 ? 'Paused · ' + Math.round(t.progress * 100) + '%' : Math.round(t.progress * 100) + '% downloaded');
+      const row = jobRow(t.name || 'Torrent', detail, t.progress ?? null);
+      const control = async (action) => {await act('ares.torrent_control', { hash: t.hash, action }); await refreshGetMusic();};
+      if (t.status > 0) row.append(button('Pause', 'plain small', () => control('pause')));
+      else if (!t.done && t.progress < 1) row.append(button('Start', 'tinted small', () => control('start')));
+      else if (t.done) row.append(button('Seed', 'plain small', () => {if (confirm('Share this torrent with peers from this host? Only seed files you have permission to redistribute.')) return control('seed');}));
+      row.append(button('Forget', 'plain small', () => control('forget')));
+      box.append(row);
     }
-    if (busy && !$('get-music').hidden) fetchTimer = setTimeout(async () => {
-      const before = (savedTracks || []).length;
-      await refreshGetMusic();
-      await loadLibraryData();
-      if (savedTracks.length !== before && libTab === 'downloads') renderLibrary();
-    }, 3000);
+    if (tor.error) box.append(el('p', 'hint', tor.error));
+    if (draftCount) box.append(button('Refresh Studio draft list', 'plain small', loadStudio));
+    if (busy && tabNow === 'studio' && $('studio-imports').open) fetchTimer = setTimeout(refreshGetMusic, 3000);
   }
+  $('studio-imports').addEventListener('toggle', () => {if ($('studio-imports').open) refreshGetMusic(); else stopFetchPoll();});
   function jobRow(title, sub, progress) {
     const row = el('div', 'item job'); const txt = el('div', 'txt');
     txt.append(el('div', 't1', title), el('div', 't2', sub));
@@ -1972,33 +1986,27 @@
     renderLibrary();
   }
   async function addFiles(files) {
-    let added = 0, torrents = 0;
-    const errors = [];
+    let n = 0;
     for (const f of files) {
-      const name = f.name || 'file';
-      try {
-        if (/\.torrent$/i.test(name)) {
-          const r = await api('/api/upload?kind=torrent&name=' + encodeURIComponent(name), { method: 'POST', body: f });
-          torrents += (r.added || []).length;
-          for (const v of Object.values(r.failed || {})) errors.push(name + ': ' + v);
-        } else if (/\.(txt|list|magnets?)$/i.test(name) || f.type === 'text/plain') {
-          const r = await act('ares.torrent_add', { list: await f.text() });
-          torrents += (r.added || []).length;
-          for (const [k, v] of Object.entries(r.failed || {})) errors.push(k.slice(0, 40) + ': ' + v);
-          if ((r.ignored || []).length) errors.push(r.ignored.length + ' lines in ' + name + ' were not magnet links');
-        } else {
-          const r = await api('/api/upload?kind=import&name=' + encodeURIComponent(name), { method: 'POST', body: f });
-          added += (r.imported || []).length;
-        }
-      } catch (e) { errors.push(name + ': ' + e.message); }
+      const r = await api('/api/upload?kind=import&name=' + encodeURIComponent(f.name || 'audio'), { method: 'POST', body: f });
+      n += (r.imported || []).length;
     }
-    const parts = [];
-    if (added) parts.push('Added ' + added + (added === 1 ? ' track' : ' tracks'));
-    if (torrents) parts.push('sent ' + torrents + (torrents === 1 ? ' torrent' : ' torrents') + ' to Transmission');
-    if (errors.length) toast((parts.length ? parts.join(', ') + '. ' : '') + errors.slice(0, 2).join('; '), true);
-    else if (parts.length) toast(parts.join(', '));
-    await loadLibraryData(); renderLibrary();
+    await afterAdd(n ? 'Library files added: ' + n : 'No new audio files');
   }
+  $('torrent-files').addEventListener('change', guard(async (e) => {
+    const files = [...e.target.files]; e.target.value = '';
+    let n = 0;
+    const failed = [];
+    for (const f of files) {
+      const r = /\.torrent$/i.test(f.name) ?
+        await api('/api/upload?kind=torrent&name=' + encodeURIComponent(f.name), { method: 'POST', body:f }) :
+        await act('ares.torrent_add', { list: await f.text() });
+      n += (r.added || []).length;
+      failed.push(...Object.values(r.failed || {}));
+    }
+    toast(n ? 'Staged paused: ' + n : (failed[0] || 'No valid torrents found'), !n);
+    await refreshGetMusic();
+  }));
   $('drop-input').addEventListener('change', guard(async (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) await addFiles(files); }));
   for (const ev of ['dragenter', 'dragover']) $('drop').addEventListener(ev, (e) => { e.preventDefault(); $('drop').classList.add('over'); });
   for (const ev of ['dragleave', 'dragend']) $('drop').addEventListener(ev, () => $('drop').classList.remove('over'));
@@ -2006,8 +2014,7 @@
     e.preventDefault(); $('drop').classList.remove('over');
     const files = [...(e.dataTransfer.files || [])];
     if (files.length) return addFiles(files);
-    const text = e.dataTransfer.getData('text/plain');
-    if (text) { $('magnet-list').value = text; }
+
   }));
   $('magnet-form').addEventListener('submit', guard(async (e) => {
     e.preventDefault();
@@ -2016,15 +2023,37 @@
     const r = await act('ares.torrent_add', { list });
     const n = (r.added || []).length, failed = Object.values(r.failed || {});
     $('magnet-list').value = '';
-    toast(n ? 'Sent ' + n + (n === 1 ? ' torrent' : ' torrents') + ' to Transmission' + (failed.length ? '; ' + failed[0] : '') : (failed[0] || 'No magnet links found'), !n);
+    toast(n ? 'Staged paused: ' + n + (n === 1 ? ' torrent' : ' torrents') + (failed.length ? '; ' + failed[0] : '') : (failed[0] || 'No magnet links found'), !n);
     refreshGetMusic();
   }));
   async function startDownload(link) {
     await act('ares.download', { url: link });
-    toast('Downloading…');
+    toast('Queued as a private draft');
     refreshGetMusic();
   }
-  $('dl-form').addEventListener('submit', guard(async (e) => { e.preventDefault(); const u = $('dl-url').value.trim(); if (!u) return; await startDownload(u); $('dl-url').value = ''; }));
+  $('dl-form').addEventListener('submit', guard(async (e) => {
+    e.preventDefault();
+    const url = $('dl-url').value.trim(); if (!url) return;
+    if (e.submitter?.value === 'direct') {await startDownload(url); return;}
+    const box = $('link-review');
+    box.replaceChildren(el('p', 'hint', 'Reviewing link…'));
+    let r;
+    try {r = await act('ares.download_preview', {url});}
+    catch (err) {box.replaceChildren(el('p', 'hint', err.message));return;}
+    box.replaceChildren(el('p', 'hint', 'Select the tracks to import as drafts. The preview shows up to 24 entries.'));
+    const picks = [];
+    for (const it of r.results) {
+      const check = el('input'); check.type = 'checkbox';
+      const caption = [it.title, it.artist, it.duration ? fmt(it.duration) : ''].filter(Boolean).join(' · ');
+      const row = el('label', 'inline'); row.append(check, document.createTextNode(caption));
+      box.append(row); picks.push({check, url:it.url});
+    }
+    box.append(button('Queue selected', 'tinted small', async () => {
+      const urls = picks.filter(({check}) => check.checked).map(({url}) => url);
+      if (!urls.length) throw new Error('Select at least one track.');
+      await act('ares.download_batch', {urls}); box.replaceChildren(); await refreshGetMusic();
+    }));
+  }));
   $('find-form').addEventListener('submit', guard(async (e) => {
     e.preventDefault();
     const q = $('find-q').value.trim(); if (!q) return;
@@ -2062,6 +2091,7 @@
     applyVolume();
     $('s-keep').checked = c.keep_played;
     for (const b of $('s-format').children) b.setAttribute('aria-pressed', String(b.dataset.format === (c.keep_format || 'any')));
+    $('s-torrents').hidden = $('s-fetchers').hidden = !['creator','both'].includes(c.mode);
     $('s-trpc').value = c.torrent_rpc || ''; $('s-tuser').value = c.torrent_user || '';
     $('s-tpass').value = ''; $('s-tpass').placeholder = c.torrent_pass_set ? 'Saved (type to change)' : '';
     try {

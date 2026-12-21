@@ -40,6 +40,10 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 			return
 		}
 		name := strings.TrimPrefix(r.URL.Path, "/api/action/")
+		if operatorAcquisition(name) && opt.Sol && sol.CallerOf(r).IsAgent() {
+			writeErr(w, sol.Errorf("forbidden", "only your human node operator can acquire media"))
+			return
+		}
 		if a, ok := ActionByName(name); ok && a.Spec.OutputSecret && !opt.Admin {
 			// Secrets never go to a browser: the CLI writes them to a 0600 file instead.
 			writeErr(w, sol.Errorf("forbidden", "export the key with the CLI: ares keys export --out FILE"))
@@ -72,6 +76,10 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 		}
 		kind := r.URL.Query().Get("kind")
 		if kind == "torrent" {
+			if opt.Sol && sol.CallerOf(r).IsAgent() {
+				writeErr(w, sol.Errorf("forbidden", "only your human node operator can acquire media"))
+				return
+			}
 			// A .torrent file for the owner's Transmission; never stored or published by Ares.
 			defer r.Body.Close()
 			data, err := io.ReadAll(io.LimitReader(r.Body, 4<<20+1))

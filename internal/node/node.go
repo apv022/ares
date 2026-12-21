@@ -66,10 +66,11 @@ type Node struct {
 	index     *Index
 	fetching  map[string]chan struct{}
 	// bg counts background keeps, so tests and shutdown can wait for them.
-	bg       sync.WaitGroup
-	libOnce  sync.Once
-	lib      *libraryFolder
-	torrents *torrentState
+	bg        sync.WaitGroup
+	libOnce   sync.Once
+	lib       *libraryFolder
+	torrents  *torrentState
+	downloads downloadState
 
 	client   *http.Client
 	stopping context.CancelFunc
@@ -271,5 +272,6 @@ func (n *Node) Stop() {
 	if n.stopping != nil {
 		n.stopping()
 	}
+	n.stopDownloads()
 	n.wg.Wait()
 }

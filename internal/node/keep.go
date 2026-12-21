@@ -424,6 +424,7 @@ type ImportResult struct {
 // Library. Files that are not audio, too large, duplicates or filtered by the format setting
 // stay where they are. source names where they came from.
 func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportResult, error) {
+
 	root := n.LibraryDir()
 	res := &ImportResult{Imported: []LocalTrack{}}
 	c := n.Config()
@@ -433,6 +434,9 @@ func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportRes
 			return nil
 		}
 		if d.IsDir() {
+			if source == "incoming folder" && p != dir && (p == filepath.Join(dir, "torrents") || p == filepath.Join(dir, "downloads")) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if d.Type().IsRegular() && len(files) < maxImportFiles {

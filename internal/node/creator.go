@@ -37,6 +37,7 @@ type Track struct {
 	FileName       string          `json:"file_name,omitempty"`
 	Uploaded       time.Time       `json:"uploaded"`
 	TagSuggestions *media.FLACTags `json:"tag_suggestions,omitempty"`
+	Acquired       string          `json:"acquired,omitempty"`
 }
 
 // Submission is the outcome of sending my record to one index.
@@ -106,6 +107,10 @@ func validateCredits(cs []record.Credit) error {
 // UploadAudio validates and stores an audio file as a new draft track. The type comes from the
 // bytes; the file name is only a display hint and the default title.
 func (n *Node) UploadAudio(ctx context.Context, r io.Reader, fileName string) (*Track, error) {
+	return n.uploadAudio(ctx, r, fileName, "")
+}
+
+func (n *Node) uploadAudio(ctx context.Context, r io.Reader, fileName, source string) (*Track, error) {
 	n.mu.Lock()
 	max := int64(n.cfg.MaxUploadMB) << 20
 	n.mu.Unlock()
@@ -121,6 +126,9 @@ func (n *Node) UploadAudio(ctx context.Context, r io.Reader, fileName string) (*
 	typ, err := media.SniffAudio(head)
 	if err != nil {
 		return nil, sol.Errorf("bad_request", "not an audio file Ares accepts (MP3, Ogg Opus/Vorbis, FLAC, WAV, M4A, WebM)")
+	}
+	if source != "" && !keepFormatOK(n.Config().KeepFormat, typ) {
+		return nil, sol.Errorf("bad_request", "not a supported source lossless format")
 	}
 	name := store.SafeName(fileName)
 	hash, size, err := n.blobs.Put(ctx, io.MultiReader(bytes.NewReader(head), r), name, max)
@@ -154,11 +162,19 @@ func (n *Node) UploadAudio(ctx context.Context, r io.Reader, fileName string) (*
 		title = "Untitled"
 	}
 	t := &Track{ID: record.NewTrackID(), Title: title, Media: record.Media{Hash: hash, Type: typ, Size: size},
-		DurationMS: dur, Visibility: Draft, FileName: name, TagSuggestions: suggestions, Uploaded: n.now().UTC()}
+		DurationMS: dur, Visibility: Draft, FileName: name, TagSuggestions: suggestions, Uploaded: n.now().UTC(), Acquired: source}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if source != "" {
+		for _, old := range n.creator.Tracks {
+			if old.Media.Hash == hash {
+				return nil, nil
+			}
+		}
+	}
 	n.creator.Tracks = append(n.creator.Tracks, t)
 	if err := n.saveCreator(); err != nil {
+		n.creator.Tracks = n.creator.Tracks[:len(n.creator.Tracks)-1]
 		return nil, err
 	}
 	cp := *t
@@ -270,6 +286,9 @@ func (n *Node) UpdateTrack(in TrackInput) (*Track, error) {
 			return nil, err
 		}
 		next.Artwork = a
+	}
+	if next.Acquired != "" && next.Visibility == Published && strings.TrimSpace(next.Rights) == "" {
+		return nil, sol.Errorf("bad_request", "record the redistribution permission before including an imported draft")
 	}
 	*t = next
 	if err := n.saveCreator(); err != nil {
@@ -463,6 +482,10 @@ func (n *Node) Publish(ctx context.Context, dryRun bool) (*PublishResult, error)
 	for _, t := range c.Tracks {
 		if t.Visibility != Published {
 			continue
+		}
+		if t.Acquired != "" && strings.TrimSpace(t.Rights) == "" {
+			n.mu.Unlock()
+			return nil, sol.Errorf("bad_request", "record redistribution permission for "+t.Title)
 		}
 		if !n.blobs.Has(ctx, t.Media.Hash) {
 			n.mu.Unlock()

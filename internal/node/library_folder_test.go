@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -224,8 +225,18 @@ func writeScript(t *testing.T, body string) string {
 	return p
 }
 
+func enableOperatorImports(t *testing.T, n *Node) {
+	t.Helper()
+	creator, local := ModeCreator, true
+	if _, err := n.SetSettings(SettingsInput{Mode: &creator, AllowLocal: &local}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(n.stopDownloads)
+}
+
 func TestDownloaderUsesYtDlpSyntaxAndIsAdminOnly(t *testing.T) {
 	n := openTestNode(t)
+	enableOperatorImports(t, n)
 	beep, _ := filepath.Abs("../../fixtures/audio/beep.wav")
 	script := writeScript(t, `out=""; fmt=""; link=""
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; --audio-format) fmt="$2"; shift 2;; --) link="$2"; break;; *) shift;; esac; done
@@ -270,7 +281,7 @@ echo "format=$fmt link=$link"
 		t.Fatalf("downloader args: %q", done.Log)
 	}
 	lt := done.Result.Imported[0]
-	if lt.Artist != "Test Band" || lt.Title != "Song One" || lt.Path != filepath.Join("Test Band", "Singles", "Song One.wav") {
+	if lt.Visibility != Draft || lt.Title != "NA Song One" || lt.Acquired != "link" {
 		t.Fatalf("downloaded track %+v", lt)
 	}
 	exp, err := n.Call(context.Background(), "ares.config_export", nil, false)
@@ -325,6 +336,7 @@ echo '{"title":"Bad","url":"file:///etc/passwd"}'
 // are imported.
 func TestTorrentListThroughTransmission(t *testing.T) {
 	n := openTestNode(t)
+	enableOperatorImports(t, n)
 	beep, err := os.ReadFile("../../fixtures/audio/beep.wav")
 	if err != nil {
 		t.Fatal(err)
@@ -353,18 +365,21 @@ func TestTorrentListThroughTransmission(t *testing.T) {
 		switch req.Method {
 		case "torrent-add":
 			adds++
+			if paused, _ := req.Arguments["paused"].(bool); !paused {
+				t.Error("a torrent add must be paused")
+			}
 			dir, _ = req.Arguments["download-dir"].(string)
 			_ = os.MkdirAll(filepath.Join(dir, "Wave Club - Free Album"), 0o755)
 			_ = os.WriteFile(filepath.Join(dir, "Wave Club - Free Album", "01 Opening.wav"), beep, 0o644)
-			_, _ = w.Write([]byte(`{"result":"success","arguments":{"torrent-added":{"hashString":"abc","name":"Free Album"}}}`))
+			_, _ = w.Write([]byte(`{"result":"success","arguments":{"torrent-added":{"hashString":"0123456789abcdef0123456789abcdef01234567","name":"Free Album"}}}`))
 		case "torrent-get":
-			_, _ = w.Write([]byte(`{"result":"success","arguments":{"torrents":[{"hashString":"abc","name":"Free Album","percentDone":1}]}}`))
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"result":"success","arguments":{"torrents":[{"hashString":"0123456789abcdef0123456789abcdef01234567","name":"Free Album","percentDone":1,"downloadDir":%q}]}}`, dir)))
 		default:
 			_, _ = w.Write([]byte(`{"result":"unknown method"}`))
 		}
 	}))
 	defer srv.Close()
-	if _, err := n.AddTorrents(context.Background(), []string{"magnet:?xt=urn:btih:abc"}, nil); err == nil {
+	if _, err := n.AddTorrents(context.Background(), []string{"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"}, nil); err == nil {
 		t.Fatal("torrents worked while off")
 	}
 	remote := "http://example.org:9091/transmission/rpc"
@@ -378,7 +393,7 @@ func TestTorrentListThroughTransmission(t *testing.T) {
 	if n.Config().TorrentPass != "" {
 		t.Fatal("Config shows the Transmission password")
 	}
-	ok, bad := ParseTorrentList("# my list\nmagnet:?xt=urn:btih:abc&dn=Free+Album\n\nhttps://example.org/x\n")
+	ok, bad := ParseTorrentList("# my list\nmagnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Free+Album\n\nhttps://example.org/x\n")
 	if len(ok) != 1 || len(bad) != 1 {
 		t.Fatalf("parsed %v %v", ok, bad)
 	}
@@ -397,8 +412,11 @@ func TestTorrentListThroughTransmission(t *testing.T) {
 	if len(list) != 1 || !list[0].Done || list[0].Imported != 1 {
 		t.Fatalf("torrents %+v", st)
 	}
-	if _, err := os.Stat(filepath.Join(n.LibraryDir(), "Wave Club", "Free Album", "01 Opening.wav")); err != nil {
-		t.Fatalf("torrent audio not organised: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "Wave Club - Free Album", "01 Opening.wav")); err != nil {
+		t.Fatalf("torrent should retain its file: %v", err)
+	}
+	if v := n.CreatorState().Tracks; len(v) != 1 || v[0].Visibility != Draft || v[0].Acquired != "torrent" {
+		t.Fatalf("wanted one private torrent draft: %+v", v)
 	}
 }
 
@@ -429,6 +447,7 @@ func TestGuideSampleDownloaderWorks(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := openTestNode(t)
+	enableOperatorImports(t, n)
 	if _, err := n.SetLocalPaths(nil, &p); err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +466,7 @@ func TestGuideSampleDownloaderWorks(t *testing.T) {
 		return false
 	})
 	if done.State != "done" || len(done.Result.Imported) != 1 || done.Result.Imported[0].Title != "Morning-Bell" ||
-		done.Result.Imported[0].Artist != "Unknown artist" {
+		done.Result.Imported[0].Visibility != Draft {
 		t.Fatalf("sample downloader: %+v %s", done, done.Log)
 	}
 }

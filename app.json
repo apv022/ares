@@ -882,7 +882,7 @@
     },
     {
       "name": "ares.download",
-      "description": "Run the downloader set up on this machine (yt-dlp command syntax) for one link, then import and list what it wrote.",
+      "description": "Run the downloader set up on this machine (yt-dlp command syntax) for one link, saving audio as a private Studio draft.",
       "input": {
         "type": "object",
         "required": [
@@ -890,6 +890,61 @@
         ],
         "properties": {
           "url": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.download_preview",
+      "description": "Review one operator-provided link or up to 24 playlist entries without downloading audio.",
+      "input": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.download_batch",
+      "description": "Queue explicitly selected links as private Studio drafts.",
+      "input": {
+        "type": "object",
+        "required": [
+          "urls"
+        ],
+        "properties": {
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.download_control",
+      "description": "Cancel a private import job or retry a failed or cancelled job.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "id": {
             "type": "string"
           }
         }
@@ -925,7 +980,7 @@
     },
     {
       "name": "ares.torrent_add",
-      "description": "Hand magnet links (one per line in list) to the Transmission daemon set up on this machine; finished audio is imported into the library.",
+      "description": "Hand magnet links (one per line in list) to the local Transmission daemon in a paused state.",
       "input": {
         "type": "object",
         "required": [
@@ -941,11 +996,31 @@
     },
     {
       "name": "ares.torrents",
-      "description": "Show torrents handed to Transmission, with progress, and import any that finished.",
+      "description": "Show torrents handed to Transmission, with progress, and import completed audio as private Studio drafts.",
       "input": {
         "type": "object"
       },
       "effect": "read"
+    },
+    {
+      "name": "ares.torrent_control",
+      "description": "Start, pause, explicitly seed, or forget an operator torrent; forget preserves files.",
+      "input": {
+        "type": "object",
+        "required": [
+          "hash",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
     },
     {
       "name": "ares.config",

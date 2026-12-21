@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -251,6 +252,71 @@ func creator(t *testing.T, p *proc, name string, indexes []string, draftLast boo
 		tracks = append(tracks, tr.(map[string]any))
 	}
 	return artist, tracks
+}
+
+func TestOperatorDraftAndListenerSeparation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns real processes")
+	}
+	artist := newProc(t, "operator")
+	identity, tracks := creator(t, artist, "Operator Fixture", nil, false, "first-light.ogg")
+	pub := tracks[0]
+	listener := newProc(t, "listener")
+	listener.run("set", "--allow-local=true")
+	fixture, err := filepath.Abs("../fixtures/audio/beep.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := filepath.Join(t.TempDir(), "authorized-fixture")
+	if err = os.WriteFile(runner, []byte("#!/bin/sh\ncp "+strconv.Quote(fixture)+" sample.wav\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	artist.run("downloader", "set", runner)
+	artist.run("download", "https://example.org/authorized.wav")
+	var draft string
+	waitFor(t, "operator-only draft", func() bool {
+		jobs, err := artist.try("downloads")
+		if err != nil {
+			return false
+		}
+		for _, j := range jobs.([]any) {
+			job := j.(map[string]any)
+			if job["state"] != "done" {
+				continue
+			}
+			for _, raw := range job["result"].(map[string]any)["imported"].([]any) {
+				tr := raw.(map[string]any)
+				if tr["visibility"] != "draft" {
+					t.Fatal("automatically published the import")
+				}
+				draft = record.HashHex(tr["media"].(map[string]any)["hash"].(string))
+				return true
+			}
+		}
+		return false
+	})
+	if _, err := listener.try("downloads"); err == nil {
+		t.Fatal("ordinary listener could inspect acquisition jobs")
+	}
+	endpoint := "http://" + artist.media
+	code, _, b := get(t, endpoint+"/ares/v1/catalog")
+	v, err := record.ParseVerify(b, time.Now())
+	if code != 200 || err != nil || len(v.Catalog.Tracks) != 1 || v.Catalog.Tracks[0].ID != pub["id"] {
+		t.Fatalf("signed catalog was changed by import: %d %v", code, err)
+	}
+	if code, _, _ := get(t, endpoint+"/ares/v1/media/"+draft, "Range", "bytes=0-16"); code != 404 {
+		t.Fatalf("unsigned draft exposed via range: %d", code)
+	}
+	if code := post(t, endpoint+"/api/action/ares.download_batch", []byte("{}")); code != 405 {
+		t.Fatalf("public media handler accepted operator route: %d", code)
+	}
+	listener.run("follow", endpoint)
+	saved := filepath.Join(t.TempDir(), "received.ogg")
+	listener.run("fetch", identity, pub["id"].(string), "--out", saved)
+	received, err := os.ReadFile(saved)
+	if err != nil || sha(received) != pub["media"].(map[string]any)["hash"] {
+		t.Fatalf("signed artist bytes did not play on listener: %v", err)
+	}
 }
 
 func TestAcceptance(t *testing.T) {
