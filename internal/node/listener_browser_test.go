@@ -41,7 +41,16 @@ func TestListenerFlowsInBrowser(t *testing.T) {
 		}
 		srv := httptest.NewServer(n.MediaHandler())
 		t.Cleanup(srv.Close)
-		if _, err := n.SetProfile(ProfileInput{Name: &name, Endpoints: []string{srv.URL}, Discoverable: &yes}); err != nil {
+		cover, err := os.Open("../../fixtures/art/cover.png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		art, err := n.UploadArtwork(ctx, cover, "cover.png")
+		cover.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := n.SetProfile(ProfileInput{Name: &name, Artwork: &art.Hash, Endpoints: []string{srv.URL}, Discoverable: &yes}); err != nil {
 			t.Fatal(err)
 		}
 		for _, f := range files {
@@ -128,7 +137,14 @@ func TestListenerFlowsInBrowser(t *testing.T) {
 		if err := p.Go(ctx, ui.URL+"/login?token=browser-test-token"); err != nil {
 			return err
 		}
-		return wait("document.querySelector('.shelf')")
+		if err := wait("document.querySelector('.shelf')"); err != nil {
+			return err
+		}
+		dup := str("(() => { const seen = new Set(), d = []; for (const e of document.querySelectorAll('[id]')) { if (seen.has(e.id)) d.push(e.id); seen.add(e.id); } return d.join(','); })()")
+		if dup != "" {
+			return fmt.Errorf("duplicate element ids: %s", dup)
+		}
+		return nil
 	})
 	step("search and play", func() error {
 		if err := search("Low Tide"); err != nil {
@@ -137,7 +153,11 @@ func TestListenerFlowsInBrowser(t *testing.T) {
 		if err := click("#results .result-sec .trow-main"); err != nil {
 			return err
 		}
-		return wait("!document.getElementById('audio').paused && document.getElementById('audio').currentTime > 0.2 && document.getElementById('now-title').textContent === 'Low Tide'")
+		if err := wait("!document.getElementById('audio').paused && document.getElementById('audio').currentTime > 0.2 && document.getElementById('now-title').textContent === 'Low Tide'"); err != nil {
+			return err
+		}
+		// The cover shows in the player and tints it.
+		return wait("document.querySelector('#p-cover img') && document.querySelector('#p-cover img').naturalWidth > 0 && document.documentElement.style.getPropertyValue('--cover') !== ''")
 	})
 	step("like from the player", func() error {
 		if err := click("#p-like"); err != nil {

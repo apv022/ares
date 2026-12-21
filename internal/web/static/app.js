@@ -503,7 +503,7 @@
     for (const b of [$('p-like'), $('np-like')]) { b.dataset.like = tkey(e.artist, e.track); b.dataset.title = e.title; b.disabled = !!e.draftHash; }
     refreshLikes();
     const url = artURL(e.artist, e.artwork);
-    for (const [id, cls] of [['p-art', 'sm'], ['np-art', 'xl']]) {
+    for (const [id, cls] of [['p-cover', 'sm'], ['np-art', 'xl']]) {
       const holder = $(id);
       const box = artBox(url, cls);
       const img = box.querySelector('img'); if (img) img.loading = 'eager';
@@ -626,7 +626,7 @@
   swipe($('p-left'), { onTap: (e) => { if (mobile() && !e.target.closest('.like, #now-sub')) openPlayer(); }, move: $('p-left') });
   swipe($('np-stage'), { onDown: () => $('now-playing').close() });
   swipe($('np-head'), { onDown: () => $('now-playing').close() });
-  $('p-art').addEventListener('click', () => { if (!mobile()) openPlayer(); });
+  $('p-cover').addEventListener('click', () => { if (!mobile()) openPlayer(); });
 
   // Full player.
   const np = $('now-playing');
