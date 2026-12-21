@@ -455,3 +455,23 @@ button.danger { background: transparent; box-shadow: inset 0 0 0 1px color-mix(i
 .sheet-head button.plain:focus:not(:focus-visible) { box-shadow: none; outline: none; }
 input[type="search"], .openlink input, .lib-controls select { border-radius: 999px; }
 .openlink input { padding-left: 18px; }
+
+/* Volume: a slider on desktop; phones use their own volume buttons. */
+.p-right .vol { display: flex; align-items: center; width: 110px; margin-right: 6px; }
+.p-right .vol input, .np-vol input { width: 100%; accent-color: var(--tint); }
+.np-vol { display: flex; max-width: 360px; margin: 4px auto 0; width: 100%; }
+@media (max-width: 760px), (pointer: coarse) { .p-right .vol, .np-vol { display: none; } }
+
+/* Drag to reorder Up next */
+.qrow .grip { flex: none; width: 18px; align-self: stretch; cursor: grab; touch-action: none; display: flex; align-items: center; justify-content: center; color: var(--label-3); }
+.qrow .grip::before { content: ""; width: 8px; height: 14px; background: radial-gradient(circle, currentColor 1.3px, transparent 1.6px) 0 0 / 4px 4.6px; }
+.qrow.dragging { position: relative; z-index: 2; background: var(--surface-2); box-shadow: 0 8px 24px rgb(0 0 0 / .35); }
+.qrow.drop-gap { transition: transform .12s ease; }
+
+/* Search history and suggestions */
+.search-suggest { margin: -6px 0 14px; max-width: 720px; }
+.search-suggest .head { display: flex; justify-content: space-between; align-items: center; color: var(--label-2); font-size: 13px; margin-bottom: 6px; }
+.search-suggest .chips { flex-wrap: wrap; }
+.search-suggest .sugg { display: flex; align-items: center; gap: 10px; width: 100%; background: none; justify-content: flex-start; padding: 8px 6px; border-radius: 10px; min-height: 40px; }
+.search-suggest .sugg svg { color: var(--label-3); flex: none; }
+.search-suggest .sugg .kind { margin-left: auto; color: var(--label-3); font-size: 12px; }

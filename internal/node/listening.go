@@ -554,8 +554,8 @@ func (n *Node) flacTagsReason(ctx context.Context, ref QueueRef) (media.FLACTags
 	if m.Hash == "" {
 		return media.FLACTags{}, local, "This track is not in a catalog this host knows."
 	}
-	if m.Type != "audio/flac" {
-		return media.FLACTags{}, local, "No lyrics supplied. Ares catalogs have no lyrics field yet; Ares reads lyrics only from FLAC files."
+	if m.Type != "audio/flac" && m.Type != "audio/ogg" && m.Type != "audio/mpeg" {
+		return media.FLACTags{}, local, "No lyrics supplied. Ares catalogs have no lyrics field yet; Ares reads lyrics from FLAC, Ogg and MP3 tags only."
 	}
 	var (
 		f   io.ReadCloser
@@ -585,7 +585,7 @@ func (n *Node) flacTagsReason(ctx context.Context, ref QueueRef) (media.FLACTags
 	if err != nil {
 		return media.FLACTags{}, local, "The audio file could not be read."
 	}
-	tags, err := media.ReadFLACTags(bytes.NewReader(head))
+	tags, err := media.ReadTags(m.Type, bytes.NewReader(head))
 	if err != nil {
 		return media.FLACTags{}, local, "The artist did not embed lyrics in this track."
 	}

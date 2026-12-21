@@ -477,9 +477,9 @@ func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportRes
 			continue
 		}
 		title, artist, album, number := guessLabels(dir, p, typ)
-		if typ == "audio/flac" {
+		if typ == "audio/flac" || typ == "audio/ogg" || typ == "audio/mpeg" {
 			if fh, err := os.Open(p); err == nil {
-				if tags, err := media.ReadFLACTags(fh); err == nil {
+				if tags, err := media.ReadTags(typ, fh); err == nil {
 					title = firstNonEmpty(tags.Title, title)
 					artist = firstNonEmpty(tags.Artist, artist)
 					album = firstNonEmpty(tags.Album, album)

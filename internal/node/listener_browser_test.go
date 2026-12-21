@@ -237,7 +237,27 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		if got := queueTitles(); got != "Harbor Drift|First Light" {
 			return fmt.Errorf("after reorder %q", got)
 		}
-		return wait("document.activeElement && document.activeElement.dataset.act")
+		if err := wait("document.activeElement && document.activeElement.dataset.act"); err != nil {
+			return err
+		}
+		// Drag the second row up by its grip, twice: the order swaps and swaps back.
+		drag := `(() => { const rows = document.querySelectorAll('#np-panel .qrow'); const g = rows[1].querySelector('.grip'); const r = g.getBoundingClientRect(); const y = r.y + r.height / 2, h = rows[1].getBoundingClientRect().height;
+			g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: r.x + 4, clientY: y, pointerId: 7, button: 0, isPrimary: true }));
+			document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.x + 4, clientY: y - h, pointerId: 7 }));
+			document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.x + 4, clientY: y - h, pointerId: 7 })); })()`
+		if err := js(drag); err != nil {
+			return err
+		}
+		if got := queueTitles(); got != "First Light|Harbor Drift" {
+			return fmt.Errorf("after drag %q", got)
+		}
+		if err := js(drag); err != nil {
+			return err
+		}
+		if got := queueTitles(); got != "Harbor Drift|First Light" {
+			return fmt.Errorf("after second drag %q", got)
+		}
+		return nil
 	})
 	step("next and previous", func() error {
 		if err := click("#np-next"); err != nil {
@@ -302,8 +322,12 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		if err := menuItem("End of this track"); err != nil {
 			return err
 		}
-		if err := js("$a = document.getElementById('audio'); $a.currentTime = Math.max(0, $a.duration - 0.6); $a.play()"); err != nil {
+		if err := js("$a = document.getElementById('audio'); $a.currentTime = Math.max(0, $a.duration - 3); $a.play()"); err != nil {
 			return err
+		}
+		// The last 10 seconds fade out before it pauses.
+		if err := wait("!document.getElementById('audio').ended && document.getElementById('audio').volume < 0.5"); err != nil {
+			return fmt.Errorf("fade: %v (volume %s)", err, str("String(document.getElementById('audio').volume)"))
 		}
 		if err := wait("document.getElementById('audio').paused && document.getElementById('audio').ended"); err != nil {
 			return err
@@ -323,7 +347,7 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		// Harbor Drift (shared credit) and First Light are already queued, so radio adds Beep.
 		return wait("[...document.querySelectorAll('#np-panel .qrow')].some(e => e.textContent.includes('Beep') && e.textContent.includes('From an artist you follow')) && document.getElementById('np-from').textContent.startsWith('Radio')")
 	})
-	step("lyrics unavailable state for an Ogg track", func() error {
+	step("lyrics unavailable state for an Ogg track without them", func() error {
 		if err := js("[...document.querySelectorAll('#np-panel .qrow')].find(r => r.textContent.includes('First Light')).querySelector('[data-act=\"Play now\"]').click()"); err != nil {
 			return err
 		}
@@ -333,7 +357,7 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		if err := click("#np-lyrics"); err != nil {
 			return err
 		}
-		return wait("document.querySelector('#np-panel .empty') && document.querySelector('#np-panel .empty').textContent.includes('no lyrics field')")
+		return wait("document.querySelector('#np-panel .empty') && /did not embed lyrics|Download on host/.test(document.querySelector('#np-panel .empty').textContent)")
 	})
 	step("history records plays on the host", func() error {
 		if err := wait("document.getElementById('audio').currentTime > 3.2"); err != nil {
@@ -535,6 +559,24 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		_, err := listener.SetSettings(SettingsInput{Autoplay: &no})
 		return err
 	})
+	step("search history and suggestions", func() error {
+		if err := js("{ document.querySelector('[data-tab=search]').click(); const q = document.getElementById('q'); q.value = ''; q.focus(); q.dispatchEvent(new Event('input')) }"); err != nil {
+			return err
+		}
+		if err := wait("!document.getElementById('search-suggest').hidden && document.getElementById('search-suggest').textContent.includes('Recent searches') && document.getElementById('search-suggest').textContent.includes('Harbor Drift')"); err != nil {
+			return fmt.Errorf("%v: %s", err, str("document.getElementById('search-suggest').textContent"))
+		}
+		if err := js("{ const q = document.getElementById('q'); q.value = 'glass'; q.dispatchEvent(new Event('input')) }"); err != nil {
+			return err
+		}
+		if err := wait("[...document.querySelectorAll('#search-suggest .sugg')].some(b => b.textContent.includes('Glass Harbor'))"); err != nil {
+			return fmt.Errorf("%v: %s", err, str("document.getElementById('search-suggest').textContent"))
+		}
+		if err := js("[...document.querySelectorAll('#search-suggest .sugg')].find(b => b.textContent.includes('Glass Harbor')).click()"); err != nil {
+			return err
+		}
+		return wait("document.getElementById('search-suggest').hidden && document.querySelector('#results .trow-main')")
+	})
 	step("swipe left on the mini player skips", func() error {
 		// Make sure something is queued after whatever the steps above left playing.
 		if err := js("document.querySelector('[data-tab=library]').click()"); err != nil {
@@ -629,7 +671,14 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		if err := p.Eval(ctx, "document.getElementById('side').getBoundingClientRect().width", &w); err != nil || w < 300 {
 			return fmt.Errorf("sidebar width %v %v", w, err)
 		}
-		return nil
+		// The desktop volume slider sets the player's volume and is remembered in this browser.
+		if err := js("{ const v = document.getElementById('vol'); v.value = '40'; v.dispatchEvent(new Event('input')) }"); err != nil {
+			return err
+		}
+		if err := wait("document.getElementById('audio').volume <= 0.41 && localStorage.getItem('ares-volume') === '0.4'"); err != nil {
+			return err
+		}
+		return js("{ const v = document.getElementById('vol'); v.value = '100'; v.dispatchEvent(new Event('input')) }")
 	})
 	// The Android app's media bridge: a stand-in records what the page sends, and the system's
 	// buttons arrive through aresNativeControl. (The real MediaSession side runs on Android only.)

@@ -241,8 +241,33 @@ func TestLyricsComeOnlyFromVerifiedFLAC(t *testing.T) {
 		t.Fatalf("uncached remote lyrics: %+v", got)
 	}
 	ok, ots := signedCatalog(t, n, "Ogg", "audio/ogg", map[string][]string{"Ogg": nil})
-	if got, _ := n.Lyrics(ctx, ok.ID(), ots[0].ID, ""); got["available"] != false || !strings.Contains(got["reason"].(string), "no lyrics field") {
-		t.Fatalf("ogg lyrics: %+v", got)
+	if got, _ := n.Lyrics(ctx, ok.ID(), ots[0].ID, ""); got["available"] != false || !strings.Contains(got["reason"].(string), "Download on host") {
+		t.Fatalf("uncached ogg lyrics: %+v", got)
+	}
+	wk, wts := signedCatalog(t, n, "Wav", "audio/wav", map[string][]string{"Wav": nil})
+	if got, _ := n.Lyrics(ctx, wk.ID(), wts[0].ID, ""); got["available"] != false || !strings.Contains(got["reason"].(string), "no lyrics field") {
+		t.Fatalf("wav lyrics: %+v", got)
+	}
+	// Ogg comment headers and MP3 ID3 tags carry lyrics too.
+	oggSrc, _ := os.ReadFile("../../fixtures/audio/first-light.ogg")
+	oggTagged, err := media.WithOggComments(oggSrc, "TITLE=First Light", "LYRICS=Plain ogg lyrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mp3Src, _ := os.ReadFile("../../fixtures/audio/harbor-drift.mp3")
+	mp3Tagged := media.WithID3(mp3Src, map[string]string{"TIT2": "Harbor Drift", "USLT": "[00:00.50]MP3 line one\n[00:01.50]MP3 line two", "TXXX:REPLAYGAIN_TRACK_GAIN": "-4.00 dB"})
+	for name, data := range map[string][]byte{"first-light.ogg": oggTagged, "harbor-drift.mp3": mp3Tagged} {
+		tr, err := n.UploadAudio(ctx, bytes.NewReader(data), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := n.Lyrics(ctx, n.ArtistID(), tr.ID, "")
+		if err != nil || got["available"] != true {
+			t.Fatalf("%s lyrics: %+v %v", name, got, err)
+		}
+		if name == "harbor-drift.mp3" && (len(got["synced"].([]LyricLine)) != 2 || got["gain_db"] != -4.0) {
+			t.Fatalf("mp3 synced lyrics and gain: %+v", got)
+		}
 	}
 }
 

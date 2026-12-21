@@ -383,10 +383,12 @@
     if (P.sleep && P.sleep.timer) clearTimeout(P.sleep.timer);
     clearInterval(sleepTick);
     P.sleep = null;
+    if (sleepMul !== 1) { sleepMul = 1; applyVolume(); }
     if (mode === 'track') P.sleep = { mode };
     else if (mode > 0) {
       const until = Date.now() + mode * 60000;
       P.sleep = { mode: 'min', until, timer: setTimeout(() => { audio.pause(); setSleep(0); toast('Sleep timer: paused'); }, mode * 60000) };
+      P.sleep.fadeTimer = setTimeout(() => { const iv = setInterval(() => { if (!P.sleep || P.sleep.until !== until) { clearInterval(iv); return; } sleepFade(); }, 250); }, Math.max(0, mode * 60000 - 11000));
       sleepTick = setInterval(renderSleep, 15000);
     }
     renderSleep();
@@ -423,16 +425,22 @@
   let autoplayFor = '';
   async function maybeAutoplay() {
     const e = P.current;
-    if (!e || !cfg().autoplay || P.suggest || P.queue.length || P.repeat !== 'off' || !P.auto || e.draftHash) return;
+    if (!e || P.suggest || P.repeat !== 'off' || !P.auto || e.draftHash || P.queue.length > 2) return;
+    // Radio refills itself as it runs low; autoplay adds related tracks when Up next ends
+    // (and keeps topping up its own picks), but never mixes into a queue you built.
+    const radio = (P.from || '').startsWith('Radio');
+    const onlyAuto = P.queue.every(x => !!x.auto);
+    if (!radio && !(cfg().autoplay && onlyAuto)) return;
+    if (!radio && P.queue.length && !onlyAuto) return;
     const k = tkey(e.artist, e.track);
     if (autoplayFor === k) return;
     autoplayFor = k;
     try {
       const r = await act('ares.radio', { artist: e.artist, track: e.track, limit: 15 });
-      if (P.current !== e || P.queue.length) return;
-      const recent = new Set([k, ...P.played.slice(-30).map(x => tkey(x.artist, x.track))]);
-      const add = (r.tracks || []).filter(v => v.available && !recent.has(tkey(v.artist, v.track))).slice(0, 10)
-        .map(v => Object.assign(entryFromView(v), { reason: 'Autoplay' }));
+      if (P.current !== e || P.queue.length > 2) return;
+      const recent = new Set([k, ...P.played.slice(-30).map(x => tkey(x.artist, x.track)), ...P.queue.map(x => tkey(x.artist, x.track))]);
+      const add = (r.tracks || []).filter(v => v.available && !recent.has(tkey(v.artist, v.track))).slice(0, Math.min(10, 100 - P.queue.length))
+        .map(v => Object.assign(entryFromView(v), radio ? { auto: 'radio' } : { reason: 'Autoplay', auto: 'autoplay' }));
       if (!add.length) return;
       P.queue.push(...add); if (P.unshuffled) P.unshuffled.push(...add);
       renderQueues(); saveSoon();
@@ -440,10 +448,30 @@
   }
 
   const gainCache = new Map();
-  let curGain = null, fadeMul = 1;
+  let curGain = null, fadeMul = 1, sleepMul = 1;
+  let userVol = 1;
+  try { const v = parseFloat(localStorage.getItem('ares-volume')); if (v >= 0 && v <= 1) userVol = v; } catch (_) {}
   function applyVolume() {
     const g = cfg().normalize && curGain != null ? Math.min(1, Math.max(0.05, Math.pow(10, curGain / 20))) : 1;
-    audio.volume = Math.max(0, Math.min(1, g * fadeMul));
+    audio.volume = Math.max(0, Math.min(1, g * fadeMul * sleepMul * userVol));
+  }
+  // Volume lives in this browser (like a device's own volume), not on the host.
+  function setVolume(v, store) {
+    userVol = Math.max(0, Math.min(1, v));
+    for (const id of ['vol', 'np-vol']) { const r = $(id); if (r) { r.value = String(Math.round(userVol * 100)); r.setAttribute('aria-valuetext', Math.round(userVol * 100) + '%'); } }
+    if (store) try { localStorage.setItem('ares-volume', String(userVol)); } catch (_) {}
+    applyVolume();
+  }
+  for (const id of ['vol', 'np-vol']) $(id).addEventListener('input', (e) => setVolume(Number(e.target.value) / 100, true));
+  setVolume(userVol, false);
+  // Sleep timer fade: the last 10 seconds before it pauses get quieter.
+  function sleepFade() {
+    const s = P.sleep;
+    let left = Infinity;
+    if (s && s.mode === 'min') left = (s.until - Date.now()) / 1000;
+    else if (s && s.mode === 'track' && isFinite(audio.duration)) left = (audio.duration - audio.currentTime) / (audio.playbackRate || 1);
+    const m = left < 10 ? Math.max(0, left / 10) : 1;
+    if (m !== sleepMul) { sleepMul = m; applyVolume(); }
   }
   async function loadGain(e) {
     curGain = null; applyVolume();
@@ -577,7 +605,7 @@
       P.logged = true;
       if (P.historyEnabled && !isPrivate()) act('ares.history_add', refOf(P.current)).catch(() => {});
     }
-    countListen(); crossfadeCheck(); gaplessCheck();
+    countListen(); crossfadeCheck(); gaplessCheck(); sleepFade();
     if (!audio.paused && Date.now() - lastSave > 10000) saveSoon();
     syncLyrics(c);
   }
@@ -871,6 +899,44 @@
     for (const c of document.querySelectorAll('.q-auto')) c.checked = P.auto;
     for (const c of document.querySelectorAll('.q-suggest')) c.checked = P.suggest;
   }
+
+  // Drag a queue row by its grip (mouse or touch); the buttons stay for keyboard and screen readers.
+  function dragRow(ev, row, box, from, root) {
+    if (ev.button > 0) return;
+    ev.preventDefault();
+    const rows = [...box.querySelectorAll('.qrow')];
+    const h = row.getBoundingClientRect().height || 56;
+    const y0 = ev.clientY;
+    let to = from;
+    try { ev.target.setPointerCapture(ev.pointerId); } catch (_) {}
+    row.classList.add('dragging');
+    for (const r of rows) if (r !== row) r.classList.add('drop-gap');
+    const move = (e) => {
+      const dy = e.clientY - y0;
+      row.style.transform = 'translateY(' + dy + 'px)';
+      to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / h)));
+      rows.forEach((r, j) => {
+        if (r === row) return;
+        const shift = from < to && j > from && j <= to ? -h : from > to && j < from && j >= to ? h : 0;
+        r.style.transform = shift ? 'translateY(' + shift + 'px)' : '';
+      });
+    };
+    const up = () => {
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      document.removeEventListener('pointercancel', up);
+      for (const r of rows) { r.style.transform = ''; r.classList.remove('drop-gap', 'dragging'); }
+      if (to === from) return;
+      const [m] = P.queue.splice(from, 1);
+      P.queue.splice(to, 0, m);
+      renderQueues(); saveSoon();
+      const change = root.querySelector('.q-change');
+      if (change) change.textContent = m.title + ' moved to position ' + (to + 1) + '.';
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+    document.addEventListener('pointercancel', up);
+  }
   function renderQueues() {
     nativeUpdate();
     renderControls();
@@ -897,7 +963,9 @@
       const txt = el('button', 'txt linkish'); txt.type = 'button'; txt.tabIndex = -1;
       txt.append(el('span', 't1', t.title), el('span', 't2', t.name + (t.reason ? ' · ' + t.reason : '')));
       txt.addEventListener('click', () => row.querySelector('[data-act="Play now"]').click());
-      row.append(artBox(artURL(t.artist, t.artwork), 'xs'), txt);
+      const grip = el('span', 'grip'); grip.setAttribute('aria-hidden', 'true'); grip.title = 'Drag to reorder';
+      grip.addEventListener('pointerdown', (ev) => dragRow(ev, row, box, i, root));
+      row.append(grip, artBox(artURL(t.artist, t.artwork), 'xs'), txt);
       const change = root.querySelector('.q-change');
       const control = (icon, label, fn, disabled) => {
         const b = iconButton(icon, label + ': ' + t.title, fn); b.dataset.act = label; b.disabled = !!disabled; row.append(b); return b;
@@ -938,7 +1006,7 @@
   async function startRadio(seed) {
     const r = await act('ares.radio', { artist: seed.artist, track: seed.track, limit: 40 });
     const known = new Set([...P.queue.map(e => tkey(e.artist, e.track)), P.current ? tkey(P.current.artist, P.current.track) : '']);
-    const entries = (r.tracks || []).map(entryFromView).filter(e => !known.has(tkey(e.artist, e.track)));
+    const entries = (r.tracks || []).map(v => Object.assign(entryFromView(v), { auto: 'radio' })).filter(e => !known.has(tkey(e.artist, e.track)));
     if (!entries.length) { toast(r.note || 'No more tracks for this radio yet', true); return; }
     const room = 100 - P.queue.length;
     const add = entries.slice(0, Math.max(0, room));
@@ -1072,9 +1140,56 @@
     for (const x of $('search-filter').children) x.setAttribute('aria-pressed', String(x === b));
     renderResults();
   });
+
+  // Search history (this browser only) and suggestions from what this host already knows.
+  const searchesKey = 'ares-searches';
+  function recentSearches() { try { const a = JSON.parse(localStorage.getItem(searchesKey) || '[]'); return Array.isArray(a) ? a.filter(x => typeof x === 'string').slice(0, 8) : []; } catch (_) { return []; } }
+  function rememberSearch(q) {
+    const list = [q, ...recentSearches().filter(x => x.toLocaleLowerCase() !== q.toLocaleLowerCase())].slice(0, 8);
+    try { localStorage.setItem(searchesKey, JSON.stringify(list)); } catch (_) {}
+  }
+  function runSearch(q) { $('q').value = q; $('search-suggest').hidden = true; $('search-form').requestSubmit(); }
+  function renderSuggest() {
+    const box = $('search-suggest');
+    const q = $('q').value.trim().toLocaleLowerCase();
+    box.replaceChildren();
+    if (!q) {
+      const recent = recentSearches();
+      if (!recent.length) { box.hidden = true; return; }
+      const head = el('div', 'head'); head.append(el('span', null, 'Recent searches'));
+      head.append(button('Clear', 'plain small', () => { try { localStorage.removeItem(searchesKey); } catch (_) {} renderSuggest(); }));
+      const chips = el('div', 'chips');
+      for (const r of recent) { const b = el('button', null, r); b.type = 'button'; b.addEventListener('click', () => runSearch(r)); chips.append(b); }
+      box.append(head, chips); box.hidden = false; return;
+    }
+    if (q.length < 2) { box.hidden = true; return; }
+    const seen = new Set(), out = [];
+    const add = (text, kind) => {
+      if (!text || out.length >= 6) return;
+      const k = text.toLocaleLowerCase();
+      if (seen.has(k) || !k.includes(q)) return;
+      seen.add(k); out.push([text, kind]);
+    };
+    for (const r of recentSearches()) add(r, 'Recent');
+    for (const f of followCache || []) if (f.catalog) add(f.catalog.name, 'Artist');
+    for (const it of savedTracks || []) { add(it.name, 'Artist'); add(it.title, 'Track'); add(it.album, 'Album'); }
+    if (!out.length) { box.hidden = true; return; }
+    for (const [text, kind] of out) {
+      const b = el('button', 'sugg'); b.type = 'button';
+      b.append(svg(kind === 'Recent' ? 'i-queue' : 'i-search', 16), el('span', null, text), el('span', 'kind', kind));
+      b.addEventListener('mousedown', (e) => e.preventDefault());
+      b.addEventListener('click', () => runSearch(text));
+      box.append(b);
+    }
+    box.hidden = false;
+  }
+  $('q').addEventListener('input', renderSuggest);
+  $('q').addEventListener('focus', () => { if (!followCache.length) act('ares.follows').then(f => { followCache = f; }).catch(() => {}); renderSuggest(); });
+  $('q').addEventListener('blur', () => setTimeout(() => { if (document.activeElement && $('search-suggest').contains(document.activeElement)) return; $('search-suggest').hidden = true; }, 150));
   $('search-form').addEventListener('submit', guard(async (e) => {
     e.preventDefault();
     const q = $('q').value.trim(); if (!q) return;
+    rememberSearch(q); $('search-suggest').hidden = true;
     const box = $('results'); box.replaceChildren(el('p', 'hint', 'Searching…'));
     const serial = ++searchSerial;
     let r;
@@ -1620,7 +1735,7 @@
         d.append(row, m, el('div', 'note', t.note)); sec.append(d);
       }
       if (s.genres.length) {
-        sec.append(el('p', 'sub', 'Genres, from the GENRE tags in FLAC files on this host'));
+        sec.append(el('p', 'sub', 'Genres, from the GENRE tags in files on this host'));
         const c = el('div', 'chips static'); for (const g of s.genres) c.append(el('span', null, g.name + ' ' + Math.round(g.share * 100) + '%')); sec.append(c);
       }
       if (s.credits.length) {

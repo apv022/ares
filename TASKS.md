@@ -113,11 +113,11 @@ Device checks for APV:
 Still lacks parity:
 - Device-local offline downloads (only host cache copies).
 - Background playback service and system media notification on Android: built, needs a phone check (screen off for 10 minutes, Bluetooth buttons, lock-screen seek).
-- Lyrics beyond FLAC tags (no catalog lyrics field until a record version bump; no Ogg/MP3/M4A tag reading; no third-party lyrics sources by design).
+- Lyrics beyond file tags: FLAC, Ogg and MP3 tags are read (Dec 21); no catalog lyrics field until a record version bump, no M4A tags, no third-party lyrics sources by design.
 - Signed album metadata, saving albums, charts, moods/genres and personalised "quick picks" (v1 catalogs have no such metadata).
-- Crossfade, equalizer, loudness normalization, sleep-timer fade-out, in-app volume slider.
-- Drag-and-drop queue reordering (buttons and keyboard only), playlist covers, search history and suggestions.
-- Radio refill as it runs out, and radio across catalogs the host hasn't seen.
+- Equalizer. (Crossfade, ReplayGain leveling, sleep-timer fade-out and a desktop volume slider were added Dec 21.)
+- Playlist covers. (Drag-to-reorder in Up next, search history and suggestions were added Dec 21.)
+- Radio across catalogs the host hasn't seen. (Radio and autoplay now refill as Up next runs low.)
 
 ## Library folder, torrents, downloader and search program (Dec 21, 2026, `library` branch)
 

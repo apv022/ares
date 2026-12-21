@@ -77,8 +77,9 @@
     <h1 class="page-title" id="search-title">Search</h1>
     <form id="search-form" class="searchbar" role="search">
       <svg width="20" height="20" aria-hidden="true"><use href="#i-search"/></svg>
-      <input type="search" id="q" placeholder="Artists, tracks, credits" autocomplete="off" maxlength="100" aria-label="Search Discover">
+      <input type="search" id="q" placeholder="Artists, tracks, credits" autocomplete="off" maxlength="100" aria-label="Search Discover" aria-controls="search-suggest">
     </form>
+    <div id="search-suggest" class="search-suggest" hidden></div>
     <div class="chips" id="search-filter" role="group" aria-label="Show">
       <button type="button" data-filter="all" aria-pressed="true">All</button>
       <button type="button" data-filter="tracks" aria-pressed="false">Tracks</button>
@@ -227,6 +228,7 @@
     </div>
   </div>
   <div class="p-right">
+    <label class="vol" title="Volume"><span class="sr-only">Volume</span><input type="range" id="vol" min="0" max="100" value="100" aria-label="Volume"></label>
     <button class="icon-btn ghost" id="p-lyrics" type="button" aria-label="Lyrics" title="Lyrics"><svg width="20" height="20"><use href="#i-lyrics"/></svg></button>
     <button class="icon-btn ghost" id="open-queue" type="button" aria-label="Up next" title="Up next"><svg width="20" height="20"><use href="#i-queue"/></svg><span class="count" id="queue-count"></span></button>
     <button class="icon-btn ghost" id="p-expand" type="button" aria-label="Open player" title="Open player"><svg width="20" height="20"><use href="#i-expand"/></svg></button>
@@ -263,6 +265,7 @@
         <button class="icon-btn ghost big" id="np-next" type="button" aria-label="Next"><svg width="34" height="34"><use href="#i-next"/></svg></button>
         <button class="icon-btn ghost toggle repeat" id="np-repeat" type="button" aria-label="Repeat: off" data-mode="off"><svg width="24" height="24"><use href="#i-repeat"/></svg><span class="one">1</span></button>
       </div>
+      <label class="np-vol"><span class="sr-only">Volume</span><input type="range" id="np-vol" min="0" max="100" value="100" aria-label="Volume"></label>
       <div class="np-tools" role="group" aria-label="Player tools">
         <button class="np-tool" id="np-queue" type="button" aria-pressed="false"><svg width="22" height="22"><use href="#i-queue"/></svg><span>Up next</span></button>
         <button class="np-tool" id="np-lyrics" type="button" aria-pressed="false"><svg width="22" height="22"><use href="#i-lyrics"/></svg><span>Lyrics</span></button>
@@ -317,7 +320,7 @@
     <label class="switch"><input type="checkbox" role="switch" id="s-gapless"> Gapless playback</label>
     <p class="hint">Gets the next track ready on the host before the current one ends, so it starts without a wait.</p>
     <label class="switch"><input type="checkbox" role="switch" id="s-normalize"> Volume leveling</label>
-    <p class="hint">Evens out loudness with the ReplayGain tag in FLAC files that have one. Other tracks play as they are.</p>
+    <p class="hint">Evens out loudness with the ReplayGain tag in FLAC and MP3 files that have one. Other tracks play as they are.</p>
     <label class="switch"><input type="checkbox" role="switch" id="s-autoplay"> Autoplay similar tracks</label>
     <p class="hint">When Up next runs out, Ares adds related tracks from catalogs on this host.</p>
     <label class="switch"><input type="checkbox" role="switch" id="s-private"> Private session</label>
