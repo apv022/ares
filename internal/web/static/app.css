@@ -374,3 +374,16 @@ dialog:not(.np):not(.sheet) { border: 1px solid #23232c; border-radius: 16px; ba
   .track-edit .grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+
+/* Add music (Library > Downloads) */
+.get-music h2 { margin: 0 0 12px; font-size: 20px; }
+.get-music textarea { width: 100%; min-height: 72px; font: 13px/1.4 var(--mono, ui-monospace, monospace); resize: vertical; }
+.drop { display: grid; justify-items: center; gap: 4px; padding: 22px 12px; border: 2px dashed var(--separator, rgba(255,255,255,.18)); border-radius: 14px; text-align: center; cursor: pointer; color: var(--label-2); }
+.drop .t1 { color: var(--label); font-weight: 600; }
+.drop .t2 { font-size: 13px; }
+.drop.over, .drop:focus-within { border-color: var(--tint); color: var(--tint-text); }
+.drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.job .bar { height: 4px; border-radius: 2px; background: var(--fill, rgba(255,255,255,.12)); width: 100%; overflow: hidden; }
+.job .bar > i { display: block; height: 100%; background: var(--tint); }
+.guide pre { white-space: pre-wrap; word-break: break-word; background: var(--surface); padding: 10px 12px; border-radius: 10px; font-size: 12.5px; }
+.guide h3 { margin-top: 18px; }

@@ -119,6 +119,16 @@ Still lacks parity:
 - Drag-and-drop queue reordering (buttons and keyboard only), playlist covers, search history and suggestions.
 - Radio refill as it runs out, and radio across catalogs the host hasn't seen.
 
+## Library folder, torrents, downloader and search program (Dec 21, 2026, `library` branch)
+
+Built on the `library` branch, not master (pushes to master publish a release):
+- [x] Keep what you play: verified copies in `Artist/Album/NN Title.ext` under the library folder, on by default, FLAC-only option; kept copies play with the origin and cache gone and are re-hashed when they change on disk.
+- [x] Import: drop audio in the browser, or the `.incoming` folder (`ares library import`); FLAC tags or folder/file names label it; duplicates and filtered formats are skipped; imported tracks can go in playlists.
+- [x] Torrent lists through a loopback Transmission daemon (magnet text files, pasted links, `.torrent` files); finished torrents are imported.
+- [x] Downloader with yt-dlp's command syntax and a search program answering yt-dlp searches (`--flat-playlist --dump-json "KEYN:query"`), both set only from the local CLI. The setup guide is in Settings and in `docs/downloader.md`; a test runs its sample script.
+- Verified: `make check`; unit tests with a fake Transmission, fake downloader and search scripts; `TestListenerFlowsInBrowser` covers the Kept badge, drop-to-import and play, search then download, library settings and the guide (headless Chromium, not a device).
+- Not verified: a real Transmission daemon, real yt-dlp (not run here by design), large libraries, or the Android app's file picker for drops.
+
 ## Player parity priorities
 
 Match the useful [Spotify queue](https://support.spotify.com/us/article/play-queue/) and

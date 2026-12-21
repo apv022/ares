@@ -46,6 +46,7 @@ Retake them with `go run ./cmd/aresdemo -rich -addr 127.0.0.1:8090 -token devtok
 - **Up next** keeps explicit choices: reorder, remove, play any entry now, or save it as a private playlist. Shuffle reorders Up next and turning it off restores the order. **Play album**, **Play playlist** and artist **Play** start at once and put the rest ahead of your queue; Queue adds at the end; nothing ever overflows the 100-track cap. Previous restarts the track after 3 seconds, otherwise goes back through what played this session.
 - **Radio** builds a queue from signed catalogs already on this host: tracks sharing credited people first, then the same artist, liked tracks, artists you follow and saved tracks, never the same artist twice in a row when another is waiting. Ares v1 catalogs carry no genre or mood, so radio says when there isn’t enough to go on, and it never fetches anything new.
 - **Lyrics** appear only when the artist embedded them (a LYRICS or UNSYNCEDLYRICS comment, plain or LRC-timed) in a FLAC file whose bytes match the signed hash: your own tracks and verified host copies. Other formats and catalogs show that no lyrics were supplied.
+- **Library folder:** music lives in one folder on the host, sorted as Artist / Album / NN Title. **Keep what you play** (on by default) copies each played track in after it matches the signed hash, so it plays when the artist is offline; **FLAC only** skips lossy formats. Drop your own audio, `.torrent` files or a magnet list on Library → Downloads, or import the incoming folder. Torrents go to a Transmission daemon on the same machine, and a downloader and search program you choose can use yt-dlp’s command syntax. Ares ships none of these and names no site. Set up: [docs/downloader.md](docs/downloader.md).
 - **Index mode:** run your own Discover index. You choose your peers, your listing policy (open or allowlist) and your deny list. Indexes exchange only signed, opt-in records and never store or proxy audio.
 - **Design:** Home, Search, Library, Following and Studio in a sidebar on desktops and a bottom bar on phones, on Sol's UI kit, with a customizable accent under Settings → Appearance. The mark is a hollow circle over an inverted V, drawn as a small SVG.
 
@@ -156,6 +157,11 @@ ares withdraw [--scope all|discovery] [--reason R]
 ares open LINK | follow LINK|KEY | unfollow KEY | follows | refresh [KEY]
 ares search WORDS | fetch KEY TRACK --out FILE | library | save KEY TRACK [--offline] | unsave KEY TRACK
 ares set [--mode listener|creator|index|both] [--discovery=true|false] [--tor-socks URL] ...
+         [--keep-played=true|false] [--keep-format any|lossless] [--torrent-rpc URL --torrent-user U --torrent-pass P]
+ares library folder | dir PATH|default | import    ares keep KEY TRACK
+ares torrent add FILE|-    ares torrents
+ares downloader set PATH|clear|show    ares download URL    ares downloads
+ares search-source set PATH --key KEY|clear|show    ares find WORDS
 ares index list | add URL | remove URL|all | defaults
 ares keys show | export --out FILE | import FILE [--force]
 ares config | config export

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -398,5 +399,55 @@ func TestTorrentListThroughTransmission(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(n.LibraryDir(), "Wave Club", "Free Album", "01 Opening.wav")); err != nil {
 		t.Fatalf("torrent audio not organised: %v", err)
+	}
+}
+
+// The sample downloader in the setup guide must work with Ares as written.
+func TestGuideSampleDownloaderWorks(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("curl not installed")
+	}
+	html, err := os.ReadFile("../web/static/app.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(string(html), "#!/bin/sh\n# my-downloader")
+	end := strings.Index(string(html[start:]), "</pre>")
+	if start < 0 || end < 0 {
+		t.Fatal("sample script not found in the guide")
+	}
+	script := strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">").Replace(string(html[start : start+end]))
+	doc, _ := os.ReadFile("../../docs/downloader.md")
+	if !strings.Contains(string(doc), script) {
+		t.Fatal("docs/downloader.md and the in-app guide show different sample scripts")
+	}
+	beep, _ := os.ReadFile("../../fixtures/audio/beep.wav")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(beep) }))
+	defer srv.Close()
+	p := filepath.Join(t.TempDir(), "my-downloader")
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	n := openTestNode(t)
+	if _, err := n.SetLocalPaths(nil, &p); err != nil {
+		t.Fatal(err)
+	}
+	job, err := n.Download(srv.URL + "/Morning-Bell.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var done DownloadJob
+	waitFor(t, "sample download", func() bool {
+		for _, j := range n.Jobs() {
+			if j.ID == job.ID && j.State != "running" {
+				done = j
+				return true
+			}
+		}
+		return false
+	})
+	if done.State != "done" || len(done.Result.Imported) != 1 || done.Result.Imported[0].Title != "Morning-Bell" ||
+		done.Result.Imported[0].Artist != "Unknown artist" {
+		t.Fatalf("sample downloader: %+v %s", done, done.Log)
 	}
 }

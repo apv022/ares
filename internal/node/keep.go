@@ -584,3 +584,54 @@ func (n *Node) LibraryFolderInfo() map[string]any {
 		"downloader": c.Downloader, "search_source": c.SearchSource, "search_key": c.SearchKey,
 		"torrents_on": c.TorrentRPC != ""}
 }
+
+// ImportUpload files one audio file sent from the browser into the library folder. The name
+// only guides labelling; it never chooses where the file is written.
+func (n *Node) ImportUpload(ctx context.Context, body io.Reader, name string) (*ImportResult, error) {
+	base := pathPart(strings.TrimSuffix(filepath.Base(strings.ReplaceAll(name, "\\", "/")), filepath.Ext(name)), "Untitled")
+	dir := filepath.Join(n.LibraryDir(), incomingName, "uploads", record.NewTrackID())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	limit := int64(n.Config().MaxUploadMB) << 20
+	f, err := os.CreateTemp(dir, ".upload-*")
+	if err != nil {
+		return nil, err
+	}
+	written, err := io.Copy(f, io.LimitReader(body, limit+1))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return nil, err
+	}
+	if written > limit {
+		return nil, sol.Errorf("too_large", "the file is larger than this host's upload limit")
+	}
+	head := make([]byte, 64)
+	if r, err := os.Open(f.Name()); err == nil {
+		k, _ := io.ReadFull(r, head)
+		r.Close()
+		head = head[:k]
+	}
+	typ, err := media.SniffAudio(head)
+	if err != nil {
+		return nil, sol.Errorf("bad_request", "that file is not audio Ares can play (FLAC, WAV, MP3, Ogg or M4A)")
+	}
+	if err := os.Rename(f.Name(), filepath.Join(dir, base+media.Extension(typ))); err != nil {
+		return nil, err
+	}
+	res, err := n.ImportFolder(ctx, dir, "added in the browser")
+	if err != nil {
+		return nil, err
+	}
+	if len(res.Imported) == 0 {
+		msg := "the file was not imported"
+		if len(res.Skipped) > 0 {
+			msg = res.Skipped[0]
+		}
+		return res, sol.Errorf("skipped", msg)
+	}
+	return res, nil
+}

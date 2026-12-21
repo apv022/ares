@@ -97,6 +97,30 @@ func TestListenerFlowsInBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A downloader and a search program in yt-dlp syntax, both fakes that stay on this machine.
+	wav, err := os.ReadFile("../../fixtures/audio/beep.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wav[len(wav)-1] ^= 0x55 // a file no catalog here publishes
+	found := filepath.Join(t.TempDir(), "found.wav")
+	if err := os.WriteFile(found, wav, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dl := writeScript(t, `out=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; --) break;; *) shift;; esac; done
+p=$(printf '%s' "$out" | sed -e 's/%(artist,uploader)s/Open Tape/' -e 's/%(album,playlist_title)s/NA/' -e 's/%(track_number)02d/NA/' -e 's/%(title)s/Found Song/' -e 's/%(ext)s/wav/')
+mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
+`)
+	finder := writeScript(t, `echo '{"title":"Found Song","uploader":"Open Tape","duration":3,"webpage_url":"https://example.org/found"}'
+`)
+	key := "tape"
+	if _, err := listener.SetLocalPaths(nil, &dl); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := listener.SetSearchSource(&finder, &key); err != nil {
+		t.Fatal(err)
+	}
 	ui := httptest.NewServer(listener.PrivateHandler(PrivateOptions{Token: "browser-test-token"}))
 	defer ui.Close()
 
@@ -323,6 +347,87 @@ func TestListenerFlowsInBrowser(t *testing.T) {
 		}
 		return wait("[...document.querySelectorAll('#library-list .trow .t1')].map(e => e.textContent).includes('Low Tide')")
 	})
+	step("played tracks are kept in the library folder", func() error {
+		if err := click("[data-lib=downloads]"); err != nil {
+			return err
+		}
+		if err := wait("!document.getElementById('get-music').hidden && [...document.querySelectorAll('#library-list .trow')].some(r => r.textContent.includes('Low Tide') && r.textContent.includes('Kept'))"); err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(listener.LibraryDir(), "Ember Lines", "Singles", "Low Tide.flac")); err != nil {
+			return fmt.Errorf("kept file: %v", err)
+		}
+		return nil
+	})
+	step("drop an audio file to import it, then play it", func() error {
+		// A short silent WAV built in the page, dropped on the Add music area.
+		if err := js(`(() => {
+			const n = 16000, b = new ArrayBuffer(44 + n), v = new DataView(b);
+			const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+			w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true);
+			v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 16000, true);
+			v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n, true);
+			const dt = new DataTransfer(); dt.items.add(new File([b], 'Tape Loop.wav', { type: 'audio/wav' }));
+			document.getElementById('drop').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+		})()`); err != nil {
+			return err
+		}
+		if err := wait("[...document.querySelectorAll('#library-list .trow')].some(r => r.textContent.includes('Tape Loop') && r.textContent.includes('Imported'))"); err != nil {
+			return err
+		}
+		if err := js("[...document.querySelectorAll('#library-list .trow')].find(r => r.textContent.includes('Tape Loop')).querySelector('.trow-main').click()"); err != nil {
+			return err
+		}
+		return wait("document.getElementById('now-title').textContent === 'Tape Loop' && document.getElementById('audio').currentTime > 0.2")
+	})
+	step("search with the search program and get a result with the downloader", func() error {
+		if err := js("document.getElementById('find-q').value = 'found'; document.getElementById('find-form').requestSubmit()"); err != nil {
+			return err
+		}
+		if err := wait("[...document.querySelectorAll('#find-results .item')].some(r => r.textContent.includes('Found Song') && r.textContent.includes('example.org'))"); err != nil {
+			return err
+		}
+		if err := js("[...document.querySelectorAll('#find-results .item button')].find(b => b.textContent === 'Get').click()"); err != nil {
+			return err
+		}
+		if err := wait("[...document.querySelectorAll('#fetch-jobs .item')].some(r => r.textContent.includes('Added 1 track'))"); err != nil {
+			return err
+		}
+		if err := wait("[...document.querySelectorAll('#library-list .trow')].some(r => r.textContent.includes('Found Song'))"); err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(listener.LibraryDir(), "Open Tape", "Singles", "Found Song.wav")); err != nil {
+			return fmt.Errorf("downloaded file: %v", err)
+		}
+		return nil
+	})
+	step("library settings and the setup guide", func() error {
+		if err := click("#open-settings-top"); err != nil {
+			return err
+		}
+		if err := wait("document.getElementById('settings').open && document.getElementById('s-keep').checked && document.getElementById('s-fetch-status').textContent.includes('tool.sh')"); err != nil {
+			return err
+		}
+		if err := click("#s-format [data-format=lossless]"); err != nil {
+			return err
+		}
+		if err := wait("document.querySelector('#s-format [data-format=lossless]').getAttribute('aria-pressed') === 'true'"); err != nil {
+			return err
+		}
+		if listener.Config().KeepFormat != KeepLossless {
+			return fmt.Errorf("FLAC only not saved")
+		}
+		if err := click("#s-format [data-format=any]"); err != nil {
+			return err
+		}
+		if err := js("document.querySelector('#s-fetchers').open = true; document.getElementById('s-guide').click()"); err != nil {
+			return err
+		}
+		if err := wait("document.getElementById('guide').open && document.getElementById('guide').textContent.includes('ares downloader set')"); err != nil {
+			return err
+		}
+		return js("document.getElementById('guide').close(); document.getElementById('settings').close()")
+	})
 	step("swipe left on the mini player skips", func() error {
 		before := title()
 		var r struct{ X, Y, W float64 }
@@ -381,11 +486,18 @@ func TestListenerFlowsInBrowser(t *testing.T) {
 		if err := wait("document.getElementById('now-title').textContent !== ''"); err != nil {
 			return err
 		}
+		// Fill Up next from the saved tracks so the sidebar has rows whatever the phone left playing.
+		if err := wait("[...document.querySelectorAll('#library-list button')].some(b => b.textContent === 'Queue all')"); err != nil {
+			return err
+		}
+		if err := js("[...document.querySelectorAll('#library-list button')].find(b => b.textContent === 'Queue all').click()"); err != nil {
+			return err
+		}
 		if err := click("#open-queue"); err != nil {
 			return err
 		}
 		if err := wait("!document.getElementById('side').hidden && document.querySelectorAll('#side .qrow').length > 0"); err != nil {
-			return err
+			return fmt.Errorf("%v; side: %s", err, str("document.getElementById('now-title').textContent + ' | ' + document.getElementById('side').hidden + ' | ' + document.getElementById('side').textContent.slice(0, 300)"))
 		}
 		var w float64
 		if err := p.Eval(ctx, "document.getElementById('side').getBoundingClientRect().width", &w); err != nil || w < 300 {

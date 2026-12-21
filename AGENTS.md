@@ -13,6 +13,7 @@ Read README.md and TASKS.md first. Build M1 before federation or polish. Keep cr
 - `internal/store`: atomic files and blob storage (disk, or Sol blobs under Sol).
 - `internal/node`: creator, follow, Discover, index and peers, playback and cache, the action table (`actions.go`, which is also the Sol manifest and the CLI surface), the public read-only handlers (`http_public.go`) and the private UI API (`http_private.go`).
 - `internal/node/listening.go`: private listener state (resumable session, history, likes) plus catalog radio and FLAC-embedded lyrics. Never published or sent to indexes.
+- `internal/node/keep.go`, `fetchers.go`, `search_source.go`: the library folder (kept copies, imports, organised paths), the Transmission bridge, and the owner's downloader and search programs in yt-dlp syntax. The downloader and search program are set only over the admin socket (CLI), never `ares.set`, the browser or Sol; keep it that way. See `docs/downloader.md`.
 - `internal/browsertest`: a standard-library Chromium driver over the DevTools pipe, for `TestListenerFlowsInBrowser` (runs only with `ARES_CHROMIUM` set) and `cmd/aresshots`.
 - `cmd/aresdemo -rich` and `cmd/aresshots`: a lived-in disposable demo and the screenshot tool (scenes in `scripts/screens/`).
 - `internal/web/static`: the embedded UI (vanilla HTML, CSS and JS; Sol's UI kit tokens and classes are served from Sol's `kit` package at `/kit/`). The logo and favicon are `logo.svg` and `favicon.svg`; `icon.svg` at the root is the Sol app icon.

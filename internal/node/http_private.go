@@ -87,6 +87,17 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 			writeJSON(w, out)
 			return
 		}
+		if kind == "import" {
+			// An audio file the listener dropped into the browser: filed into the library folder.
+			defer r.Body.Close()
+			res, err := n.ImportUpload(r.Context(), r.Body, r.URL.Query().Get("name"))
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, res)
+			return
+		}
 		if err := n.needCreator(); err != nil {
 			writeErr(w, err)
 			return

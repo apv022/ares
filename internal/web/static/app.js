@@ -1245,7 +1245,7 @@
   }
   function rerenderLibraryIfOpen() { if (!$('library').hidden) renderLibrary(); }
   function includedOnHost(t) {
-    return !$('host-only').checked || (t.available && (t.own_source || t.verified_on_host));
+    return !$('host-only').checked || (t.available && (t.own_source || t.verified_on_host || t.kept_path || t.local_file));
   }
   const playableEntry = (it) => it.available && it.track_record ? entryFromLib(it) : null;
   function statusOf(it) {
@@ -1256,7 +1256,9 @@
     const e = it.track_record ? entryFromLib(it) : { artist: it.artist, track: it.track, title: it.title, name: it.name, available: false };
     e.available = it.available;
     const badges = [];
-    if (it.verified_on_host || it.own_source || it.local_import) badges.push({ text: it.local_import ? 'Private' : 'On host', cls: 'ok' });
+    if (it.local_file) badges.push({ text: 'Imported', cls: 'ok' });
+    else if (it.kept_path) badges.push({ text: 'Kept', cls: 'ok' });
+    else if (it.verified_on_host || it.own_source || it.local_import) badges.push({ text: it.local_import ? 'Private' : 'On host', cls: 'ok' });
     const label = it.album ? (it.track_number ? it.track_number + '. ' : '') + it.album : '';
     return trackRow(e, { from: 'Library', sub: [label, statusOf(it)].filter(Boolean).join(' · '), badges, menu: extraMenu,
       goneText: statusOf(it) + '. Remove it or keep it for its labels.' });
@@ -1275,6 +1277,8 @@
   function renderLibrary() {
     const box = $('library-list'), pl = $('library-playlists'), note = $('library-note');
     box.replaceChildren(); pl.replaceChildren(); note.textContent = '';
+    $('get-music').hidden = libTab !== 'downloads';
+    if (libTab === 'downloads') refreshGetMusic(); else stopFetchPoll();
     const listTab = ['saved', 'liked', 'downloads'].includes(libTab);
     $('library-controls').hidden = !listTab && libTab !== 'albums';
     $('library-sort').parentElement.hidden = libTab !== 'saved';
@@ -1286,8 +1290,8 @@
         note.textContent = 'Likes are private to this host. Liking a track saves it.';
       }
       if (libTab === 'downloads') {
-        list = list.filter(it => it.available && (it.verified_on_host || it.own_source || it.local_import));
-        note.textContent = 'Verified copies on the host running Ares. They play while the artist is offline, until the host cache evicts them. A copy on Anchor is not a copy on this phone: downloading to the device itself isn’t available yet.';
+        list = list.filter(it => it.available && (it.kept_path || it.local_file || it.verified_on_host || it.own_source || it.local_import));
+        note.textContent = 'Music kept in your library folder on the host running Ares, plus verified copies in its cache. Kept and imported tracks play while the artist is offline. A copy on the host is not a copy on this phone: downloading to the device itself isn’t available yet.';
       }
       const order = $('library-sort').value;
       if (libTab === 'saved' && order !== 'recent') list.sort((a, b) => {
@@ -1297,8 +1301,8 @@
       const entries = list.map(playableEntry).filter(Boolean);
       const from = { saved: 'Saved tracks', liked: 'Liked tracks', downloads: 'Downloads' }[libTab];
       if (list.length) { const head = el('div', 'row-actions'); head.append(...collectionButtons('all', entries, from)); box.append(head); }
-      if (!list.length) box.append(el('p', 'empty-note', savedTracks.length ? 'Nothing here matches.' :
-        libTab === 'liked' ? 'Tap the heart on any track to like it.' : 'Saved tracks show up here.'));
+      if (!list.length) box.append(el('p', 'empty-note', savedTracks.length && libTab !== 'downloads' ? 'Nothing here matches.' :
+        libTab === 'liked' ? 'Tap the heart on any track to like it.' : libTab === 'downloads' ? 'Tracks you play, import or download show up here.' : 'Saved tracks show up here.'));
       for (const it of list) box.append(libRow(it));
       return;
     }
@@ -1516,12 +1520,160 @@
   $('w-discovery').addEventListener('click', guard(async () => { if (!confirm('Ask indexes to stop listing you?')) return; await act('ares.withdraw', { scope: 'discovery' }); toast('Delisting sent'); loadStudio(); }));
   $('w-all').addEventListener('click', guard(async () => { if (!confirm('Withdraw your whole catalog? Followers will see it as withdrawn.')) return; await act('ares.withdraw', { scope: 'all' }); toast('Withdrawn'); loadStudio(); }));
 
+
+  // ---------- Add music: kept copies, imports, torrents, downloader, search source ----------
+  let folderInfo = null, fetchTimer = null;
+  function stopFetchPoll() { clearTimeout(fetchTimer); fetchTimer = null; }
+  function fetchNote() {
+    const f = folderInfo || {};
+    const parts = [];
+    if (!f.downloader) parts.push('No downloader is set up yet.');
+    if (!f.search_source) parts.push('No search program is set up yet.');
+    if (!f.torrents_on) parts.push('Torrent lists are off (Settings → Library and downloads).');
+    return parts.join(' ');
+  }
+  async function refreshGetMusic() {
+    stopFetchPoll();
+    let jobs = [], tor = { torrents: [], enabled: false };
+    try {
+      [folderInfo, jobs, tor] = await Promise.all([act('ares.library_folder'), act('ares.downloads'), act('ares.torrents')]);
+    } catch (e) { $('fetch-note').textContent = e.message; return; }
+    $('dl-form').hidden = !folderInfo.downloader;
+    $('find-form').hidden = !folderInfo.search_source;
+    $('magnet-add').disabled = !folderInfo.torrents_on;
+    $('magnet-note').textContent = folderInfo.torrents_on ? '' : 'Set up Transmission in Settings first.';
+    $('fetch-note').textContent = fetchNote();
+    $('incoming-path').textContent = 'Library folder: ' + folderInfo.dir + ' · incoming: ' + folderInfo.incoming;
+    const box = $('fetch-jobs'); box.replaceChildren();
+    let busy = false;
+    for (const j of jobs.slice(0, 8)) {
+      busy = busy || j.state === 'running';
+      const n = j.result ? j.result.imported.length : 0;
+      const sub = j.state === 'running' ? 'Downloading…' : j.state === 'done' ? 'Added ' + n + (n === 1 ? ' track' : ' tracks') : 'Failed: ' + (j.error || '');
+      box.append(jobRow(j.url, sub, j.state === 'running' ? null : 1));
+    }
+    for (const t of (tor.torrents || []).slice(-8).reverse()) {
+      busy = busy || !t.done;
+      const sub = t.error ? 'Error: ' + t.error : t.done ? 'Added ' + t.imported + (t.imported === 1 ? ' track' : ' tracks') : Math.round((t.progress || 0) * 100) + '% downloaded';
+      box.append(jobRow(t.name || 'Torrent', sub, t.done ? 1 : t.progress || 0));
+    }
+    if (busy && !$('get-music').hidden) fetchTimer = setTimeout(async () => {
+      const before = (savedTracks || []).length;
+      await refreshGetMusic();
+      await loadLibraryData();
+      if (savedTracks.length !== before && libTab === 'downloads') renderLibrary();
+    }, 3000);
+  }
+  function jobRow(title, sub, progress) {
+    const row = el('div', 'item job'); const txt = el('div', 'txt');
+    txt.append(el('div', 't1', title), el('div', 't2', sub));
+    if (progress !== null && progress < 1) { const bar = el('div', 'bar'); const i = el('i'); i.style.width = Math.round(progress * 100) + '%'; bar.append(i); txt.append(bar); }
+    row.append(txt);
+    return row;
+  }
+  async function afterAdd(msg) {
+    toast(msg);
+    await loadLibraryData();
+    renderLibrary();
+  }
+  async function addFiles(files) {
+    let added = 0, torrents = 0;
+    const errors = [];
+    for (const f of files) {
+      const name = f.name || 'file';
+      try {
+        if (/\.torrent$/i.test(name)) {
+          const r = await api('/api/upload?kind=torrent&name=' + encodeURIComponent(name), { method: 'POST', body: f });
+          torrents += (r.added || []).length;
+          for (const v of Object.values(r.failed || {})) errors.push(name + ': ' + v);
+        } else if (/\.(txt|list|magnets?)$/i.test(name) || f.type === 'text/plain') {
+          const r = await act('ares.torrent_add', { list: await f.text() });
+          torrents += (r.added || []).length;
+          for (const [k, v] of Object.entries(r.failed || {})) errors.push(k.slice(0, 40) + ': ' + v);
+          if ((r.ignored || []).length) errors.push(r.ignored.length + ' lines in ' + name + ' were not magnet links');
+        } else {
+          const r = await api('/api/upload?kind=import&name=' + encodeURIComponent(name), { method: 'POST', body: f });
+          added += (r.imported || []).length;
+        }
+      } catch (e) { errors.push(name + ': ' + e.message); }
+    }
+    const parts = [];
+    if (added) parts.push('Added ' + added + (added === 1 ? ' track' : ' tracks'));
+    if (torrents) parts.push('sent ' + torrents + (torrents === 1 ? ' torrent' : ' torrents') + ' to Transmission');
+    if (errors.length) toast((parts.length ? parts.join(', ') + '. ' : '') + errors.slice(0, 2).join('; '), true);
+    else if (parts.length) toast(parts.join(', '));
+    await loadLibraryData(); renderLibrary();
+  }
+  $('drop-input').addEventListener('change', guard(async (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) await addFiles(files); }));
+  for (const ev of ['dragenter', 'dragover']) $('drop').addEventListener(ev, (e) => { e.preventDefault(); $('drop').classList.add('over'); });
+  for (const ev of ['dragleave', 'dragend']) $('drop').addEventListener(ev, () => $('drop').classList.remove('over'));
+  $('drop').addEventListener('drop', guard(async (e) => {
+    e.preventDefault(); $('drop').classList.remove('over');
+    const files = [...(e.dataTransfer.files || [])];
+    if (files.length) return addFiles(files);
+    const text = e.dataTransfer.getData('text/plain');
+    if (text) { $('magnet-list').value = text; }
+  }));
+  $('magnet-form').addEventListener('submit', guard(async (e) => {
+    e.preventDefault();
+    const list = $('magnet-list').value;
+    if (!list.trim()) return;
+    const r = await act('ares.torrent_add', { list });
+    const n = (r.added || []).length, failed = Object.values(r.failed || {});
+    $('magnet-list').value = '';
+    toast(n ? 'Sent ' + n + (n === 1 ? ' torrent' : ' torrents') + ' to Transmission' + (failed.length ? '; ' + failed[0] : '') : (failed[0] || 'No magnet links found'), !n);
+    refreshGetMusic();
+  }));
+  async function startDownload(link) {
+    await act('ares.download', { url: link });
+    toast('Downloading…');
+    refreshGetMusic();
+  }
+  $('dl-form').addEventListener('submit', guard(async (e) => { e.preventDefault(); const u = $('dl-url').value.trim(); if (!u) return; await startDownload(u); $('dl-url').value = ''; }));
+  $('find-form').addEventListener('submit', guard(async (e) => {
+    e.preventDefault();
+    const q = $('find-q').value.trim(); if (!q) return;
+    const box = $('find-results'); box.replaceChildren(el('p', 'hint', 'Searching…'));
+    let r;
+    try { r = await act('ares.source_search', { query: q, limit: 15 }); } catch (err) { box.replaceChildren(el('p', 'hint', err.message)); return; }
+    box.replaceChildren();
+    if (!r.results.length) box.append(el('p', 'hint', 'No results.'));
+    for (const it of r.results) {
+      const row = el('div', 'item'); const txt = el('div', 'txt');
+      let host = '';
+      try { host = new URL(it.url).host; } catch (_) {}
+      txt.append(el('div', 't1', it.title), el('div', 't2', [it.artist, it.album, it.duration ? fmt(it.duration) : '', host].filter(Boolean).join(' · ')));
+      row.append(txt, button('Get', 'tinted small', () => startDownload(it.url)));
+      box.append(row);
+    }
+  }));
+  $('import-incoming').addEventListener('click', guard(async () => {
+    const r = await act('ares.library_import');
+    const n = r.imported.length;
+    await afterAdd(n ? 'Added ' + n + (n === 1 ? ' track' : ' tracks') : 'Nothing new in the incoming folder' + (r.skipped && r.skipped.length ? ' (' + r.skipped.length + ' skipped)' : ''));
+  }));
+  for (const id of ['open-guide', 's-guide']) $(id).addEventListener('click', () => $('guide').showModal());
+
   // Settings.
   async function loadSettings() {
     state = await api('/api/state');
     const c = state.config;
     for (const b of $('mode').children) b.setAttribute('aria-pressed', String(b.dataset.mode === c.mode));
     $('s-discovery').checked = c.discovery;
+    $('s-keep').checked = c.keep_played;
+    for (const b of $('s-format').children) b.setAttribute('aria-pressed', String(b.dataset.format === (c.keep_format || 'any')));
+    $('s-trpc').value = c.torrent_rpc || ''; $('s-tuser').value = c.torrent_user || '';
+    $('s-tpass').value = ''; $('s-tpass').placeholder = c.torrent_pass_set ? 'Saved (type to change)' : '';
+    try {
+      folderInfo = await act('ares.library_folder');
+      $('s-folder').textContent = 'Library folder: ' + folderInfo.dir + ' · ' + folderInfo.kept + ' kept, ' + folderInfo.imported + ' imported';
+      const fs = $('s-fetch-status'); fs.replaceChildren();
+      for (const [label, val, extra] of [['Downloader', folderInfo.downloader, ''], ['Search program', folderInfo.search_source, folderInfo.search_key ? 'key ' + folderInfo.search_key : '']]) {
+        const row = el('div', 'item'); const txt = el('div', 'txt');
+        txt.append(el('div', 't1', label), el('div', 't2', val ? [val, extra].filter(Boolean).join(' · ') : 'Not set up'));
+        row.append(txt); fs.append(row);
+      }
+    } catch (_) { /* older hosts */ }
     $('s-tor').value = c.tor_socks || ''; $('s-local').checked = c.allow_local; $('s-clearnet').checked = c.allow_clearnet; $('s-cache').value = c.cache_mb;
     const box = $('s-indexes'); box.replaceChildren();
     if (!c.indexes || !c.indexes.length) box.append(el('p', 'hint', 'No indexes. Discover searches only what this device already knows; links still work.'));
@@ -1558,6 +1710,14 @@
   $('s-index-add').addEventListener('submit', guard(async (e) => { e.preventDefault(); const u = $('s-index-url').value.trim(); if (!u) return; await act('ares.index_add', { url: u }); $('s-index-url').value = ''; loadSettings(); }));
   $('s-index-none').addEventListener('click', guard(async () => { await act('ares.index_remove', { url: 'all' }); loadSettings(); }));
   $('s-index-defaults').addEventListener('click', guard(async () => { await act('ares.index_defaults'); loadSettings(); }));
+  $('s-keep').addEventListener('change', guard(async (e) => { await act('ares.set', { keep_played: e.target.checked }); await loadSettings(); }));
+  $('s-format').addEventListener('click', guard(async (e) => { const b = e.target.closest('button'); if (!b) return; await act('ares.set', { keep_format: b.dataset.format }); await loadSettings(); }));
+  $('s-torrent-save').addEventListener('click', guard(async () => {
+    const a = { torrent_rpc: $('s-trpc').value.trim(), torrent_user: $('s-tuser').value.trim() };
+    if ($('s-tpass').value) a.torrent_pass = $('s-tpass').value;
+    await act('ares.set', a); toast(a.torrent_rpc ? 'Torrent lists are on' : 'Saved'); await loadSettings();
+  }));
+  $('s-torrent-off').addEventListener('click', guard(async () => { await act('ares.set', { torrent_rpc: '', torrent_user: '', torrent_pass: '' }); toast('Torrent lists are off'); await loadSettings(); }));
   $('s-net-save').addEventListener('click', guard(async () => {
     await act('ares.set', { tor_socks: $('s-tor').value.trim(), allow_local: $('s-local').checked, allow_clearnet: $('s-clearnet').checked, cache_mb: Number($('s-cache').value) });
     toast('Saved'); loadSettings();
