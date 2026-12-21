@@ -16,6 +16,8 @@ type FLACTags struct {
 	Artist      string `json:"artist,omitempty"`
 	Album       string `json:"album,omitempty"`
 	TrackNumber int    `json:"track_number,omitempty"`
+	// Lyrics come from a LYRICS or UNSYNCEDLYRICS comment, plain or LRC-timed.
+	Lyrics string `json:"lyrics,omitempty"`
 }
 
 // ReadFLACTags inspects at most 256 KiB and 128 native FLAC metadata blocks.
@@ -98,6 +100,16 @@ func parseFLACComments(b []byte) (FLACTags, error) {
 		}
 		key = strings.ToUpper(key)
 		// Validate the untrimmed value so trimming cannot conceal control characters.
+		if key == "LYRICS" || key == "UNSYNCEDLYRICS" {
+			value = strings.ReplaceAll(value, "\r\n", "\n")
+			if !seen["LYRICS"] && len(value) <= 16<<10 && record.ValidateText("lyrics", value, 1, 16<<10, true) == nil {
+				out.Lyrics = strings.TrimSpace(value)
+			} else {
+				out.Lyrics = ""
+			}
+			seen["LYRICS"] = true
+			continue
+		}
 		valid := !seen[key] && record.ValidateText(key, value, 1, 120, false) == nil
 		value = strings.TrimSpace(value)
 		switch key {
@@ -134,4 +146,47 @@ func parseFLACComments(b []byte) (FLACTags, error) {
 		return FLACTags{}, fmt.Errorf("trailing FLAC comment data")
 	}
 	return out, nil
+}
+
+// WithFLACComments returns a copy of a FLAC file with its Vorbis comment blocks replaced by one
+// holding entries ("KEY=value"), placed after STREAMINFO. It is for fixtures and tests.
+func WithFLACComments(flac []byte, entries ...string) ([]byte, error) {
+	if len(flac) < 8 || string(flac[:4]) != "fLaC" {
+		return nil, fmt.Errorf("not FLAC")
+	}
+	var body []byte
+	body = binary.LittleEndian.AppendUint32(body, 0)
+	body = binary.LittleEndian.AppendUint32(body, uint32(len(entries)))
+	for _, e := range entries {
+		body = binary.LittleEndian.AppendUint32(body, uint32(len(e)))
+		body = append(body, e...)
+	}
+	// Walk the metadata blocks, drop existing comment blocks, insert ours after the first.
+	out := append([]byte{}, flac[:4]...)
+	pos := 4
+	var blocks [][]byte
+	for {
+		if pos+4 > len(flac) {
+			return nil, fmt.Errorf("truncated FLAC")
+		}
+		h := flac[pos]
+		n := int(flac[pos+1])<<16 | int(flac[pos+2])<<8 | int(flac[pos+3])
+		blk := append([]byte{h & 0x7f}, flac[pos+1:pos+4+n]...)
+		if h&0x7f != 4 {
+			blocks = append(blocks, blk)
+		}
+		pos += 4 + n
+		if h&0x80 != 0 {
+			break
+		}
+	}
+	comment := append([]byte{4, byte(len(body) >> 16), byte(len(body) >> 8), byte(len(body))}, body...)
+	blocks = append(blocks[:1], append([][]byte{comment}, blocks[1:]...)...)
+	for i, blk := range blocks {
+		if i == len(blocks)-1 {
+			blk[0] |= 0x80
+		}
+		out = append(out, blk...)
+	}
+	return append(out, flac[pos:]...), nil
 }

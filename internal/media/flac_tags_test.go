@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"encoding/binary"
+	"os"
 	"strings"
 	"testing"
 )
@@ -54,5 +55,44 @@ func TestReadFLACMalformed(t *testing.T) {
 		if tags, err := ReadFLACTags(bytes.NewReader(input)); err == nil || tags != (FLACTags{}) {
 			t.Fatalf("malformed metadata accepted: %#v, %v", tags, err)
 		}
+	}
+}
+
+func TestReadFLACLyrics(t *testing.T) {
+	for _, c := range []struct {
+		entries []string
+		want    string
+	}{
+		{[]string{"LYRICS=line one\r\nline two"}, "line one\nline two"},
+		{[]string{"UNSYNCEDLYRICS=[00:01.00]timed"}, "[00:01.00]timed"},
+		{[]string{"LYRICS=bad\x07bell"}, ""},
+		{[]string{"LYRICS=first", "LYRICS=second"}, ""},
+		{[]string{"LYRICS=" + strings.Repeat("a", 17<<10)}, ""},
+	} {
+		got, err := ReadFLACTags(bytes.NewReader(append([]byte("fLaC"), wrapComments(commentBlock(c.entries...), true)...)))
+		if err != nil || got.Lyrics != c.want {
+			t.Fatalf("%q: got %q, %v", c.entries[0][:min(len(c.entries[0]), 30)], got.Lyrics, err)
+		}
+	}
+}
+
+func TestWithFLACCommentsKeepsAudio(t *testing.T) {
+	data, err := os.ReadFile("../../fixtures/audio/low-tide.flac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := WithFLACComments(data, "TITLE=Low Tide", "LYRICS=hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags, err := ReadFLACTags(bytes.NewReader(out))
+	if err != nil || tags.Title != "Low Tide" || tags.Lyrics != "hello" {
+		t.Fatalf("%+v %v", tags, err)
+	}
+	if typ, _ := SniffAudio(out); typ != "audio/flac" {
+		t.Fatalf("sniffed %q", typ)
+	}
+	if _, err := WithFLACComments([]byte("nope"), "A=b"); err == nil {
+		t.Fatal("accepted non-FLAC")
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,11 +25,19 @@ import (
 
 func main() {
 	check := flag.Bool("check", false, "verify index sync, listening and range playback, then exit")
+	flag.BoolVar(&rich, "rich", false, "five made-up artists and a lived-in listener library (for screenshots and browser tests)")
+	flag.StringVar(&uiAddr, "addr", "", "loopback address for the private player (default: any free port)")
+	flag.StringVar(&uiToken, "token", "", "session token for the private player (default: random)")
 	flag.Parse()
 	if err := run(*check); err != nil {
 		log.Fatal(err)
 	}
 }
+
+var (
+	rich            bool
+	uiAddr, uiToken string
+)
 
 func run(check bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -71,9 +80,25 @@ func run(check bool) error {
 	}
 
 	var artistURLs []string
+	var seeds []richSeed
+	if rich {
+		serve := func(n *node.Node) string {
+			srv := httptest.NewServer(n.MediaHandler())
+			artistURLs = append(artistURLs, srv.URL)
+			go func() { <-ctx.Done(); srv.Close() }()
+			return srv.URL
+		}
+		create2 := func(dir, mode string) (*node.Node, error) { return create(dir, mode) }
+		if seeds, err = publishRich(ctx, create2, serve, call, ia.URL); err != nil {
+			return err
+		}
+	}
 	for _, item := range []struct{ dir, name, fixture string }{
 		{"harbor", "Glass Harbor", "first-light.ogg"}, {"ember", "Ember Lines", "low-tide.flac"},
 	} {
+		if rich {
+			break
+		}
 		artist, err := create(item.dir, "creator")
 		if err != nil {
 			return err
@@ -107,16 +132,37 @@ func run(check bool) error {
 	_ = b.SyncPeers(ctx)
 	for _, name := range []string{"Glass", "Ember"} {
 		results, err := b.Search(ctx, name)
-		if err != nil || len(results.Hits) != 1 {
+		if err != nil || len(results.Hits) == 0 || (!rich && len(results.Hits) != 1) {
 			return fmt.Errorf("index B did not find %s: %v", name, err)
 		}
 	}
-	tokenBytes := make([]byte, 24)
-	if _, err = rand.Read(tokenBytes); err != nil {
-		return err
+	if rich {
+		if err = seedListener(ctx, b, seeds, call); err != nil {
+			return fmt.Errorf("seed listener: %w", err)
+		}
 	}
-	token := hex.EncodeToString(tokenBytes)
-	ui := httptest.NewServer(b.PrivateHandler(node.PrivateOptions{Token: token}))
+	token := uiToken
+	if token == "" {
+		tokenBytes := make([]byte, 24)
+		if _, err = rand.Read(tokenBytes); err != nil {
+			return err
+		}
+		token = hex.EncodeToString(tokenBytes)
+	}
+	ui := httptest.NewUnstartedServer(b.PrivateHandler(node.PrivateOptions{Token: token}))
+	if uiAddr != "" {
+		host, _, splitErr := net.SplitHostPort(uiAddr)
+		if splitErr != nil || (host != "127.0.0.1" && host != "localhost" && host != "::1") {
+			return errors.New("-addr must be a loopback host:port")
+		}
+		l, err := net.Listen("tcp", uiAddr)
+		if err != nil {
+			return err
+		}
+		ui.Listener.Close()
+		ui.Listener = l
+	}
+	ui.Start()
 	defer ui.Close()
 	if check {
 		res, err := b.Search(ctx, "first light")

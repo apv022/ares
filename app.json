@@ -537,6 +537,221 @@
       "effect": "write"
     },
     {
+      "name": "ares.like",
+      "description": "Like a track (saving it to the Library first) or remove the like; the saved track stays.",
+      "input": {
+        "type": "object",
+        "required": [
+          "artist",
+          "track",
+          "liked"
+        ],
+        "properties": {
+          "artist": {
+            "type": "string"
+          },
+          "liked": {
+            "type": "boolean"
+          },
+          "track": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.listening",
+      "description": "Show the saved player session (current track, Up next, position, shuffle, repeat, speed) and whether listening history is on.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.session_save",
+      "description": "Save the player session so it can resume on this host. It never starts playback by itself.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "current": {
+            "type": "object",
+            "required": [
+              "artist",
+              "track"
+            ],
+            "properties": {
+              "artist": {
+                "type": "string"
+              },
+              "draft": {
+                "type": "string"
+              },
+              "track": {
+                "type": "string"
+              }
+            }
+          },
+          "played": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "artist",
+                "track"
+              ],
+              "properties": {
+                "artist": {
+                  "type": "string"
+                },
+                "draft": {
+                  "type": "string"
+                },
+                "track": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "position_ms": {
+            "type": "integer"
+          },
+          "queue": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "artist",
+                "track"
+              ],
+              "properties": {
+                "artist": {
+                  "type": "string"
+                },
+                "draft": {
+                  "type": "string"
+                },
+                "track": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "repeat": {
+            "type": "string"
+          },
+          "shuffle": {
+            "type": "boolean"
+          },
+          "speed": {
+            "type": "number"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.history",
+      "description": "List recent plays on this host, newest first.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.history_add",
+      "description": "Record a play in this host's listening history (ignored when history is off).",
+      "input": {
+        "type": "object",
+        "required": [
+          "artist",
+          "track"
+        ],
+        "properties": {
+          "artist": {
+            "type": "string"
+          },
+          "draft": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.history_set",
+      "description": "Turn listening history on or off (off erases it), or clear it.",
+      "input": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "clear": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.radio",
+      "description": "Build a radio queue from a seed track using only signed catalogs this host already knows (shared credits, the same artist, follows and saves). Never fetches.",
+      "input": {
+        "type": "object",
+        "required": [
+          "artist",
+          "track"
+        ],
+        "properties": {
+          "artist": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "track": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.lyrics",
+      "description": "Show lyrics the artist embedded in the track's signed FLAC file, when this host holds a verified copy.",
+      "input": {
+        "type": "object",
+        "required": [
+          "artist",
+          "track"
+        ],
+        "properties": {
+          "artist": {
+            "type": "string"
+          },
+          "draft": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
       "name": "ares.config",
       "description": "Show settings (no keys or secrets).",
       "input": {

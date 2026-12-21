@@ -58,6 +58,9 @@ type LibraryItem struct {
 	Album       string    `json:"album,omitempty"`
 	TrackNumber int       `json:"track_number,omitempty"`
 	LocalImport bool      `json:"local_import,omitempty"`
+	// Liked is a private mark on a saved track; it never leaves this host.
+	Liked   bool      `json:"liked,omitempty"`
+	LikedAt time.Time `json:"liked_at,omitempty"`
 }
 
 // ingest verifies raw and keeps it if it is newer than what I know for that artist. It returns
@@ -628,6 +631,8 @@ type LibraryView struct {
 	VerifiedOnHost bool          `json:"verified_on_host"`
 	OwnSource      bool          `json:"own_source"`
 	Track          *record.Track `json:"track_record,omitempty"`
+	// Artwork is the catalog's artwork, for tracks without their own.
+	Artwork *record.Media `json:"artwork,omitempty"`
 }
 
 // Library lists saved tracks, newest first.
@@ -642,7 +647,8 @@ func (n *Node) Library() []LibraryView {
 			if it.Artist == n.key.ID() {
 				if t, _ := n.findTrack(it.Track); t != nil {
 					lv.Title = t.Title
-					lv.Track = &record.Track{ID: t.ID, Title: t.Title, Media: t.Media, DurationMS: t.DurationMS}
+					lv.Track = &record.Track{ID: t.ID, Title: t.Title, Media: t.Media, DurationMS: t.DurationMS, Credits: t.Credits, Artwork: t.Artwork}
+					lv.Artwork = n.creator.Artwork
 					lv.Available, lv.OwnSource = true, true
 				}
 			}
@@ -654,6 +660,7 @@ func (n *Node) Library() []LibraryView {
 				if v.Catalog.Tracks[j].ID == it.Track {
 					t := v.Catalog.Tracks[j]
 					lv.Track, lv.Available = &t, true
+					lv.Artwork = v.Catalog.Artwork
 					lv.OwnSource = it.Artist == n.key.ID()
 					if !lv.OwnSource {
 						_, bad := n.bad[t.Media.Hash]

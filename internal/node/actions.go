@@ -40,6 +40,10 @@ func act(name, desc, effect string, in *sol.Schema, fn func(context.Context, *No
 	return Action{Spec: s, Fn: fn}
 }
 
+func queueRefSchema() *sol.Schema {
+	return obj([]string{"artist", "track"}, map[string]*sol.Schema{"artist": str(), "track": str(), "draft": str()})
+}
+
 func decode(c sol.Call, v any) error {
 	if err := c.Decode(v); err != nil {
 		return sol.Errorf("bad_request", err.Error())
@@ -342,6 +346,81 @@ var Actions = []Action{
 				return map[string]any{"dry_run": true}, nil
 			}
 			return map[string]any{"removed": in.Track}, n.RemoveTrack(in.Artist, in.Track)
+		}),
+
+	// Listening: private to this host, never signed, published or sent to indexes.
+	act("ares.like", "Like a track (saving it to the Library first) or remove the like; the saved track stays.", sol.EffectWrite,
+		obj([]string{"artist", "track", "liked"}, map[string]*sol.Schema{"artist": str(), "track": str(), "liked": boolean()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				Artist, Track string
+				Liked         bool
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.Like(in.Artist, in.Track, in.Liked, c.DryRun)
+		}),
+	act("ares.listening", "Show the saved player session (current track, Up next, position, shuffle, repeat, speed) and whether listening history is on.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Listening(), nil }),
+	act("ares.session_save", "Save the player session so it can resume on this host. It never starts playback by itself.", sol.EffectWrite,
+		obj(nil, map[string]*sol.Schema{"current": queueRefSchema(), "queue": {Type: "array", Items: queueRefSchema()},
+			"played": {Type: "array", Items: queueRefSchema()}, "position_ms": integer(), "shuffle": boolean(),
+			"repeat": str(), "speed": {Type: "number"}}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in Session
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.SaveSession(in, c.DryRun)
+		}),
+	act("ares.history", "List recent plays on this host, newest first.", sol.EffectRead,
+		obj(nil, map[string]*sol.Schema{"limit": integer()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Limit int }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.History(in.Limit), nil
+		}),
+	act("ares.history_add", "Record a play in this host's listening history (ignored when history is off).", sol.EffectWrite,
+		queueRefSchema(),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in QueueRef
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.AddHistory(in, c.DryRun)
+		}),
+	act("ares.history_set", "Turn listening history on or off (off erases it), or clear it.", sol.EffectWrite,
+		obj([]string{"enabled"}, map[string]*sol.Schema{"enabled": boolean(), "clear": boolean()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Enabled, Clear bool }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.SetHistory(in.Enabled, in.Clear, c.DryRun)
+		}),
+	act("ares.radio", "Build a radio queue from a seed track using only signed catalogs this host already knows (shared credits, the same artist, follows and saves). Never fetches.", sol.EffectRead,
+		obj([]string{"artist", "track"}, map[string]*sol.Schema{"artist": str(), "track": str(), "limit": integer()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				Artist, Track string
+				Limit         int
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.Radio(in.Artist, in.Track, in.Limit)
+		}),
+	act("ares.lyrics", "Show lyrics the artist embedded in the track's signed FLAC file, when this host holds a verified copy.", sol.EffectRead,
+		queueRefSchema(),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in QueueRef
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.Lyrics(ctx, in.Artist, in.Track, in.Draft)
 		}),
 
 	// Settings.

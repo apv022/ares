@@ -1,0 +1,609 @@
+package node
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/apv022/ares/internal/media"
+	"github.com/apv022/ares/internal/record"
+	"github.com/apv022/ares/internal/store"
+	"github.com/apv022/sol/sdk/go/sol"
+)
+
+// Listening state is private to this host: the resumable player session, the listening
+// history and likes. None of it is signed, published, sent to indexes or shared with artists.
+
+const (
+	maxSessionQueue = 100
+	maxHistory      = 200
+	maxRadio        = 50
+	maxLyricsBytes  = 16 << 10
+)
+
+// QueueRef names one queued track. Draft is set for a private Studio import, which plays from
+// the authenticated draft route rather than a published catalog.
+type QueueRef struct {
+	Artist string `json:"artist"`
+	Track  string `json:"track"`
+	Draft  string `json:"draft,omitempty"`
+}
+
+// Session is the resumable player: what plays, what is next and how. Restoring it never
+// starts audio by itself.
+type Session struct {
+	Current    *QueueRef  `json:"current,omitempty"`
+	Queue      []QueueRef `json:"queue"`
+	Played     []QueueRef `json:"played"`
+	PositionMS int64      `json:"position_ms"`
+	Shuffle    bool       `json:"shuffle"`
+	Repeat     string     `json:"repeat"`
+	Speed      float64    `json:"speed"`
+	Saved      time.Time  `json:"saved,omitempty"`
+}
+
+// HistoryEntry is one completed or started play.
+type HistoryEntry struct {
+	Artist string    `json:"artist"`
+	Track  string    `json:"track"`
+	Draft  string    `json:"draft,omitempty"`
+	Played time.Time `json:"played"`
+}
+
+// listeningState is history.json.
+type listeningState struct {
+	Off     bool           `json:"off,omitempty"`
+	Entries []HistoryEntry `json:"entries"`
+}
+
+// TrackView is a track resolved against what this host currently knows, for history and radio.
+type TrackView struct {
+	Artist     string          `json:"artist"`
+	Track      string          `json:"track"`
+	Draft      string          `json:"draft,omitempty"`
+	Title      string          `json:"title"`
+	Name       string          `json:"name"`
+	Available  bool            `json:"available"`
+	DurationMS int64           `json:"duration_ms,omitempty"`
+	Credits    []record.Credit `json:"credits,omitempty"`
+	Artwork    *record.Media   `json:"artwork,omitempty"`
+	Played     *time.Time      `json:"played,omitempty"`
+	Reason     string          `json:"reason,omitempty"`
+	Liked      bool            `json:"liked,omitempty"`
+}
+
+func (q QueueRef) valid() bool {
+	if !record.ValidArtistID(q.Artist) || !record.ValidTrackID(q.Track) {
+		return false
+	}
+	return q.Draft == "" || record.ValidHash(q.Draft)
+}
+
+func cleanRefs(refs []QueueRef, max int, what string) ([]QueueRef, error) {
+	if len(refs) > max {
+		return nil, sol.Errorf("bad_request", fmt.Sprintf("%s holds at most %d tracks", what, max))
+	}
+	out := make([]QueueRef, 0, len(refs))
+	for _, r := range refs {
+		if !r.valid() {
+			return nil, sol.Errorf("bad_request", what+" has an invalid track reference")
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// SaveSession stores the player session after validating every reference and bound.
+func (n *Node) SaveSession(s Session, dry bool) (Session, error) {
+	var err error
+	if s.Queue, err = cleanRefs(s.Queue, maxSessionQueue, "Up next"); err != nil {
+		return Session{}, err
+	}
+	if s.Played, err = cleanRefs(s.Played, maxSessionQueue, "the played list"); err != nil {
+		return Session{}, err
+	}
+	if s.Current != nil && !s.Current.valid() {
+		return Session{}, sol.Errorf("bad_request", "invalid current track")
+	}
+	if s.PositionMS < 0 || s.PositionMS > 48*3600*1000 {
+		return Session{}, sol.Errorf("bad_request", "invalid position")
+	}
+	switch s.Repeat {
+	case "":
+		s.Repeat = "off"
+	case "off", "all", "one":
+	default:
+		return Session{}, sol.Errorf("bad_request", "repeat is off, all or one")
+	}
+	if s.Speed == 0 {
+		s.Speed = 1
+	}
+	if math.IsNaN(s.Speed) || s.Speed < 0.5 || s.Speed > 2 {
+		return Session{}, sol.Errorf("bad_request", "speed is between 0.5 and 2")
+	}
+	s.Saved = n.now().UTC()
+	if dry {
+		return s, nil
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if err := store.SaveJSON(n.path("session.json"), s); err != nil {
+		return Session{}, err
+	}
+	return s, nil
+}
+
+// Listening returns the saved session with every reference resolved, plus the history state.
+func (n *Node) Listening() map[string]any {
+	var s Session
+	_ = store.LoadJSON(n.path("session.json"), &s)
+	if s.Repeat == "" {
+		s.Repeat = "off"
+	}
+	if s.Speed == 0 {
+		s.Speed = 1
+	}
+	if s.Queue == nil {
+		s.Queue = []QueueRef{}
+	}
+	if s.Played == nil {
+		s.Played = []QueueRef{}
+	}
+	h := n.loadHistory()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	resolve := func(refs []QueueRef) []TrackView {
+		out := make([]TrackView, 0, len(refs))
+		for _, r := range refs {
+			out = append(out, n.resolveLocked(r.Artist, r.Track, r.Draft))
+		}
+		return out
+	}
+	var cur *TrackView
+	if s.Current != nil {
+		v := n.resolveLocked(s.Current.Artist, s.Current.Track, s.Current.Draft)
+		cur = &v
+	}
+	return map[string]any{
+		"session": map[string]any{"current": cur, "queue": resolve(s.Queue), "played": resolve(s.Played),
+			"position_ms": s.PositionMS, "shuffle": s.Shuffle, "repeat": s.Repeat, "speed": s.Speed},
+		"history_enabled": !h.Off,
+	}
+}
+
+func (n *Node) loadHistory() listeningState {
+	var h listeningState
+	_ = store.LoadJSON(n.path("history.json"), &h)
+	return h
+}
+
+// AddHistory records one play when history is on. Repeated plays of the same track move it to
+// the front instead of filling the list.
+func (n *Node) AddHistory(ref QueueRef, dry bool) (map[string]any, error) {
+	if !ref.valid() {
+		return nil, sol.Errorf("bad_request", "invalid track reference")
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	h := n.loadHistory()
+	if h.Off {
+		return map[string]any{"recorded": false, "reason": "listening history is off"}, nil
+	}
+	kept := h.Entries[:0]
+	for _, e := range h.Entries {
+		if e.Artist != ref.Artist || e.Track != ref.Track {
+			kept = append(kept, e)
+		}
+	}
+	h.Entries = append(kept, HistoryEntry{Artist: ref.Artist, Track: ref.Track, Draft: ref.Draft, Played: n.now().UTC()})
+	if len(h.Entries) > maxHistory {
+		h.Entries = h.Entries[len(h.Entries)-maxHistory:]
+	}
+	if dry {
+		return map[string]any{"recorded": false, "dry_run": true}, nil
+	}
+	return map[string]any{"recorded": true}, store.SaveJSON(n.path("history.json"), h)
+}
+
+// SetHistory turns history on or off; turning it off erases it.
+func (n *Node) SetHistory(enabled, clear, dry bool) (map[string]any, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	h := n.loadHistory()
+	h.Off = !enabled
+	if clear || !enabled {
+		h.Entries = nil
+	}
+	if !dry {
+		if err := store.SaveJSON(n.path("history.json"), h); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"enabled": enabled, "entries": len(h.Entries)}, nil
+}
+
+// History lists recent plays, newest first.
+func (n *Node) History(limit int) map[string]any {
+	if limit <= 0 || limit > maxHistory {
+		limit = maxHistory
+	}
+	h := n.loadHistory()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := []TrackView{}
+	for i := len(h.Entries) - 1; i >= 0 && len(out) < limit; i-- {
+		e := h.Entries[i]
+		v := n.resolveLocked(e.Artist, e.Track, e.Draft)
+		played := e.Played
+		v.Played = &played
+		out = append(out, v)
+	}
+	return map[string]any{"enabled": !h.Off, "tracks": out}
+}
+
+// resolveLocked describes a track from the newest verified catalog, my Studio drafts (for a
+// private import) or the Library snapshot when the catalog is gone.
+func (n *Node) resolveLocked(artist, track, draft string) TrackView {
+	v := TrackView{Artist: artist, Track: track, Draft: draft}
+	for _, it := range n.library {
+		if it.Artist == artist && it.Track == track {
+			v.Title, v.Name, v.Liked = it.Title, it.Name, it.Liked
+		}
+	}
+	if artist == n.key.ID() {
+		if t, _ := n.findTrack(track); t != nil {
+			v.Title, v.Name, v.Available = t.Title, n.creator.Name, true
+			v.DurationMS, v.Credits, v.Artwork = t.DurationMS, t.Credits, t.Artwork
+			if v.Artwork == nil {
+				v.Artwork = n.creator.Artwork
+			}
+			if draft != "" && draft != t.Media.Hash {
+				v.Available = false
+			}
+			return v
+		}
+	}
+	if draft != "" {
+		return v // a private import whose Studio source is gone
+	}
+	if rec := n.knownLocked(artist); rec != nil && rec.Catalog != nil {
+		v.Name = rec.Catalog.Name
+		for _, t := range rec.Catalog.Tracks {
+			if t.ID == track {
+				v.Title, v.Available, v.DurationMS, v.Credits = t.Title, true, t.DurationMS, t.Credits
+				v.Artwork = t.Artwork
+				if v.Artwork == nil {
+					v.Artwork = rec.Catalog.Artwork
+				}
+			}
+		}
+	}
+	return v
+}
+
+// Like marks a track liked (saving it to Library first) or removes the mark. Unliking keeps
+// the saved track.
+func (n *Node) Like(artist, track string, liked, dry bool) (*LibraryItem, error) {
+	n.mu.Lock()
+	idx := -1
+	for i, it := range n.library {
+		if it.Artist == artist && it.Track == track {
+			idx = i
+		}
+	}
+	n.mu.Unlock()
+	if idx < 0 {
+		if !liked {
+			return nil, sol.Errorf("not_found", "not in library")
+		}
+		if dry {
+			return &LibraryItem{Artist: artist, Track: track, Liked: true}, nil
+		}
+		if _, err := n.SaveTrack(artist, track); err != nil {
+			return nil, err
+		}
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for i, it := range n.library {
+		if it.Artist != artist || it.Track != track {
+			continue
+		}
+		updated := it
+		updated.Liked = liked
+		updated.LikedAt = time.Time{}
+		if liked {
+			updated.LikedAt = n.now().UTC()
+			if it.Liked {
+				updated.LikedAt = it.LikedAt
+			}
+		}
+		if dry {
+			return &updated, nil
+		}
+		n.library[i] = updated
+		if err := n.saveLibrary(); err != nil {
+			n.library[i] = it
+			return nil, err
+		}
+		return &updated, nil
+	}
+	return nil, sol.Errorf("not_found", "not in library")
+}
+
+// Radio builds an endless-feeling, bounded list from catalogs this host already verified:
+// shared credits first, then artists I follow and tracks I saved or liked, with the seed
+// artist's other tracks spread through. It uses only signed catalog metadata (artist key,
+// title and credits); Ares v1 records carry no genre, tempo or mood. It never fetches.
+func (n *Node) Radio(artist, track string, limit int) (map[string]any, error) {
+	if !record.ValidArtistID(artist) || !record.ValidTrackID(track) {
+		return nil, sol.Errorf("bad_request", "invalid seed")
+	}
+	if limit <= 0 || limit > maxRadio {
+		limit = 25
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	seed := n.resolveLocked(artist, track, "")
+	if !seed.Available {
+		return nil, sol.Errorf("not_found", "the seed track is not in a catalog this host knows")
+	}
+	seedPeople := map[string]bool{}
+	for _, c := range seed.Credits {
+		seedPeople[strings.ToLower(strings.TrimSpace(c.Name))] = true
+	}
+	saved, liked := map[string]bool{}, map[string]bool{}
+	for _, it := range n.library {
+		saved[it.Artist+"/"+it.Track] = true
+		if it.Liked {
+			liked[it.Artist+"/"+it.Track] = true
+		}
+	}
+	artists := map[string]bool{}
+	for a := range n.records {
+		artists[a] = true
+	}
+	for a := range n.follows {
+		artists[a] = true
+	}
+	if n.servedLocked() != nil {
+		artists[n.key.ID()] = true
+	}
+	type cand struct {
+		v     TrackView
+		score int
+	}
+	var pool []cand
+	catalogs := 0
+	for a := range artists {
+		rec := n.knownLocked(a)
+		if rec == nil || rec.Catalog == nil {
+			continue
+		}
+		catalogs++
+		_, following := n.follows[a]
+		for _, t := range rec.Catalog.Tracks {
+			if a == artist && t.ID == track {
+				continue
+			}
+			key := a + "/" + t.ID
+			score, reason := 0, ""
+			var shared []string
+			for _, c := range t.Credits {
+				if seedPeople[strings.ToLower(strings.TrimSpace(c.Name))] {
+					shared = append(shared, c.Name)
+				}
+			}
+			switch {
+			case len(shared) > 0:
+				score, reason = 40+5*len(shared), "Shares credits: "+strings.Join(dedupe(shared), ", ")
+			case a == artist:
+				score, reason = 30, "More from "+rec.Catalog.Name
+			case liked[key]:
+				score, reason = 25, "You liked this"
+			case following:
+				score, reason = 20, "From an artist you follow"
+			case saved[key]:
+				score, reason = 15, "Saved in your Library"
+			default:
+				score, reason = 5, "Found in Discover"
+			}
+			art := t.Artwork
+			if art == nil {
+				art = rec.Catalog.Artwork
+			}
+			pool = append(pool, cand{TrackView{Artist: a, Track: t.ID, Title: t.Title, Name: rec.Catalog.Name,
+				Available: true, DurationMS: t.DurationMS, Credits: t.Credits, Artwork: art, Reason: reason,
+				Liked: liked[key]}, score})
+		}
+	}
+	sort.SliceStable(pool, func(i, j int) bool {
+		if pool[i].score != pool[j].score {
+			return pool[i].score > pool[j].score
+		}
+		if pool[i].v.Name != pool[j].v.Name {
+			return pool[i].v.Name < pool[j].v.Name
+		}
+		return pool[i].v.Title < pool[j].v.Title
+	})
+	// Spread artists: never play the same artist twice in a row while another is waiting.
+	out := []TrackView{}
+	last := artist
+	for len(pool) > 0 && len(out) < limit {
+		pick := 0
+		for i, c := range pool {
+			if c.v.Artist != last {
+				pick = i
+				break
+			}
+		}
+		out = append(out, pool[pick].v)
+		last = pool[pick].v.Artist
+		pool = append(pool[:pick], pool[pick+1:]...)
+	}
+	res := map[string]any{"seed": seed, "tracks": out, "catalogs": catalogs}
+	if len(out) == 0 {
+		res["note"] = "Not enough catalog metadata for a radio yet: follow or search for more artists first."
+	}
+	return res, nil
+}
+
+func dedupe(in []string) []string {
+	seen := map[string]bool{}
+	out := in[:0]
+	for _, s := range in {
+		if !seen[strings.ToLower(s)] {
+			seen[strings.ToLower(s)] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// LyricLine is one timed line of synchronized lyrics.
+type LyricLine struct {
+	MS   int64  `json:"ms"`
+	Text string `json:"text"`
+}
+
+// Lyrics returns lyrics the artist supplied inside the track's own audio file (a FLAC LYRICS or
+// UNSYNCEDLYRICS comment, plain or LRC-timed). Only bytes that match the signed media hash are
+// read: my own source files and verified host copies. Ares v1 catalogs carry no lyrics field.
+func (n *Node) Lyrics(ctx context.Context, artist, track, draft string) (map[string]any, error) {
+	ref := QueueRef{Artist: artist, Track: track, Draft: draft}
+	if !ref.valid() {
+		return nil, sol.Errorf("bad_request", "invalid track reference")
+	}
+	unavailable := func(reason string) map[string]any {
+		return map[string]any{"available": false, "reason": reason}
+	}
+	n.mu.Lock()
+	var m record.Media
+	own := false
+	if artist == n.key.ID() {
+		if t, _ := n.findTrack(track); t != nil {
+			m, own = t.Media, true
+		}
+	}
+	if !own {
+		if rec := n.knownLocked(artist); rec != nil && rec.Catalog != nil {
+			for _, t := range rec.Catalog.Tracks {
+				if t.ID == track {
+					m = t.Media
+				}
+			}
+		}
+	}
+	n.mu.Unlock()
+	if m.Hash == "" {
+		return unavailable("This track is not in a catalog this host knows."), nil
+	}
+	if m.Type != "audio/flac" {
+		return unavailable("No lyrics supplied. Ares catalogs have no lyrics field yet; Ares reads lyrics only from FLAC files."), nil
+	}
+	var (
+		f   io.ReadCloser
+		err error
+	)
+	if own {
+		f, _, err = n.blobs.Open(ctx, m.Hash)
+	} else {
+		if n.isBad(m.Hash) || !n.cacheHasMedia(m) {
+			return unavailable("Download on host to read lyrics embedded in the artist's signed file."), nil
+		}
+		f, _, err = n.cache.Open(ctx, m.Hash)
+	}
+	if err != nil {
+		return unavailable("The audio file is not on this host."), nil
+	}
+	defer f.Close()
+	head, err := io.ReadAll(io.LimitReader(f, 256<<10))
+	if err != nil {
+		return unavailable("The audio file could not be read."), nil
+	}
+	tags, err := media.ReadFLACTags(bytes.NewReader(head))
+	if err != nil || tags.Lyrics == "" {
+		return unavailable("The artist did not embed lyrics in this track."), nil
+	}
+	out := map[string]any{"available": true, "source": "Embedded by the artist in the signed audio file", "text": tags.Lyrics}
+	if lines := parseLRC(tags.Lyrics); len(lines) > 0 {
+		out["synced"] = lines
+	}
+	return out, nil
+}
+
+// parseLRC reads [mm:ss.xx] timed lines. It returns nil unless most lines are timed.
+func parseLRC(s string) []LyricLine {
+	var out []LyricLine
+	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+	nonEmpty := 0
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		nonEmpty++
+		var stamps []int64
+		for strings.HasPrefix(l, "[") {
+			end := strings.IndexByte(l, ']')
+			if end < 0 {
+				break
+			}
+			ms, ok := lrcStamp(l[1:end])
+			if !ok {
+				break
+			}
+			stamps = append(stamps, ms)
+			l = strings.TrimSpace(l[end+1:])
+		}
+		for _, ms := range stamps {
+			out = append(out, LyricLine{MS: ms, Text: l})
+		}
+	}
+	if len(out) == 0 || len(out)*2 < nonEmpty {
+		return nil
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].MS < out[j].MS })
+	return out
+}
+
+func lrcStamp(s string) (int64, bool) {
+	min, rest, ok := strings.Cut(s, ":")
+	if !ok || len(min) == 0 || len(min) > 3 {
+		return 0, false
+	}
+	sec, frac, _ := strings.Cut(rest, ".")
+	if len(sec) != 2 || len(frac) > 3 {
+		return 0, false
+	}
+	var m, sc, f int64
+	for _, c := range min {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		m = m*10 + int64(c-'0')
+	}
+	for _, c := range sec {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		sc = sc*10 + int64(c-'0')
+	}
+	if sc >= 60 {
+		return 0, false
+	}
+	scale := int64(100)
+	for _, c := range frac {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		f += int64(c-'0') * scale
+		scale /= 10
+	}
+	return m*60000 + sc*1000 + f, true
+}
