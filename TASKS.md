@@ -78,6 +78,47 @@ Not run:
 - [ ] Verify the installed child process and app UI on a real host; this runner blocks the Unix sockets used by the Sol app host and Ares CLI. Keep Android APK and channel-signing keys separate.
 
 
+## Listener parity with SimpMusic's playback screens (Dec 21, 2026)
+
+Reference: SimpMusic's playback and queue interactions, without its branding, YouTube backend, accounts or recommendations. Pushed to master in 872118c and 415d81c.
+
+What existed before: session-only queue dialog (reorder, play now, previous, shuffle once, repeat track, auto-advance), private playlists, saves and host downloads, album labels, Discover search, follows, browser-only opt-in history, Media Session play/pause/next/previous/seek.
+
+Built:
+- [x] Phone mini player above a bottom bar, swipe left/right to skip, tap for the full player; artwork-first full player coloured from the cover, swipe the cover to skip and down to close; desktop sidebar, bottom bar and an Up next/lyrics sidebar.
+- [x] Shuffle mode that restores order when turned off, repeat off/all/one, multi-step previous, speed 0.5–2×, sleep timer (minutes or end of track), keyboard shortcuts, Media Session artwork, position state and seek back/forward.
+- [x] Host-private actions: `ares.session_save` and `ares.listening` (resume paused, never autoplay), `ares.history`, `ares.history_add`, `ares.history_set` (on by default; off erases), `ares.like`, `ares.radio`, `ares.lyrics`. CLI and Sol get them through the action table.
+- [x] Home shelves, Search filters (All/Tracks/Artists/Albums) with a top result, artist pages (Play, Shuffle, Radio, Follow), Library tabs (Playlists, Liked, Saved, Albums, Artists, Downloads, History), track menus.
+- [x] Radio from signed catalogs already on the host (shared credits, same artist, likes, follows, saves; artists spread out); an explicit note when there isn't enough metadata.
+- [x] Lyrics from LYRICS/UNSYNCEDLYRICS comments in FLAC files that match the signed hash (own tracks and verified host copies), plain or LRC-timed with the current line highlighted.
+- [x] Honest unavailable states: no lyrics field in v1 catalogs, albums are private labels, downloads are host copies only, radio without enough metadata.
+- [x] Studio, publishing and the public listener are unchanged.
+
+Verified (cloud dev machine):
+- `make check` passed (gofmt, vet for linux/darwin/windows, race tests including e2e with real processes).
+- New Go tests: session validation and resume after reopening the node, history bounds/dedupe/off-erases, like saves and unlike keeps, radio ordering and artist spread, lyrics only from verified FLAC, LRC parsing, FLAC lyrics tag validation.
+- `TestListenerFlowsInBrowser` in headless Chromium (390 px phone emulation with touch, 1280 px desktop) against real nodes on loopback, three consecutive race runs: search and play, cover tint, like stored on the host, add to queue and play next from menus, reorder with focus kept, next/previous, repeat cycle, shuffle off restores order, 1.5× speed, timed lyrics, sleep timer stops at the end without advancing, radio, Ogg lyrics unavailable state, history, touch swipe on the mini player, session resumes paused with queue and speed after reload, desktop sidebar, Studio still lists and publishes, no duplicate ids or page errors.
+- Before/after screenshots at 390×844 and 1440×900 from the `-rich` demo (`scripts/screens/after.json`).
+
+Not verified (needs APV's devices):
+- Android: the app is a plain WebView with no media foreground service or MediaSession bridge, so background playback and lock-screen/notification controls are probably missing or stop when the screen is off. Not tested on a phone; this is not native Android parity.
+- Real touch swipe, haptics feel and Media Session hardware buttons on a phone or desktop keyboard media keys.
+- Real Sol, Tor and paired-UI sharing of one session between phone and desktop.
+
+Device checks for APV:
+1. Pixel, Ares APK: play a track, swipe the mini player both ways, open the full player, swipe down to close, lock the screen for two minutes and note whether audio continues and whether lock-screen controls appear.
+2. Pixel: set a 5-minute sleep timer, change speed to 1.5×, close and reopen Ares and check that the track, position, queue and speed come back paused.
+3. Desktop browser: keyboard media keys and Space/Shift+arrows, the Up next sidebar at your usual window width, and lyrics on a FLAC you embedded LYRICS in.
+
+Still lacks parity:
+- Device-local offline downloads (only host cache copies).
+- Background playback service and system media notification on Android.
+- Lyrics beyond FLAC tags (no catalog lyrics field until a record version bump; no Ogg/MP3/M4A tag reading; no third-party lyrics sources by design).
+- Signed album metadata, saving albums, charts, moods/genres and personalised "quick picks" (v1 catalogs have no such metadata).
+- Crossfade, equalizer, loudness normalization, sleep-timer fade-out, in-app volume slider.
+- Drag-and-drop queue reordering (buttons and keyboard only), playlist covers, search history and suggestions.
+- Radio refill as it runs out, and radio across catalogs the host hasn't seen.
+
 ## Player parity priorities
 
 Match the useful [Spotify queue](https://support.spotify.com/us/article/play-queue/) and

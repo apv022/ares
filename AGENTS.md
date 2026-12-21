@@ -12,6 +12,9 @@ Read README.md and TASKS.md first. Build M1 before federation or polish. Keep cr
 - `internal/netx`: the outbound network policy (Tor SOCKS for onions, no local or clearnet unless allowed, no redirects, bounded bodies). All outbound fetches go through it.
 - `internal/store`: atomic files and blob storage (disk, or Sol blobs under Sol).
 - `internal/node`: creator, follow, Discover, index and peers, playback and cache, the action table (`actions.go`, which is also the Sol manifest and the CLI surface), the public read-only handlers (`http_public.go`) and the private UI API (`http_private.go`).
+- `internal/node/listening.go`: private listener state (resumable session, history, likes) plus catalog radio and FLAC-embedded lyrics. Never published or sent to indexes.
+- `internal/browsertest`: a standard-library Chromium driver over the DevTools pipe, for `TestListenerFlowsInBrowser` (runs only with `ARES_CHROMIUM` set) and `cmd/aresshots`.
+- `cmd/aresdemo -rich` and `cmd/aresshots`: a lived-in disposable demo and the screenshot tool (scenes in `scripts/screens/`).
 - `internal/web/static`: the embedded UI (vanilla HTML, CSS and JS; Sol's UI kit tokens and classes are served from Sol's `kit` package at `/kit/`). The logo and favicon are `logo.svg` and `favicon.svg`; `icon.svg` at the root is the Sol app icon.
 - `e2e`: the acceptance test, which builds the binary and drives real processes over loopback.
 
@@ -21,4 +24,4 @@ Read README.md and TASKS.md first. Build M1 before federation or polish. Keep cr
 - The public listeners stay read-only. Never add routes there that read drafts, the admin socket, Sol, or anything not named in the served catalog. `e2e` checks a list of private paths; extend it with any new private route.
 - Treat every fetched record, catalog, artwork and index reply as untrusted: verify, bound, and render with `textContent`.
 - Secrets (the artist key) never go to the browser or into `config export`.
-- Run `make check` before committing. Use fake transports only in unit tests; label real-Tor and phone checks as unrun unless you ran them.
+- Run `make check` before committing. UI changes also need `ARES_CHROMIUM=/path/to/chromium go test -run TestListenerFlowsInBrowser ./internal/node/` (the npm package @sparticuz/chromium provides a headless binary on machines without one); label it a headless browser run, not a device test. Use fake transports only in unit tests; label real-Tor and phone checks as unrun unless you ran them.

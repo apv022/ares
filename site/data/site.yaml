@@ -23,10 +23,10 @@ hero:
     - {icon: key, text: Ed25519-signed catalogs}
     - {icon: compass, text: Indexes never hold audio}
     - {icon: offline, text: Save tracks offline}
-  url: "ares · Discover"
-  shot: screens/discover.png
-  alt: Discover in Ares, with search results and the player
-  phone: screens/phone-following.png
+  url: "ares · Home"
+  shot: screens/home.png
+  alt: Home in Ares, with recent plays, liked tracks and the player bar
+  phone: screens/phone-full-player.png
 
 marquee:
   - Discover
@@ -91,16 +91,18 @@ gallery:
   url: "ares · "
   theme: dark
   items:
-    - {file: screens/discover.png, title: Discover, text: "Search every index you chose; results play at once.", path: Discover}
-    - {file: screens/following.png, title: Following, text: "Artists you follow by key, with their latest catalog.", path: Following}
-    - {file: screens/library.png, title: Library, text: "Saved tracks, some kept offline.", path: Library}
+    - {file: screens/home.png, title: Home, text: "Listen again, liked tracks and new music from artists you follow.", path: Home}
+    - {file: screens/queue-sidebar.png, title: Library and Up next, text: "Saved, liked, albums, downloads and history, with the queue beside them.", path: Library}
+    - {file: screens/full-player.png, title: Full player, text: "Big cover art, coloured from the cover, with lyrics, radio, sleep and speed.", path: Now playing}
+    - {file: screens/artist.png, title: Artist, text: "Play, shuffle or start a radio from a signed catalog.", path: Artist}
     - {file: screens/studio.png, title: Studio, text: "Profile, artwork, tracks, credits and rights.", path: Studio}
     - {file: screens/artist-page.png, title: Artist page, text: "The public share page: plain HTML, native audio, no script.", path: "glass harbor · /"}
     - {file: screens/track-page.png, title: Track page, text: "One track's link, with its credits and the signed catalog.", path: "glass harbor · /t/first-light"}
     - {file: screens/settings.png, title: Settings, text: "Mode, Discover indexes and network limits behind the gear.", path: Settings}
-    - {file: screens/phone-discover.png, form: phone, title: Discover on a phone, text: "Search and play with the compact player."}
-    - {file: screens/phone-following.png, form: phone, title: Following on a phone, text: "Every artist you follow."}
-    - {file: screens/phone-library.png, form: phone, title: Library on a phone, text: "Your saved tracks."}
+    - {file: screens/phone-home.png, form: phone, title: Home on a phone, text: "Shelves, a mini player you can swipe, and a bottom bar."}
+    - {file: screens/phone-full-player.png, form: phone, title: Full player on a phone, text: "Swipe the cover to skip, swipe down to close."}
+    - {file: screens/phone-queue.png, form: phone, title: Up next on a phone, text: "Reorder, remove or play any queued track."}
+    - {file: screens/phone-lyrics.png, form: phone, title: Lyrics on a phone, text: "Timed lyrics the artist embedded in a signed FLAC."}
     - {file: screens/phone-artist-page.png, form: phone, title: Artist page on a phone, text: "What a listener sees from a link."}
     - {file: screens/phone-studio.png, form: phone, title: Studio on a phone, text: "Publish from anywhere you reach your node."}
 

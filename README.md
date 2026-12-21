@@ -18,17 +18,20 @@ The website is [apv022.github.io/ares](https://apv022.github.io/ares/), built fr
 [`site/`](site/) with [muhssg](https://github.com/apv022/muhssg). The artists shown, Glass
 Harbor and Ember Lines, are made up; their tracks are original test tones with generated covers.
 
-<p><img src="site/assets/screens/discover.png" alt="Discover, with search results and the player"></p>
-<p><img src="site/assets/screens/studio.png" alt="Studio, with tracks, credits and rights" width="49%">
-<img src="site/assets/screens/artist-page.png" alt="An artist's public share page" width="49%"></p>
-<p><img src="site/assets/screens/phone-discover.png" alt="Discover on a phone" width="24%">
-<img src="site/assets/screens/phone-following.png" alt="Following on a phone" width="24%">
-<img src="site/assets/screens/phone-library.png" alt="Library on a phone" width="24%">
-<img src="site/assets/screens/phone-artist-page.png" alt="An artist page on a phone" width="24%"></p>
+<p><img src="site/assets/screens/home.png" alt="Home, with recent plays, liked tracks and the player bar"></p>
+<p><img src="site/assets/screens/full-player.png" alt="The full player, coloured from the cover" width="49%">
+<img src="site/assets/screens/queue-sidebar.png" alt="Library with the Up next sidebar" width="49%"></p>
+<p><img src="site/assets/screens/phone-home.png" alt="Home on a phone with the mini player" width="24%">
+<img src="site/assets/screens/phone-full-player.png" alt="The full player on a phone" width="24%">
+<img src="site/assets/screens/phone-queue.png" alt="Up next on a phone" width="24%">
+<img src="site/assets/screens/phone-lyrics.png" alt="Timed lyrics on a phone" width="24%"></p>
 
-More: [following](site/assets/screens/following.png), [library](site/assets/screens/library.png),
-[track page](site/assets/screens/track-page.png), [settings](site/assets/screens/settings.png),
-[studio on a phone](site/assets/screens/phone-studio.png).
+More: [artist](site/assets/screens/artist.png), [studio](site/assets/screens/studio.png),
+[public artist page](site/assets/screens/artist-page.png), [track page](site/assets/screens/track-page.png),
+[settings](site/assets/screens/settings.png), [studio on a phone](site/assets/screens/phone-studio.png).
+The Studio, settings and public-page shots predate the new player layout.
+Retake them with `go run ./cmd/aresdemo -rich -addr 127.0.0.1:8090 -token devtoken` and
+`ARES_CHROMIUM=/path/to/chromium go run ./cmd/aresshots -token devtoken -scenes scripts/screens/after.json`.
 
 ## What it does
 
@@ -36,15 +39,19 @@ More: [following](site/assets/screens/following.png), [library](site/assets/scre
 - **Share links:** `http://<onion>/` (the artist page) and `http://<onion>/t/<track>` (one track). Both are plain HTML with a native audio player, so they play in Tor Browser with no JavaScript and no login.
 - **Follow:** following stores the artist's signing key, not a URL. When the artist moves to a new address and publishes a newer record, followers pick it up from the old address, an index, or the new link, and keep the follow.
 - **Discover:** one search box. Results come from this device's cache and every index you configured; each is verified, merged by artist key and playable at once.
-- **Library** lets you bookmark tracks or add a private Studio import. Confirm suggested FLAC tags before saving. Album labels and track numbers stay on this host. **Download on host** saves verified audio in the host’s bounded cache. It can play while the origin is down until evicted. A remote phone still needs a connection to the host.
-- **Up next** lets you reorder tracks, shuffle, or turn off automatic advance for this session. Save a queue of Library tracks as a private playlist, or use **Add to playlist** to create one directly from a saved track or append to an existing list. **Play now** picks a single queue entry and keeps the others in order. **Previous track** goes back one step in memory and returns the current track to the front when the queue has room. Playlists store references, including repeats, and skip unavailable entries.
-- **Play album** and **Play playlist** start immediately and put the remaining tracks ahead of your existing queue. Queue adds them at the end. **On this host only** limits Library and playlist playback choices to local sources and verified cached audio. It leaves your existing queue unchanged.
+- **Listening:** Home shows recent plays, liked tracks, new tracks from artists you follow and your playlists. Search has All, Tracks, Artists and Albums filters, a top result and artist pages with Play, Shuffle, Radio and Follow. Tap any track row to play it; its menu has Play next, Add to queue, Start radio, Save, Like, Add to playlist and Download on host.
+- **Player:** on a phone, a mini player sits above the bottom bar; swipe it left or right to skip, tap it for the full player. The full player is artwork-first and takes its colour from the cover, with seek, shuffle, repeat (off, all, one), Up next, lyrics, radio, a sleep timer (minutes or end of track) and playback speed (0.5× to 2×). Swipe the cover to skip and swipe down to close. On a desktop the player is a bottom bar with an Up next and lyrics sidebar. Space, the arrow keys and Shift+arrows control playback, and the browser's media controls get the cover, position and next/previous where it supports them.
+- **Session and history:** the current track, position, Up next, shuffle, repeat and speed are saved on this host and come back paused after a reload. Listening history is kept on this host (on by default; turning it off erases it) and is never published or sent to indexes or artists.
+- **Library:** Playlists, Liked, Saved, Albums, Artists, Downloads and History. Liking saves the track; likes stay on this host. Add a private Studio import, confirm suggested FLAC tags, and set private album labels and track numbers. **Download on host** saves verified audio in the host’s bounded cache, which plays while the origin is down until evicted. A remote phone still needs a connection to the host; downloading to the phone itself isn’t available yet.
+- **Up next** keeps explicit choices: reorder, remove, play any entry now, or save it as a private playlist. Shuffle reorders Up next and turning it off restores the order. **Play album**, **Play playlist** and artist **Play** start at once and put the rest ahead of your queue; Queue adds at the end; nothing ever overflows the 100-track cap. Previous restarts the track after 3 seconds, otherwise goes back through what played this session.
+- **Radio** builds a queue from signed catalogs already on this host: tracks sharing credited people first, then the same artist, liked tracks, artists you follow and saved tracks, never the same artist twice in a row when another is waiting. Ares v1 catalogs carry no genre or mood, so radio says when there isn’t enough to go on, and it never fetches anything new.
+- **Lyrics** appear only when the artist embedded them (a LYRICS or UNSYNCEDLYRICS comment, plain or LRC-timed) in a FLAC file whose bytes match the signed hash: your own tracks and verified host copies. Other formats and catalogs show that no lyrics were supplied.
 - **Index mode:** run your own Discover index. You choose your peers, your listing policy (open or allowlist) and your deny list. Indexes exchange only signed, opt-in records and never store or proxy audio.
-- **Design:** a responsive workspace with Discover, Following, Library and Studio, a compact phone player, and a customizable accent under Settings → Appearance. The mark is a hollow circle over an inverted V, drawn as a small SVG.
+- **Design:** Home, Search, Library, Following and Studio in a sidebar on desktops and a bottom bar on phones, on Sol's UI kit, with a customizable accent under Settings → Appearance. The mark is a hollow circle over an inverted V, drawn as a small SVG.
 
 ## Try a disposable demo
 
-Run `./scripts/demo.sh` from a source checkout with Go installed to start two fixture artist hosts, two independent indexes and the private player on loopback. No real accounts, Tor, credentials or your Ares data are used. Run `./scripts/demo.sh --check` for an automated discovery and seek smoke test.
+Run `./scripts/demo.sh` from a source checkout with Go installed to start two fixture artist hosts, two independent indexes and the private player on loopback. No real accounts, Tor, credentials or your Ares data are used. Run `./scripts/demo.sh --check` for an automated discovery and seek smoke test. Add `-rich -addr 127.0.0.1:8090 -token devtoken` for five made-up artists with generated tones and covers and a lived-in listener (follows, saves, likes, a playlist, history and a saved session), as used for the screenshots and browser test.
 
 ## Authorized mirrors
 
