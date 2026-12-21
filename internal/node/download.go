@@ -155,11 +155,31 @@ func (n *Node) DownloadBatch(links []string) ([]DownloadJob, error) {
 		jobs = append(jobs, j)
 	}
 	n.startDownloadsLocked(d, c)
+	d.trimHistoryLocked()
 	out := make([]DownloadJob, 0, len(jobs))
 	for _, j := range jobs {
 		out = append(out, j.DownloadJob)
 	}
 	return out, nil
+}
+
+func (d *downloadState) trimHistoryLocked() {
+	for len(d.list) > maxDownloadHistory {
+		i := 0
+		for i < len(d.list) {
+			state := d.list[i].State
+			if state == "done" || state == "failed" || state == "cancelled" {
+				break
+			}
+			i++
+		}
+		if i == len(d.list) {
+			return
+		}
+		copy(d.list[i:], d.list[i+1:])
+		d.list[len(d.list)-1] = nil
+		d.list = d.list[:len(d.list)-1]
+	}
 }
 
 func (n *Node) startDownloadsLocked(d *downloadState, c Config) {
@@ -207,19 +227,7 @@ func (n *Node) startDownloadsLocked(d *downloadState, c Config) {
 			default:
 				j.State = "done"
 			}
-			for len(d.list) > maxDownloadHistory {
-				removed := false
-				for i, q := range d.list {
-					if q.State == "done" || q.State == "failed" || q.State == "cancelled" {
-						d.list = append(d.list[:i], d.list[i+1:]...)
-						removed = true
-						break
-					}
-				}
-				if !removed {
-					break
-				}
-			}
+			d.trimHistoryLocked()
 			n.startDownloadsLocked(d, next)
 		}(j)
 	}
@@ -329,6 +337,9 @@ func (n *Node) runDownloader(ctx context.Context, c Config, dir, link string, pr
 	w := &downloadProgress{log: limitedWriter{max: 16 << 10}, notify: progress}
 	cmd.Stdout, cmd.Stderr = w, w
 	if err := cmd.Run(); err != nil {
+		if c.KeepFormat == KeepLossless {
+			return nil, w.log.String(), fmt.Errorf("could not import an original FLAC or WAV: %w", err)
+		}
 		return nil, w.log.String(), fmt.Errorf("the downloader did not finish: %w", err)
 	}
 	if err := ctx.Err(); err != nil {

@@ -1068,6 +1068,7 @@
   // ---------- Navigation ----------
   let tabNow = 'home', tabBefore = 'home';
   function show(tab, keepHash) {
+    if (tab === 'studio' && !(state && ['creator', 'both'].includes(state.config.mode))) { tab = 'home'; keepHash = false; }
     if (tab !== 'artist') tabBefore = tab;
     tabNow = tab;
     if (tab !== 'studio') stopFetchPoll();

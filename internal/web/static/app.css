@@ -475,3 +475,10 @@ input[type="search"], .openlink input, .lib-controls select { border-radius: 999
 .search-suggest .sugg { display: flex; align-items: center; gap: 10px; width: 100%; background: none; justify-content: flex-start; padding: 8px 6px; border-radius: 10px; min-height: 40px; }
 .search-suggest .sugg svg { color: var(--label-3); flex: none; }
 .search-suggest .sugg .kind { margin-left: auto; color: var(--label-3); font-size: 12px; }
+
+/* Studio imports have two actions; keep the URL field usable on narrow screens. */
+#dl-form { flex-wrap: wrap; }
+#dl-form input { flex-basis: 12rem; }
+#studio-imports .job { flex-wrap: wrap; }
+#studio-imports .job .txt { min-width: 0; overflow-wrap: anywhere; }
+#link-review label { margin-block: 6px; }

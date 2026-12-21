@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -341,7 +342,11 @@ func TestAuthorizedLocalYTDLP(t *testing.T) {
 	if _, e := n.SetLocalPaths(nil, &tool); e != nil {
 		t.Fatal(e)
 	}
-	s := httptest.NewServer(http.FileServer(http.Dir("../../fixtures/audio")))
+	dir := t.TempDir()
+	if e := os.CopyFS(dir, os.DirFS("../../fixtures/audio")); e != nil {
+		t.Fatal(e)
+	}
+	s := httptest.NewServer(http.FileServer(http.Dir(dir)))
 	defer s.Close()
 	run := func(link, typ string) {
 		j, e := n.Download(s.URL + "/" + link)
@@ -363,6 +368,13 @@ func TestAuthorizedLocalYTDLP(t *testing.T) {
 		}
 	}
 	run("harbor-drift.mp3", "audio/mpeg")
+	if ffmpeg, e := exec.LookPath("ffmpeg"); e == nil {
+		cmd := exec.Command(ffmpeg, "-nostdin", "-loglevel", "error", "-i", filepath.Join(dir, "beep.wav"), "-c:a", "aac", filepath.Join(dir, "fixture.m4a"))
+		if b, e := cmd.CombinedOutput(); e != nil {
+			t.Fatalf("make owned M4A fixture: %v %s", e, b)
+		}
+		run("fixture.m4a", "audio/mp4")
+	}
 	format := KeepLossless
 	if _, e := n.SetSettings(SettingsInput{KeepFormat: &format}); e != nil {
 		t.Fatal(e)
