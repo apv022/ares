@@ -277,6 +277,7 @@
     renderNow(); renderQueues(); markPlaying(); mediaMeta(); refreshLyrics(); saveSoon();
     loadGain(e);
     if (!P.restoring) maybeAutoplay();
+    nativeLoadArt(e); nativeUpdate();
     if (P.suggest) { P.recent.push(tkey(e.artist, e.track)); if (P.recent.length > 50) P.recent.shift(); }
     if (!autoplay) return Promise.resolve();
     const selected = e;
@@ -357,7 +358,7 @@
       P.queue = [...ordered, ...P.queue.filter(e => !ordered.includes(e))];
       P.unshuffled = null;
     }
-    renderControls(); renderQueues(); saveSoon();
+    renderControls(); renderQueues(); saveSoon(); nativeUpdate();
     toast(on ? 'Shuffle on' : 'Shuffle off');
   }
   function cycleRepeat() {
@@ -493,6 +494,56 @@
     preloadEl.src = src + (src.includes('?') ? '&' : '?') + 'preload=1';
     preloadEl.load();
   }
+
+  // Android app: the system media session (notification, lock screen, headphone buttons) mirrors
+  // this player through the app's bridge and sends its button presses back here.
+  const nativeBridge = (window.AresNative && typeof window.AresNative.update === 'function') ? window.AresNative : null;
+  let nativeArt = { key: '', data: '' }, nativeTimer = 0, nativeHad = false;
+  function nativeUpdate() {
+    if (!nativeBridge) return;
+    clearTimeout(nativeTimer);
+    nativeTimer = setTimeout(nativeSend, 120);
+  }
+  function nativeSend() {
+    const e = P.current;
+    try {
+      if (!e) { if (nativeHad) nativeBridge.stop(); nativeHad = false; return; }
+      const d = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (e.durationMs || 0) / 1000;
+      const k = tkey(e.artist, e.track);
+      nativeBridge.update(JSON.stringify({ title: e.title || '', artist: e.name || '', album: P.from || '', playing: !audio.paused,
+        position_ms: Math.round((audio.currentTime || 0) * 1000), duration_ms: Math.round(d * 1000), rate: audio.playbackRate || 1,
+        art: nativeArt.key === k ? nativeArt.data : '', can_prev: true, can_next: P.queue.length > 0 || P.repeat === 'all' || !!suggestedTrack() }));
+      nativeHad = true;
+    } catch (_) { /* the bridge is gone (app closing) */ }
+  }
+  function nativeLoadArt(e) {
+    if (!nativeBridge || !e) return;
+    const k = tkey(e.artist, e.track), url = artURL(e.artist, e.artwork);
+    if (nativeArt.key === k) return;
+    nativeArt = { key: k, data: '' };
+    if (!url) return;
+    const img = new Image();
+    img.onload = () => {
+      if (nativeArt.key !== k) return;
+      try {
+        const c = document.createElement('canvas'); c.width = c.height = 512;
+        c.getContext('2d').drawImage(img, 0, 0, 512, 512);
+        nativeArt.data = c.toDataURL('image/jpeg', 0.85);
+        nativeUpdate();
+      } catch (_) {}
+    };
+    img.src = url;
+  }
+  window.aresNativeControl = (cmd) => {
+    if (typeof cmd !== 'string') return;
+    if (cmd === 'play') { if (!P.current) { if (P.queue.length) next(); return; } audio.play().then(() => { P.started = true; }).catch(() => {}); }
+    else if (cmd === 'pause') audio.pause();
+    else if (cmd === 'next') next();
+    else if (cmd === 'prev') prev();
+    else if (cmd.startsWith('seek:')) { const ms = Number(cmd.slice(5)); if (isFinite(ms) && ms >= 0) { audio.currentTime = Math.min(ms / 1000, (audio.duration || ms / 1000)); positionState(); } }
+    nativeUpdate();
+  };
+  if (nativeBridge) for (const ev of ['play', 'pause', 'loadedmetadata', 'ratechange', 'seeked', 'emptied']) audio.addEventListener(ev, nativeUpdate);
 
   audio.addEventListener('ended', () => {
     if (P.sleep && P.sleep.mode === 'track') { setSleep(0); toast('Sleep timer: stopped at the end of the track'); return; }
@@ -821,6 +872,7 @@
     for (const c of document.querySelectorAll('.q-suggest')) c.checked = P.suggest;
   }
   function renderQueues() {
+    nativeUpdate();
     renderControls();
     for (const root of document.querySelectorAll('.queue-panel')) renderQueue(root);
   }

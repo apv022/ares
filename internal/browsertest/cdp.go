@@ -379,3 +379,9 @@ func (p *Page) Key(ctx context.Context, key, code string, keyCode int) error {
 	}
 	return nil
 }
+
+// InitScript runs src in every document this page loads from now on, before its own scripts
+// (for example, to stand in for a native bridge an app injects).
+func (p *Page) InitScript(ctx context.Context, src string) error {
+	return p.send(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": src}, nil)
+}

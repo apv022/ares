@@ -11,7 +11,16 @@ and set up. This registers `ares-mobile` in Sol Apps through the documented
 Android approval intent. The token stays in Ares app-private storage and is not
 passed to the browser. Ares keeps separate local and Sol-backed profiles to
 avoid silently uploading or replacing media. If Sol is unavailable, Ares
-shows the local profile. This is not a foreground hosting service. The real
+shows the local profile. It is not a foreground hosting service.
+
+**Playback in the background:** while a track plays, a foreground media service
+(`PlaybackService`) keeps the app alive with the screen off and mirrors the
+player into an Android MediaSession. That gives the media notification,
+lock-screen and quick-settings controls with cover art, Bluetooth and wired
+headphone buttons, and seek from the system. The audio still plays in the
+WebView; the page reports its state through a JavaScript bridge and the
+session sends button presses back. Pausing lets the notification be swiped
+away. Closing the app ends playback. The real
 Sol approval, public onion, and physical-device playback need verification.
 
 Use Go from `go.mod`, JDK 21, and Android SDK packages `platforms;android-35`,

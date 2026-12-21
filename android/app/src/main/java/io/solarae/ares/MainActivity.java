@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
@@ -86,6 +87,12 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
+        // The page reports its player here; the service mirrors it into the system media
+        // controls and sends their presses back. Only pages on this app's loopback origin load.
+        view.addJavascriptInterface(new MediaBridge(), "AresNative");
+        PlaybackService.sink = command -> runOnUiThread(() -> {
+            if (view != null) view.evaluateJavascript("window.aresNativeControl && window.aresNativeControl(" + org.json.JSONObject.quote(command) + ")", null);
+        });
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         Button sol = new Button(this);
@@ -96,6 +103,41 @@ public final class MainActivity extends Activity {
         column.addView(view, new LinearLayout.LayoutParams(-1, 0, 1));
         mount(column);
         view.loadUrl(url);
+    }
+
+    /** Called by app.js on a WebView binder thread. */
+    private final class MediaBridge {
+        @JavascriptInterface public void update(String json) {
+            final PlaybackService.State s = new PlaybackService.State();
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(json);
+                s.title = clip(o.optString("title"));
+                s.artist = clip(o.optString("artist"));
+                s.album = clip(o.optString("album"));
+                s.playing = o.optBoolean("playing");
+                s.canNext = o.optBoolean("can_next");
+                s.canPrev = o.optBoolean("can_prev", true);
+                s.positionMs = Math.max(0, o.optLong("position_ms"));
+                s.durationMs = Math.max(0, o.optLong("duration_ms"));
+                s.rate = (float) Math.min(2, Math.max(0.5, o.optDouble("rate", 1)));
+                String art = o.optString("art");
+                if (art.startsWith("data:image/") && art.length() < 3_000_000) {
+                    byte[] b = android.util.Base64.decode(art.substring(art.indexOf(',') + 1), android.util.Base64.DEFAULT);
+                    s.art = android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length);
+                }
+            } catch (org.json.JSONException | IllegalArgumentException e) {
+                return;
+            }
+            runOnUiThread(() -> PlaybackService.publish(MainActivity.this, s));
+        }
+
+        @JavascriptInterface public void stop() {
+            runOnUiThread(PlaybackService::end);
+        }
+    }
+
+    private static String clip(String s) {
+        return s.length() > 200 ? s.substring(0, 200) : s;
     }
 
     private void connect() {
@@ -137,6 +179,7 @@ public final class MainActivity extends Activity {
             String api = data.getStringExtra("api");
             if (token != null && api != null && "ares-mobile".equals(data.getStringExtra("app_id"))) {
                 getSharedPreferences("sol", MODE_PRIVATE).edit().putString("token", token).putString("api", api).apply();
+                PlaybackService.end();
                 if (view != null) view.destroy();
                 view = null;
                 start();
@@ -149,6 +192,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        PlaybackService.sink = null;
+        PlaybackService.end();
         if (upload != null) upload.onReceiveValue(null);
         upload = null;
         if (view != null) view.destroy();

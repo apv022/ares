@@ -631,6 +631,42 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		}
 		return nil
 	})
+	// The Android app's media bridge: a stand-in records what the page sends, and the system's
+	// buttons arrive through aresNativeControl. (The real MediaSession side runs on Android only.)
+	step("android media bridge gets state and sends buttons back", func() error {
+		if err := p.InitScript(ctx, "window.__native = []; window.AresNative = { update: (j) => window.__native.push(JSON.parse(j)), stop: () => window.__native.push({stopped: true}) };"); err != nil {
+			return err
+		}
+		if err := p.Go(ctx, ui.URL+"/?app=android#library"); err != nil {
+			return err
+		}
+		if err := wait("document.getElementById('now-title').textContent !== '' && window.__native.length > 0"); err != nil {
+			return err
+		}
+		if err := js("window.aresNativeControl('play')"); err != nil {
+			return err
+		}
+		if err := wait("window.__native.some(s => s.playing && s.title === document.getElementById('now-title').textContent && s.duration_ms > 0 && s.can_next)"); err != nil {
+			return fmt.Errorf("%v: %s", err, str("JSON.stringify(window.__native.slice(-2))"))
+		}
+		before := title()
+		if err := js("window.aresNativeControl('next')"); err != nil {
+			return err
+		}
+		if err := wait(fmt.Sprintf("document.getElementById('now-title').textContent !== %q && window.__native.some(s => s.title === document.getElementById('now-title').textContent)", before)); err != nil {
+			return err
+		}
+		if err := js("window.aresNativeControl('seek:1500')"); err != nil {
+			return err
+		}
+		if err := wait("Math.abs(document.getElementById('audio').currentTime - 1.5) < 0.6"); err != nil {
+			return err
+		}
+		if err := js("window.aresNativeControl('pause')"); err != nil {
+			return err
+		}
+		return wait("document.getElementById('audio').paused && window.__native[window.__native.length - 1].playing === false")
+	})
 	studio := httptest.NewServer(ember.PrivateHandler(PrivateOptions{Token: "studio-token"}))
 	defer studio.Close()
 	step("studio still hosts and publishes", func() error {

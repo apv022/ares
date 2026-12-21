@@ -22,7 +22,7 @@ CGO_ENABLED=1 GOOS=android GOARCH=amd64 CC="$clang/x86_64-linux-android23-clang"
 "$tools/aapt2" compile --dir "$src/res" -o "$temp/res.zip"
 "$tools/aapt2" link -I "$jar" --manifest "$src/AndroidManifest.xml" --version-name "$version" --version-code "$code" \
   -o "$temp/packed.apk" "$temp/res.zip"
-javac --release 8 -classpath "$jar" -d "$temp/class" "$src/java/io/solarae/ares/MainActivity.java"
+javac --release 8 -classpath "$jar" -d "$temp/class" "$src"/java/io/solarae/ares/*.java
 "$tools/d8" --lib "$jar" --min-api 23 --output "$temp/dex" "$temp"/class/io/solarae/ares/*.class
 rm -f "$temp"/lib/*/*.h
 (cd "$temp/dex"; zip -q "$temp/packed.apk" classes.dex)

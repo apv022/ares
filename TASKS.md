@@ -101,7 +101,7 @@ Verified (cloud dev machine):
 - Before/after screenshots at 390×844 and 1440×900 from the `-rich` demo (`scripts/screens/after.json`).
 
 Not verified (needs APV's devices):
-- Android: the app is a plain WebView with no media foreground service or MediaSession bridge, so background playback and lock-screen/notification controls are probably missing or stop when the screen is off. Not tested on a phone; this is not native Android parity.
+- Android: added Dec 21 (`PlaybackService`): a foreground media service and MediaSession bridge for background playback, the media notification, lock-screen controls and headphone buttons. The Java compiles against the Android framework, CI builds and launches the APK on an emulator, and the browser test checks the page side of the bridge with a stand-in. Not yet run on a phone with the screen off or with headphones.
 - Real touch swipe, haptics feel and Media Session hardware buttons on a phone or desktop keyboard media keys.
 - Real Sol, Tor and paired-UI sharing of one session between phone and desktop.
 
@@ -112,7 +112,7 @@ Device checks for APV:
 
 Still lacks parity:
 - Device-local offline downloads (only host cache copies).
-- Background playback service and system media notification on Android.
+- Background playback service and system media notification on Android: built, needs a phone check (screen off for 10 minutes, Bluetooth buttons, lock-screen seek).
 - Lyrics beyond FLAC tags (no catalog lyrics field until a record version bump; no Ogg/MP3/M4A tag reading; no third-party lyrics sources by design).
 - Signed album metadata, saving albums, charts, moods/genres and personalised "quick picks" (v1 catalogs have no such metadata).
 - Crossfade, equalizer, loudness normalization, sleep-timer fade-out, in-app volume slider.
