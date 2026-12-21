@@ -118,10 +118,10 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 	finder := writeScript(t, `echo '{"title":"Found Song","uploader":"Open Tape","duration":3,"webpage_url":"https://example.org/found"}'
 `)
 	key := "tape"
-	if _, err := listener.SetLocalPaths(nil, &dl); err != nil {
+	if _, err := ember.SetLocalPaths(nil, &dl); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := listener.SetSearchSource(&finder, &key); err != nil {
+	if _, err := ember.SetSearchSource(&finder, &key); err != nil {
 		t.Fatal(err)
 	}
 	ui := httptest.NewServer(listener.PrivateHandler(PrivateOptions{Token: "browser-test-token"}))
@@ -407,32 +407,11 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		}
 		return wait("document.getElementById('now-title').textContent === 'Tape Loop' && document.getElementById('audio').currentTime > 0.2")
 	})
-	step("search with the search program and get a result with the downloader", func() error {
-		if err := js("document.getElementById('find-q').value = 'found'; document.getElementById('find-form').requestSubmit()"); err != nil {
-			return err
-		}
-		if err := wait("[...document.querySelectorAll('#find-results .item')].some(r => r.textContent.includes('Found Song') && r.textContent.includes('example.org'))"); err != nil {
-			return err
-		}
-		if err := js("[...document.querySelectorAll('#find-results .item button')].find(b => b.textContent === 'Get').click()"); err != nil {
-			return err
-		}
-		if err := wait("[...document.querySelectorAll('#fetch-jobs .item')].some(r => r.textContent.includes('Added 1 track'))"); err != nil {
-			return err
-		}
-		if err := wait("[...document.querySelectorAll('#library-list .trow')].some(r => r.textContent.includes('Found Song'))"); err != nil {
-			return err
-		}
-		if _, err := os.Stat(filepath.Join(listener.LibraryDir(), "Open Tape", "Singles", "Found Song.wav")); err != nil {
-			return fmt.Errorf("downloaded file: %v", err)
-		}
-		return nil
-	})
-	step("library settings and the setup guide", func() error {
+	step("listener library settings without operator imports", func() error {
 		if err := click("#open-settings-top"); err != nil {
 			return err
 		}
-		if err := wait("document.getElementById('settings').open && document.getElementById('s-keep').checked && document.getElementById('s-fetch-status').textContent.includes('tool.sh')"); err != nil {
+		if err := wait("document.getElementById('settings').open && document.getElementById('s-keep').checked && document.getElementById('s-fetchers').hidden && document.getElementById('s-torrents').hidden"); err != nil {
 			return err
 		}
 		if err := click("#s-format [data-format=lossless]"); err != nil {
@@ -447,13 +426,7 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		if err := click("#s-format [data-format=any]"); err != nil {
 			return err
 		}
-		if err := js("document.querySelector('#s-fetchers').open = true; document.getElementById('s-guide').click()"); err != nil {
-			return err
-		}
-		if err := wait("document.getElementById('guide').open && document.getElementById('guide').textContent.includes('ares downloader set')"); err != nil {
-			return err
-		}
-		return js("document.getElementById('guide').close(); document.getElementById('settings').close()")
+		return js("document.getElementById('settings').close()")
 	})
 	step("listening stats, the clock and a playlist from them", func() error {
 		if err := js("document.getElementById('settings').open && document.getElementById('settings').close(); document.querySelector('[data-tab=library]').click()"); err != nil {
@@ -730,6 +703,30 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		}
 		if err := wait("document.querySelectorAll('#tracks .track-edit').length === 2 && document.getElementById('pub-state').textContent.startsWith('Published: 2 tracks')"); err != nil {
 			return err
+		}
+		return nil
+	})
+	step("optional operator search creates a private draft, not a public track", func() error {
+		if err := js("document.querySelector('#studio-imports').open=true"); err != nil {
+			return err
+		}
+		if err := wait("!document.querySelector('#find-form').hidden"); err != nil {
+			return err
+		}
+		if err := js("document.getElementById('find-q').value = 'found'; document.getElementById('find-form').requestSubmit()"); err != nil {
+			return err
+		}
+		if err := wait("[...document.querySelectorAll('#find-results .item')].some(r => r.textContent.includes('Found Song') && r.textContent.includes('example.org'))"); err != nil {
+			return err
+		}
+		if err := js("document.querySelector('#find-results .item button').click()"); err != nil {
+			return err
+		}
+		if err := wait("document.querySelector('#fetch-jobs').textContent.includes('Added 1 private draft')"); err != nil {
+			return err
+		}
+		if len(ember.Served().Catalog.Tracks) != 2 || len(ember.CreatorState().Tracks) != 3 {
+			return fmt.Errorf("operator import changed the signed catalog or did not make a draft")
 		}
 		return nil
 	})

@@ -130,21 +130,12 @@
     <div id="get-music" class="card pad get-music" hidden>
       <h2>Add music</h2>
       <label class="drop" id="drop">
-        <input type="file" id="drop-input" multiple accept="audio/*,.flac,.wav,.mp3,.ogg,.opus,.m4a,.torrent,.txt">
+        <input type="file" id="drop-input" multiple accept="audio/*,.flac,.wav,.mp3,.ogg,.opus,.m4a">
         <svg width="28" height="28" aria-hidden="true"><use href="#i-download"/></svg>
-        <span class="t1">Drop audio files, .torrent files or a magnet list</span>
+        <span class="t1">Drop your audio files</span>
         <span class="t2">Or tap to choose. Everything is sorted into your library folder.</span>
       </label>
-      <form id="magnet-form">
-        <label>Magnet links, one per line<textarea id="magnet-list" rows="3" spellcheck="false" placeholder="magnet:?xt=urn:btih:…"></textarea></label>
-        <div class="row-actions"><button class="tinted" id="magnet-add">Add to Transmission</button><span class="hint" id="magnet-note"></span></div>
-      </form>
-      <form id="dl-form" class="openlink"><input id="dl-url" type="url" placeholder="Link for your downloader" autocomplete="off" aria-label="Link for your downloader"><button class="tinted">Get</button></form>
-      <form id="find-form" class="openlink"><input id="find-q" type="search" placeholder="Search with your search program" autocomplete="off" aria-label="Search with your search program"><button class="tinted">Search</button></form>
-      <p class="hint" id="fetch-note"></p>
-      <div id="find-results"></div>
-      <div id="fetch-jobs"></div>
-      <div class="row-actions"><button class="plain" id="import-incoming" type="button">Import the incoming folder</button><button class="plain" id="open-guide" type="button">Set up a downloader</button></div>
+      <div class="row-actions"><button class="plain" id="import-incoming" type="button">Import the incoming folder</button></div>
       <p class="hint mono" id="incoming-path"></p>
     </div>
     <div id="stats" class="stats" hidden></div>
@@ -169,6 +160,21 @@
     <div class="card pad">
       <div class="headrow"><h2>2. Prepare tracks</h2><label class="btn tinted file">Upload audio<input type="file" id="upload" accept="audio/*,.mp3,.ogg,.opus,.flac,.wav,.m4a,.webm" hidden multiple></label></div>
       <p class="hint">Uploads start as drafts. Only tracks marked published, and only after you press Publish, are public.</p>
+      <details id="studio-imports"><summary>Operator imports</summary>
+        <p class="hint">These tools run on this Ares host. Import only music you’re allowed to download. Results are private drafts; redistribution is a separate decision. BitTorrent shares the host’s network address and may upload pieces during downloads.</p>
+        <label class="btn plain file">Choose .torrent files or magnet lists<input id="torrent-files" type="file" multiple accept=".torrent,.txt,.list,.magnet,.magnets" hidden></label>
+      <form id="magnet-form">
+        <label>Magnet links, one per line<textarea id="magnet-list" rows="3" spellcheck="false" placeholder="magnet:?xt=urn:btih:…"></textarea></label>
+        <div class="row-actions"><button class="tinted" id="magnet-add">Stage paused</button><span class="hint" id="magnet-note"></span></div>
+      </form>
+      <form id="dl-form" class="openlink"><input id="dl-url" type="url" placeholder="Link for your downloader" autocomplete="off" aria-label="Link for your downloader"><button class="tinted">Get</button></form>
+      <form id="find-form" class="openlink"><input id="find-q" type="search" placeholder="Search with your search program" autocomplete="off" aria-label="Search with your search program"><button class="tinted">Search</button></form>
+      <p class="hint" id="fetch-note"></p>
+      <div id="link-review"></div>
+      <div id="find-results"></div>
+      <div id="fetch-jobs"></div>
+      <div class="row-actions"><button class="plain" id="open-guide" type="button">Set up a downloader</button></div>
+      </details>
       <div id="tracks"></div>
     </div>
     <div class="card pad">
@@ -328,11 +334,11 @@
     <h3>Library and downloads</h3>
     <label class="switch"><input type="checkbox" role="switch" id="s-keep"> Keep what you play</label>
     <p class="hint">Each track you play is saved into your library folder on this host, checked against the artist’s signature and sorted as Artist / Album / Track. It keeps playing when the artist is offline.</p>
-    <div class="segmented" id="s-format" role="group" aria-label="Formats to keep"><button type="button" data-format="any">Any format</button><button type="button" data-format="lossless">FLAC only</button></div>
-    <p class="hint">FLAC only skips MP3, Ogg and M4A for kept tracks and imports alike (WAV counts as lossless too). MP3 is fine with Any format.</p>
+    <div class="segmented" id="s-format" role="group" aria-label="Formats to keep"><button type="button" data-format="any">Any format</button><button type="button" data-format="lossless">Lossless only</button></div>
+    <p class="hint">Lossless only keeps source FLAC and WAV; Ares does not turn lossy audio into FLAC. Any format allows MP3, Ogg and M4A.</p>
     <p class="hint mono" id="s-folder"></p>
     <details id="s-torrents"><summary>Torrent lists</summary>
-      <p class="hint">Ares hands magnet links and .torrent files to Transmission running on this machine, then files the finished audio into your library. Add only torrents you’re allowed to download, like Creative Commons albums.</p>
+      <p class="hint">Ares stages transfers paused in your local Transmission. Start them in Studio to import private drafts. Add only torrents you’re allowed to download, like Creative Commons albums.</p>
       <label>Transmission address<input id="s-trpc" placeholder="http://127.0.0.1:9091/transmission/rpc" autocomplete="off"></label>
       <label>User name<input id="s-tuser" autocomplete="off"></label>
       <label>Password<input id="s-tpass" type="password" autocomplete="new-password"></label>
@@ -371,9 +377,9 @@
     <p>Ares can run a program you pick for two jobs: getting audio from a link, and searching for music. Ares ships neither and names no site. Use them only for music you’re allowed to download.</p>
     <h3>1. Write or pick a program</h3>
     <p>It must accept yt-dlp’s command syntax. yt-dlp itself does, and so does a shell script that understands these options:</p>
-    <pre class="mono">PROGRAM -x --audio-format best --no-playlist --no-progress \
+    <pre class="mono">PROGRAM -x --audio-format best --no-playlist \
   -o "DIR/%(artist,uploader)s - %(album,playlist_title)s/%(track_number)02d %(title)s.%(ext)s" -- LINK</pre>
-    <p><span class="mono">--audio-format</span> is <span class="mono">flac</span> when Settings asks for FLAC only. Write audio files under the <span class="mono">-o</span> path; fill a field you don’t know with <span class="mono">NA</span>. Ares files whatever lands there into your library.</p>
+    <p>Lossless only asks the downloader for original FLAC or WAV. Write audio files under the <span class="mono">-o</span> path; fill a field you don’t know with <span class="mono">NA</span>. Ares imports audio as private Studio drafts.</p>
     <h3>2. A sample script</h3>
     <pre class="mono">#!/bin/sh
 # my-downloader: fetch a direct audio link into the -o folder.
