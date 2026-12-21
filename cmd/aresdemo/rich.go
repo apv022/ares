@@ -13,8 +13,10 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/apv022/ares/internal/media"
 	"github.com/apv022/ares/internal/node"
@@ -216,6 +218,16 @@ func publishRich(ctx context.Context, create func(dir, mode string) (*node.Node,
 }
 
 // seedListener gives the private player a lived-in library.
+// demoClock, when set, is the demo nodes' clock (for back-dated listening).
+var demoClock time.Time
+
+func demoNow() time.Time {
+	if !demoClock.IsZero() {
+		return demoClock
+	}
+	return time.Now()
+}
+
 func seedListener(ctx context.Context, l *node.Node, seeds []richSeed, call func(*node.Node, string, map[string]any) error) error {
 	ref := func(a, t int) map[string]any {
 		return map[string]any{"artist": seeds[a].artist, "track": seeds[a].tracks[t]}
@@ -260,6 +272,31 @@ func seedListener(ctx context.Context, l *node.Node, seeds []richSeed, call func
 			return err
 		}
 	}
+	// A month of made-up listening for the Stats screen: mostly evenings, some mornings.
+	rng := rand.New(rand.NewSource(7))
+	favs := [][2]int{{0, 1}, {0, 1}, {0, 1}, {1, 0}, {1, 0}, {0, 2}, {2, 0}, {0, 3}, {3, 0}, {1, 1}, {2, 2}, {0, 0}}
+	start := time.Now().Add(-29 * 24 * time.Hour)
+	for day := 0; day < 30; day++ {
+		if rng.Intn(5) == 0 {
+			continue
+		}
+		for k := 0; k < 1+rng.Intn(4); k++ {
+			hour := []int{7, 8, 18, 20, 21, 21, 22, 22, 23, 0}[rng.Intn(10)]
+			d := start.Add(time.Duration(day) * 24 * time.Hour)
+			demoClock = time.Date(d.Year(), d.Month(), d.Day(), hour, rng.Intn(60), 0, 0, time.Local)
+			if demoClock.After(time.Now()) {
+				continue
+			}
+			s := favs[rng.Intn(len(favs))]
+			args := ref(s[0], s[1])
+			args["seconds"] = 20 + rng.Intn(40)
+			if err := call(l, "ares.play_log", args); err != nil {
+				demoClock = time.Time{}
+				return err
+			}
+		}
+	}
+	demoClock = time.Time{}
 	return call(l, "ares.session_save", map[string]any{
 		"current": ref(0, 1), "queue": []any{ref(1, 0), ref(2, 0), ref(0, 2)},
 		"played": []any{ref(3, 0)}, "position_ms": 9000, "repeat": "off", "speed": 1,

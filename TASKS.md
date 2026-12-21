@@ -129,6 +129,15 @@ Built on the `library` branch, not master (pushes to master publish a release):
 - Verified: `make check`; unit tests with a fake Transmission, fake downloader and search scripts; `TestListenerFlowsInBrowser` covers the Kept badge, drop-to-import and play, search then download, library settings and the guide (headless Chromium, not a device).
 - Not verified: a real Transmission daemon, real yt-dlp (not run here by design), large libraries, or the Android app's file picker for drops.
 
+## Stats, agent playlists and playback settings (Dec 21, 2026, `library` branch)
+
+- [x] Private play log (`plays.json`): seconds heard per listen, 30 s or half the track counts as a play, 20,000 events or 400 days plus all-time totals per track; erased with history, skipped during a private session (`ares.private_session`, six hours).
+- [x] `ares.stats`: minutes, plays, top tracks and artists, listening clock (hour and weekday, in the listener's offset), days listened, streak, fingerprint traits, genres from FLAC GENRE tags, credited people, library counts. Library → Stats and a Home card.
+- [x] `ares.playlist_make`: on_repeat, mix, discover, forgotten; picks are saved to the Library. Agents can also compose their own with `ares.search`, `ares.stats` and `ares.playlist_save`.
+- [x] Settings → Playback: crossfade (second audio element fades out), gapless (preloads the next track with `?preload=1`, which the host doesn't count as a play or keep), volume leveling from REPLAYGAIN_TRACK_GAIN (FLAC only, quieter only), autoplay from catalog radio, private session.
+- Verified: unit tests for stats, windows, time zone, private session, history-off erase and all four playlist kinds; ReplayGain/GENRE tag parsing; browser test covers the Stats screen, On repeat, Playback settings, the private session on the host, autoplay filling Up next and a 3 s crossfade starting the next track early.
+- Limits: no genre or mood in v1 catalogs, so the fingerprint uses plays, times, formats, follows and credits; leveling needs ReplayGain tags and can't raise volume; browsers can still leave a short gap between files; Spotify-style shareable Wrapped cards aren't built.
+
 ## Player parity priorities
 
 Match the useful [Spotify queue](https://support.spotify.com/us/article/play-queue/) and

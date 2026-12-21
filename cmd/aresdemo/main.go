@@ -48,7 +48,7 @@ func run(check bool) error {
 	}
 	defer os.RemoveAll(root)
 	create := func(name, mode string) (*node.Node, error) {
-		n, err := node.Open(node.Options{Dir: filepath.Join(root, name)})
+		n, err := node.Open(node.Options{Dir: filepath.Join(root, name), Now: demoNow})
 		if err != nil {
 			return nil, err
 		}

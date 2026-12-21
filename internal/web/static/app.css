@@ -394,7 +394,9 @@ dialog:not(.np):not(.sheet) { border: 1px solid #23232c; border-radius: 16px; ba
 .range-row output { color: var(--label-2); font-variant-numeric: tabular-nums; }
 
 /* Stats */
-.stats { display: grid; gap: 16px; margin-bottom: 24px; }
+.stats { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-bottom: 24px; }
+.stats > * { min-width: 0; }
+.stats .periods { overflow-x: auto; flex-wrap: nowrap; }
 .stats .periods { margin: 0; }
 .stats-hero { padding: 20px; border-radius: 18px; background: linear-gradient(140deg, color-mix(in srgb, var(--tint) 40%, transparent), var(--surface)); }
 .stats-hero .big { font-size: clamp(44px, 12vw, 72px); font-weight: 800; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }

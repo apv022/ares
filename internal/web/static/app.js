@@ -1520,7 +1520,7 @@
       s.top_tracks.forEach((v, i) => {
         const r = el('div', 'rank'); r.append(el('span', 'num', String(i + 1)));
         const e = entryFromView(v);
-        r.append(trackRow(e, { from: 'Top tracks', sub: (v.name || '') + ' · ' + v.plays + (v.plays === 1 ? ' play' : ' plays') + ' · ' + num(v.minutes) + ' min' }));
+        r.append(trackRow(e, { from: 'Top tracks', sub: v.plays + (v.plays === 1 ? ' play' : ' plays') + ' · ' + num(v.minutes) + ' min' }));
         sec.append(r);
       });
       const entries = s.top_tracks.filter(v => v.available).map(entryFromView);
