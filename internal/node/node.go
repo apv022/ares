@@ -65,9 +65,11 @@ type Node struct {
 	hosted    *record.Verified     // newest catalog of mine seen on my Sol feed (another device published)
 	index     *Index
 	fetching  map[string]chan struct{}
-	libOnce   sync.Once
-	lib       *libraryFolder
-	torrents  *torrentState
+	// bg counts background keeps, so tests and shutdown can wait for them.
+	bg       sync.WaitGroup
+	libOnce  sync.Once
+	lib      *libraryFolder
+	torrents *torrentState
 
 	client   *http.Client
 	stopping context.CancelFunc

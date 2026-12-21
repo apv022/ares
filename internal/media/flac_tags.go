@@ -18,6 +18,11 @@ type FLACTags struct {
 	TrackNumber int    `json:"track_number,omitempty"`
 	// Lyrics come from a LYRICS or UNSYNCEDLYRICS comment, plain or LRC-timed.
 	Lyrics string `json:"lyrics,omitempty"`
+	// Genre is the first GENRE comment.
+	Genre string `json:"genre,omitempty"`
+	// TrackGainDB is REPLAYGAIN_TRACK_GAIN in decibels; HasGain says it was present and valid.
+	TrackGainDB float64 `json:"track_gain_db,omitempty"`
+	HasGain     bool    `json:"has_gain,omitempty"`
 }
 
 // ReadFLACTags inspects at most 256 KiB and 128 native FLAC metadata blocks.
@@ -95,7 +100,7 @@ func parseFLACComments(b []byte) (FLACTags, error) {
 			return FLACTags{}, fmt.Errorf("truncated FLAC comment")
 		}
 		key, value, ok := strings.Cut(s, "=")
-		if !ok || len(key) > 16 {
+		if !ok || len(key) > 32 {
 			continue
 		}
 		key = strings.ToUpper(key)
@@ -127,6 +132,17 @@ func parseFLACComments(b []byte) (FLACTags, error) {
 			out.Artist = ""
 			if valid {
 				out.Artist = value
+			}
+		case "GENRE":
+			out.Genre = ""
+			if valid {
+				out.Genre = value
+			}
+		case "REPLAYGAIN_TRACK_GAIN":
+			out.TrackGainDB, out.HasGain = 0, false
+			v := strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(value, "dB"), "db"))
+			if g, err := strconv.ParseFloat(v, 64); valid && err == nil && g >= -30 && g <= 20 {
+				out.TrackGainDB, out.HasGain = g, true
 			}
 		case "TRACKNUMBER":
 			out.TrackNumber = 0

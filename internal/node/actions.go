@@ -401,6 +401,51 @@ var Actions = []Action{
 			}
 			return n.SetHistory(in.Enabled, in.Clear, c.DryRun)
 		}),
+	act("ares.play_log", "Record how many seconds a track played (private to this host; feeds listening stats). Skipped while history is off or a private session is on.", sol.EffectWrite,
+		obj([]string{"artist", "track", "seconds"}, map[string]*sol.Schema{"artist": str(), "track": str(), "draft": str(), "seconds": integer()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				Artist, Track, Draft string
+				Seconds              int
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.LogPlay(QueueRef{in.Artist, in.Track, in.Draft}, in.Seconds, c.DryRun)
+		}),
+	act("ares.stats", "Listening stats for a period (week, month, year or all): minutes, top tracks and artists, the listening clock by hour, weekdays, streak, a fingerprint of listening traits, genres from FLAC tags, credited people and library counts. tz_offset_min is minutes east of UTC.", sol.EffectRead,
+		obj(nil, map[string]*sol.Schema{"period": {Type: "string", Enum: []json.RawMessage{json.RawMessage(`"week"`), json.RawMessage(`"month"`), json.RawMessage(`"year"`), json.RawMessage(`"all"`)}}, "tz_offset_min": integer()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				Period      string
+				TzOffsetMin int `json:"tz_offset_min"`
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.Stats(ctx, in.Period, in.TzOffsetMin)
+		}),
+	act("ares.private_session", "Start a private session (nothing is added to history or stats for six hours) or end it.", sol.EffectWrite,
+		obj([]string{"on"}, map[string]*sol.Schema{"on": boolean()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ On bool }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.SetPrivate(in.On, c.DryRun)
+		}),
+	act("ares.playlist_make", "Make and save a private playlist from listening: kind on_repeat (most played, 30 days), forgotten (played often, not in 60 days), discover (unplayed tracks related to your listening) or mix (top tracks plus related ones). Picked tracks are saved to the Library. For a hand-picked playlist, use ares.search or ares.stats and then ares.playlist_save.", sol.EffectWrite,
+		obj([]string{"kind"}, map[string]*sol.Schema{"kind": {Type: "string", Enum: []json.RawMessage{json.RawMessage(`"on_repeat"`), json.RawMessage(`"forgotten"`), json.RawMessage(`"discover"`), json.RawMessage(`"mix"`)}}, "name": str(), "limit": integer()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				Kind, Name string
+				Limit      int
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.MakePlaylist(ctx, in.Kind, in.Name, in.Limit, c.DryRun)
+		}),
 	act("ares.radio", "Build a radio queue from a seed track using only signed catalogs this host already knows (shared credits, the same artist, follows and saves). Never fetches.", sol.EffectRead,
 		obj([]string{"artist", "track"}, map[string]*sol.Schema{"artist": str(), "track": str(), "limit": integer()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
@@ -498,11 +543,12 @@ var Actions = []Action{
 	// Settings.
 	act("ares.config", "Show settings (no keys or secrets).", sol.EffectRead, obj(nil, nil),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Config(), nil }),
-	act("ares.set", "Change settings: mode (listener, creator, index, both), discovery, tor_socks, allow_local, allow_clearnet, cache_mb, max_upload_mb, media_addr, index_addr, keep_played, keep_format (any or lossless), torrent_rpc (loopback Transmission URL), torrent_user, torrent_pass.", sol.EffectWrite,
+	act("ares.set", "Change settings: mode (listener, creator, index, both), discovery, tor_socks, allow_local, allow_clearnet, cache_mb, max_upload_mb, media_addr, index_addr, keep_played, keep_format (any or lossless), torrent_rpc (loopback Transmission URL), torrent_user, torrent_pass, crossfade_s (0-12), gapless, normalize (volume leveling from ReplayGain tags), autoplay (similar tracks when Up next ends).", sol.EffectWrite,
 		obj(nil, map[string]*sol.Schema{"mode": {Type: "string", Enum: []json.RawMessage{json.RawMessage(`"listener"`), json.RawMessage(`"creator"`), json.RawMessage(`"index"`), json.RawMessage(`"both"`)}},
 			"discovery": boolean(), "tor_socks": str(), "allow_local": boolean(), "allow_clearnet": boolean(),
 			"cache_mb": integer(), "max_upload_mb": integer(), "media_addr": str(), "index_addr": str(),
-			"keep_played": boolean(), "keep_format": str(), "torrent_rpc": str(), "torrent_user": str(), "torrent_pass": str()}),
+			"keep_played": boolean(), "keep_format": str(), "torrent_rpc": str(), "torrent_user": str(), "torrent_pass": str(),
+			"crossfade_s": integer(), "gapless": boolean(), "normalize": boolean(), "autoplay": boolean()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in SettingsInput
 			if err := decode(c, &in); err != nil {
@@ -709,6 +755,10 @@ type SettingsInput struct {
 	TorrentRPC    *string `json:"torrent_rpc,omitempty"`
 	TorrentUser   *string `json:"torrent_user,omitempty"`
 	TorrentPass   *string `json:"torrent_pass,omitempty"`
+	CrossfadeS    *int    `json:"crossfade_s,omitempty"`
+	Gapless       *bool   `json:"gapless,omitempty"`
+	Normalize     *bool   `json:"normalize,omitempty"`
+	Autoplay      *bool   `json:"autoplay,omitempty"`
 }
 
 // SetSettings changes settings. Listener changes apply through the listener manager.
@@ -751,6 +801,22 @@ func (n *Node) SetSettings(in SettingsInput) (map[string]any, error) {
 			return nil, sol.Errorf("bad_request", "max_upload_mb is 1 to 512")
 		}
 		c.MaxUploadMB = *in.MaxUploadMB
+	}
+	if in.CrossfadeS != nil {
+		if *in.CrossfadeS < 0 || *in.CrossfadeS > 12 {
+			n.mu.Unlock()
+			return nil, sol.Errorf("bad_request", "crossfade_s is 0 to 12 seconds")
+		}
+		c.CrossfadeS = *in.CrossfadeS
+	}
+	if in.Gapless != nil {
+		c.Gapless = *in.Gapless
+	}
+	if in.Normalize != nil {
+		c.Normalize = *in.Normalize
+	}
+	if in.Autoplay != nil {
+		c.Autoplay = *in.Autoplay
 	}
 	if in.KeepPlayed != nil {
 		c.KeepPlayed = *in.KeepPlayed

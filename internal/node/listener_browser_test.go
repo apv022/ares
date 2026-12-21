@@ -89,7 +89,10 @@ func TestListenerFlowsInBrowser(t *testing.T) {
 	_, harborURL := publish("Glass Harbor", []file{{"harbor-drift.mp3", "Harbor Drift", "Ivo Lent", ""}, {"beep.wav", "Beep", "Mara Quill", ""}})
 
 	listener := openTestNode(t)
-	if _, err := listener.SetSettings(SettingsInput{AllowLocal: &yes}); err != nil {
+	no := false
+	// Autoplay is on by default; the queue steps below expect Up next to stay as they leave it,
+	// and a later step turns autoplay on to check it.
+	if _, err := listener.SetSettings(SettingsInput{AllowLocal: &yes, Autoplay: &no}); err != nil {
 		t.Fatal(err)
 	}
 	for _, link := range []string{emberURL, harborURL} {
@@ -428,7 +431,130 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		}
 		return js("document.getElementById('guide').close(); document.getElementById('settings').close()")
 	})
+	step("listening stats, the clock and a playlist from them", func() error {
+		if err := js("document.getElementById('settings').open && document.getElementById('settings').close(); document.querySelector('[data-tab=library]').click()"); err != nil {
+			return err
+		}
+		if err := wait("document.querySelector('[data-lib=stats]')"); err != nil {
+			return err
+		}
+		if err := click("[data-lib=stats]"); err != nil {
+			return err
+		}
+		if err := wait("!document.getElementById('stats').hidden && document.querySelector('#stats .stats-hero .big') && Number(document.querySelector('#stats .stats-hero .big').textContent.replace(/[^0-9.]/g, '')) > 0"); err != nil {
+			return fmt.Errorf("%v: %s", err, str("document.getElementById('stats').textContent.slice(0, 400)"))
+		}
+		if err := wait("[...document.querySelectorAll('#stats .rank .t1')].length > 0 && document.querySelectorAll('#stats .bars.hours i').length === 24 && document.querySelector('#stats .bars.hours i.peak') && document.querySelectorAll('#stats .trait').length >= 4"); err != nil {
+			return fmt.Errorf("%v: %s", err, str("document.getElementById('stats').textContent.slice(0, 600)"))
+		}
+		if err := js("[...document.querySelectorAll('#stats button')].find(b => b.textContent === 'On repeat').click()"); err != nil {
+			return err
+		}
+		if err := wait("document.getElementById('toast').textContent.startsWith('Saved “On repeat”')"); err != nil {
+			return fmt.Errorf("%v: toast %q", err, str("document.getElementById('toast').textContent"))
+		}
+		for _, pl := range listener.Playlists() {
+			if pl.Name == "On repeat" && len(pl.Tracks) > 0 {
+				return nil
+			}
+		}
+		return fmt.Errorf("On repeat playlist not saved")
+	})
+	step("playback settings, private session and autoplay", func() error {
+		if err := click("#open-settings-top"); err != nil {
+			return err
+		}
+		if err := wait("document.getElementById('settings').open && !document.getElementById('s-autoplay').checked && document.getElementById('s-gapless').checked && document.getElementById('s-normalize').checked"); err != nil {
+			return err
+		}
+		if err := js("{ const r = document.getElementById('s-cf'); r.value = '3'; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')) }"); err != nil {
+			return err
+		}
+		if err := wait("document.getElementById('s-cf-out').textContent === '3 s'"); err != nil {
+			return err
+		}
+		if err := click("#s-private"); err != nil {
+			return err
+		}
+		if err := wait("document.getElementById('s-private-note').textContent.startsWith('On until')"); err != nil {
+			return err
+		}
+		if listener.Listening()["private_until"] == nil {
+			return fmt.Errorf("private session not on the host")
+		}
+		if err := click("#s-private"); err != nil {
+			return err
+		}
+		if err := click("#s-autoplay"); err != nil {
+			return err
+		}
+		if err := wait("!document.getElementById('s-private').checked && document.getElementById('s-autoplay').checked"); err != nil {
+			return err
+		}
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			c := listener.Config()
+			if c.CrossfadeS == 3 && c.Autoplay && listener.Listening()["private_until"] == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("settings not saved: %+v", c)
+			}
+		}
+		if err := js("document.getElementById('settings').close()"); err != nil {
+			return err
+		}
+		// Play the last track of a search with nothing queued: autoplay fills Up next with radio.
+		if err := search("Harbor Drift"); err != nil {
+			return err
+		}
+		if err := js("document.querySelector('#results .trow-main').click()"); err != nil {
+			return err
+		}
+		if err := wait("document.getElementById('now-title').textContent === 'Harbor Drift' && Number(document.getElementById('queue-count').textContent || 0) > 0"); err != nil {
+			return fmt.Errorf("%v: queue %q", err, str("document.getElementById('queue-count').textContent"))
+		}
+		// With a 3 s crossfade the next track starts, fading in, before Harbor Drift (10 s) ends.
+		if err := js("document.getElementById('audio').currentTime = 5.5"); err != nil {
+			return err
+		}
+		if err := wait("document.getElementById('now-title').textContent !== 'Harbor Drift' && document.getElementById('audio').volume < 0.95"); err != nil {
+			return fmt.Errorf("crossfade: %v (volume %s)", err, str("String(document.getElementById('audio').volume)"))
+		}
+		if err := click("#open-settings-top"); err != nil {
+			return err
+		}
+		if err := js("{ const r = document.getElementById('s-cf'); r.value = '0'; r.dispatchEvent(new Event('change')) }"); err != nil {
+			return err
+		}
+		if err := wait("document.getElementById('s-cf-out').textContent === 'Off'"); err != nil {
+			return err
+		}
+		if err := js("document.getElementById('settings').close()"); err != nil {
+			return err
+		}
+		_, err := listener.SetSettings(SettingsInput{Autoplay: &no})
+		return err
+	})
 	step("swipe left on the mini player skips", func() error {
+		// Make sure something is queued after whatever the steps above left playing.
+		if err := js("document.querySelector('[data-tab=library]').click()"); err != nil {
+			return err
+		}
+		if err := wait("document.querySelector('[data-lib=saved]')"); err != nil {
+			return err
+		}
+		if err := click("[data-lib=saved]"); err != nil {
+			return err
+		}
+		if err := wait("[...document.querySelectorAll('#library-list button')].some(b => b.textContent === 'Queue all')"); err != nil {
+			return err
+		}
+		if err := js("[...document.querySelectorAll('#library-list button')].find(b => b.textContent === 'Queue all').click()"); err != nil {
+			return err
+		}
+		if err := wait("Number(document.getElementById('queue-count').textContent || 0) > 0"); err != nil {
+			return err
+		}
 		before := title()
 		var r struct{ X, Y, W float64 }
 		if err := p.Eval(ctx, "(() => { const b = document.getElementById('p-left').getBoundingClientRect(); return {x: b.x, y: b.y + b.height / 2, w: b.width}; })()", &r); err != nil {

@@ -260,12 +260,13 @@
   const audio = $('audio');
   const P = { current: null, queue: [], played: [], shuffle: false, unshuffled: null, repeat: 'off', speed: 1,
     started: false, logged: false, from: '', auto: true, suggest: false, candidates: [], recent: [],
-    sleep: null, historyEnabled: true, restoring: false };
+    sleep: null, historyEnabled: true, restoring: false, privateUntil: null };
   let pendingSeek = 0;
 
   function pushPlayed(e) { if (!e) return; P.played.push(e); if (P.played.length > 100) P.played.shift(); }
   function shuffleArray(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
   function load(e, autoplay, position = 0) {
+    flushListen(P.current);
     P.current = e; P.started = false; P.logged = false;
     pendingSeek = position;
     audio.loop = P.repeat === 'one';
@@ -274,6 +275,8 @@
     if ('preservesPitch' in audio) audio.preservesPitch = true;
     $('player').hidden = false;
     renderNow(); renderQueues(); markPlaying(); mediaMeta(); refreshLyrics(); saveSoon();
+    loadGain(e);
+    if (!P.restoring) maybeAutoplay();
     if (P.suggest) { P.recent.push(tkey(e.artist, e.track)); if (P.recent.length > 50) P.recent.shift(); }
     if (!autoplay) return Promise.resolve();
     const selected = e;
@@ -394,6 +397,103 @@
     $('np-sleep').classList.toggle('on', !!s);
   }
 
+
+  // ---------- Listening log, autoplay, crossfade, gapless and leveling ----------
+  const cfg = () => (state && state.config) || {};
+  const isPrivate = () => !!(P.privateUntil && P.privateUntil > Date.now());
+  // Seconds actually heard, counted from wall time while playing (not from seeks).
+  let listenMs = 0, listenAt = 0;
+  function countListen() {
+    const now = performance.now();
+    if (listenAt && !audio.paused) listenMs += Math.min(now - listenAt, 1500) * (audio.playbackRate || 1);
+    listenAt = audio.paused ? 0 : now;
+  }
+  function flushListen(e, keepalive) {
+    countListen();
+    const secs = Math.round(listenMs / 1000);
+    listenMs = 0;
+    if (!e || secs < 1 || !P.historyEnabled || isPrivate()) return;
+    const body = JSON.stringify(Object.assign(refOf(e), { seconds: Math.min(secs, 21600) }));
+    fetch('/api/action/ares.play_log', { method: 'POST', credentials: 'same-origin', keepalive: !!keepalive,
+      headers: { 'X-Ares': '1', 'Content-Type': 'application/json' }, body }).catch(() => {});
+  }
+  window.addEventListener('pagehide', () => flushListen(P.current, true));
+
+  let autoplayFor = '';
+  async function maybeAutoplay() {
+    const e = P.current;
+    if (!e || !cfg().autoplay || P.suggest || P.queue.length || P.repeat !== 'off' || !P.auto || e.draftHash) return;
+    const k = tkey(e.artist, e.track);
+    if (autoplayFor === k) return;
+    autoplayFor = k;
+    try {
+      const r = await act('ares.radio', { artist: e.artist, track: e.track, limit: 15 });
+      if (P.current !== e || P.queue.length) return;
+      const recent = new Set([k, ...P.played.slice(-30).map(x => tkey(x.artist, x.track))]);
+      const add = (r.tracks || []).filter(v => v.available && !recent.has(tkey(v.artist, v.track))).slice(0, 10)
+        .map(v => Object.assign(entryFromView(v), { reason: 'Autoplay' }));
+      if (!add.length) return;
+      P.queue.push(...add); if (P.unshuffled) P.unshuffled.push(...add);
+      renderQueues(); saveSoon();
+    } catch (_) { /* radio needs catalog metadata; nothing to add */ }
+  }
+
+  const gainCache = new Map();
+  let curGain = null, fadeMul = 1;
+  function applyVolume() {
+    const g = cfg().normalize && curGain != null ? Math.min(1, Math.max(0.05, Math.pow(10, curGain / 20))) : 1;
+    audio.volume = Math.max(0, Math.min(1, g * fadeMul));
+  }
+  async function loadGain(e) {
+    curGain = null; applyVolume();
+    if (!cfg().normalize || !e) return;
+    const k = tkey(e.artist, e.track);
+    if (!gainCache.has(k)) {
+      let g = null;
+      try { const r = await act('ares.lyrics', refOf(e)); if (typeof r.gain_db === 'number') g = r.gain_db; } catch (_) {}
+      gainCache.set(k, g);
+    }
+    if (P.current === e) { curGain = gainCache.get(k); applyVolume(); }
+  }
+
+  // Crossfade: the outgoing track keeps playing on a second element while it fades out.
+  const fadeEl = new Audio(); fadeEl.preload = 'auto';
+  let fading = false;
+  function crossfadeCheck() {
+    const cf = Number(cfg().crossfade_s) || 0;
+    if (!cf || fading || audio.paused || !P.auto || P.repeat === 'one' || (P.sleep && P.sleep.mode === 'track')) return;
+    const d = audio.duration, c = audio.currentTime;
+    if (!isFinite(d) || d < cf * 2 + 2 || d - c > cf) return;
+    if (!P.queue.length && P.repeat !== 'all' && !suggestedTrack()) return;
+    fading = true;
+    const startVol = audio.volume;
+    fadeEl.src = (audio.currentSrc || audio.src).split('#')[0] + '#t=' + c.toFixed(2);
+    fadeEl.playbackRate = audio.playbackRate; fadeEl.volume = startVol;
+    fadeEl.play().catch(() => {});
+    fadeMul = 0;
+    if (!next()) { fadeEl.pause(); fadeEl.removeAttribute('src'); fadeMul = 1; applyVolume(); fading = false; return; }
+    const t0 = performance.now(), dur = cf * 1000;
+    const iv = setInterval(() => {
+      const k = Math.min(1, (performance.now() - t0) / dur);
+      fadeEl.volume = Math.max(0, startVol * (1 - k)); fadeMul = k; applyVolume();
+      if (k >= 1) { clearInterval(iv); fadeEl.pause(); fadeEl.removeAttribute('src'); fadeEl.load(); fading = false; }
+    }, 100);
+  }
+  // Gapless: ask the host to get the next track ready ~20 s before this one ends. The preload
+  // request is marked so the host doesn't treat it as a play (nothing is kept for it).
+  const preloadEl = new Audio(); preloadEl.preload = 'auto'; preloadEl.muted = true;
+  let preloadedFor = '';
+  function gaplessCheck() {
+    if (!cfg().gapless || !P.queue.length) return;
+    const d = audio.duration, c = audio.currentTime;
+    if (!isFinite(d) || d - c > 20) return;
+    const src = srcOf(P.queue[0]);
+    if (preloadedFor === src) return;
+    preloadedFor = src;
+    preloadEl.src = src + (src.includes('?') ? '&' : '?') + 'preload=1';
+    preloadEl.load();
+  }
+
   audio.addEventListener('ended', () => {
     if (P.sleep && P.sleep.mode === 'track') { setSleep(0); toast('Sleep timer: stopped at the end of the track'); return; }
     if (P.current && P.auto) { if (!next()) { audio.currentTime = 0; saveSoon(); } } else saveSoon();
@@ -404,8 +504,8 @@
     audio.playbackRate = P.speed;
     tick();
   });
-  audio.addEventListener('play', () => { renderPlaying(); positionState(); });
-  audio.addEventListener('pause', () => { renderPlaying(); saveSoon(); });
+  audio.addEventListener('play', () => { renderPlaying(); positionState(); listenAt = performance.now(); });
+  audio.addEventListener('pause', () => { renderPlaying(); saveSoon(); countListen(); listenAt = 0; });
   audio.addEventListener('ratechange', positionState);
   audio.addEventListener('error', async () => {
     if (!P.current || !audio.getAttribute('src')) return;
@@ -424,8 +524,9 @@
     $('mini-bar').style.width = d ? (100 * c / d) + '%' : '0';
     if (!P.logged && P.started && P.current && c >= Math.min(30, (d || 60) / 2)) {
       P.logged = true;
-      if (P.historyEnabled) act('ares.history_add', refOf(P.current)).catch(() => {});
+      if (P.historyEnabled && !isPrivate()) act('ares.history_add', refOf(P.current)).catch(() => {});
     }
+    countListen(); crossfadeCheck(); gaplessCheck();
     if (!audio.paused && Date.now() - lastSave > 10000) saveSoon();
     syncLyrics(c);
   }
@@ -454,6 +555,7 @@
   async function restoreSession() {
     const l = await act('ares.listening');
     P.historyEnabled = !!l.history_enabled;
+    P.privateUntil = l.private_until ? Date.parse(l.private_until) : null;
     const s = l.session || {};
     P.restoring = true;
     try {
@@ -873,6 +975,18 @@
     const [hist, follows, lists] = await Promise.all([act('ares.history', { limit: 12 }), act('ares.follows'), act('ares.playlists')]);
     await loadLibraryData();
     const box = $('home-shelves'); box.replaceChildren();
+    try {
+      const st = await act('ares.stats', { period: 'month', tz_offset_min: tzOffset() });
+      if (st.plays || st.minutes) {
+        const b = el('button', 'home-stats'); b.type = 'button'; b.id = 'home-stats';
+        const t = el('div', 'txt');
+        const top = st.top_tracks[0];
+        t.append(el('div', 't1', 'Your listening, last 30 days'), el('div', 't2', [top ? 'Top track: ' + top.title : '', st.listening_oclock ? 'most at ' + st.listening_oclock : ''].filter(Boolean).join(' · ')));
+        b.append(el('div', 'big', num(st.minutes) + ' min'), t);
+        b.addEventListener('click', () => { libTab = 'stats'; for (const x of $('library-tabs').children) x.setAttribute('aria-pressed', String(x.dataset.lib === 'stats')); show('library'); });
+        box.append(b);
+      }
+    } catch (_) { /* stats are optional on Home */ }
     const recent = (hist.tracks || []).filter(v => v.available).map(entryFromView);
     if (recent.length) box.append(shelf('Listen again', recent.map(e => card(e, { from: 'Listen again' }))));
     const liked = savedTracks.filter(it => it.liked && it.available).sort((a, b) => (b.liked_at || '').localeCompare(a.liked_at || '')).map(entryFromLib);
@@ -1278,6 +1392,8 @@
     const box = $('library-list'), pl = $('library-playlists'), note = $('library-note');
     box.replaceChildren(); pl.replaceChildren(); note.textContent = '';
     $('get-music').hidden = libTab !== 'downloads';
+    $('stats').hidden = libTab !== 'stats';
+    if (libTab === 'stats') { $('library-controls').hidden = true; $('library-export').hidden = true; renderStats(); return; }
     if (libTab === 'downloads') refreshGetMusic(); else stopFetchPoll();
     const listTab = ['saved', 'liked', 'downloads'].includes(libTab);
     $('library-controls').hidden = !listTab && libTab !== 'albums';
@@ -1369,6 +1485,118 @@
     }
     if (libTab === 'playlists') renderPlaylists();
   }
+
+  // ---------- Stats: your listening ----------
+  let statsPeriod = 'month', statsSerial = 0;
+  const tzOffset = () => -new Date().getTimezoneOffset();
+  const num = (v) => Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 1 });
+  function section(title, sub) { const s = el('section'); s.append(el('h2', null, title)); if (sub) s.append(el('p', 'sub', sub)); return s; }
+  async function renderStats() {
+    const box = $('stats');
+    const serial = ++statsSerial;
+    const head = el('div', 'chips periods'); head.setAttribute('role', 'group'); head.setAttribute('aria-label', 'Period');
+    for (const [k, label] of [['week', 'Last 7 days'], ['month', 'Last 30 days'], ['year', 'Last year'], ['all', 'All time']]) {
+      const b = el('button', null, label); b.type = 'button'; b.dataset.period = k; b.setAttribute('aria-pressed', String(k === statsPeriod));
+      b.addEventListener('click', () => { statsPeriod = k; renderStats(); });
+      head.append(b);
+    }
+    let s;
+    try { s = await act('ares.stats', { period: statsPeriod, tz_offset_min: tzOffset() }); } catch (e) { box.replaceChildren(head, el('p', 'hint', e.message)); return; }
+    if (serial !== statsSerial) return;
+    const parts = [head];
+    if (s.private_until) parts.push(el('p', 'private-banner', 'Private session until ' + new Date(s.private_until).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + '. Nothing you play now is counted.'));
+    const hero = el('div', 'stats-hero');
+    hero.append(el('div', 'big', num(s.minutes)), el('div', 'unit', 'minutes listened'));
+    if (s.headline) hero.append(el('div', 'headline', s.headline));
+    if (s.note) hero.append(el('p', 'hint', s.note));
+    parts.push(hero);
+    const grid = el('div', 'stat-grid');
+    for (const [n, l] of [[s.plays, 'plays'], [s.tracks_played, 'tracks'], [s.artists_played, 'artists'], [s.days_listened, 'days listened'], [s.streak_days, 'day streak']]) {
+      const c = el('div', 'cell'); c.append(el('div', 'n', num(n)), el('div', 'l', l)); grid.append(c);
+    }
+    parts.push(grid);
+    if (s.top_tracks.length) {
+      const sec = section('Top tracks', 'By plays: a listen counts after 30 seconds or half the track.');
+      s.top_tracks.forEach((v, i) => {
+        const r = el('div', 'rank'); r.append(el('span', 'num', String(i + 1)));
+        const e = entryFromView(v);
+        r.append(trackRow(e, { from: 'Top tracks', sub: (v.name || '') + ' · ' + v.plays + (v.plays === 1 ? ' play' : ' plays') + ' · ' + num(v.minutes) + ' min' }));
+        sec.append(r);
+      });
+      const entries = s.top_tracks.filter(v => v.available).map(entryFromView);
+      const acts = el('div', 'row-actions'); acts.append(...collectionButtons('all', entries, 'Top tracks')); sec.append(acts);
+      parts.push(sec);
+    }
+    if (s.top_artists.length) {
+      const sec = section('Top artists');
+      s.top_artists.forEach((a, i) => {
+        const r = el('div', 'rank'); r.append(el('span', 'num', String(i + 1)));
+        const it = el('div', 'item'); const txt = el('div', 'txt');
+        txt.append(el('div', 't1', a.name || 'Unknown artist'), el('div', 't2', a.plays + (a.plays === 1 ? ' play' : ' plays') + ' · ' + num(a.minutes) + ' min' + (a.local ? ' · imported files' : '')));
+        it.append(artBox(a.local ? '' : artURL(a.artist, a.artwork), 'sm'), txt);
+        if (!a.local) it.append(button('Open', 'ghost small', () => openArtist(a.artist)));
+        r.append(it); sec.append(r);
+      });
+      parts.push(sec);
+    }
+    const clock = s.clock || [];
+    const max = Math.max(...clock, 0);
+    const csec = section('Listening o’clock', max ? 'You listen most at ' + s.listening_oclock + '.' : 'Play something to see when you listen most.');
+    const bars = el('div', 'bars hours'); bars.setAttribute('role', 'img');
+    bars.setAttribute('aria-label', 'Minutes listened by hour of the day' + (max ? ', most at ' + s.listening_oclock : ''));
+    clock.forEach((m, h) => { const i = el('i'); i.style.height = (max ? Math.max(2, 100 * m / max) : 2) + '%'; if (h === s.peak_hour) i.className = 'peak'; i.title = h + ':00 · ' + num(m) + ' min'; bars.append(i); });
+    const hl = el('div', 'bar-labels hours'); for (const t of ['12 AM', '6 AM', '12 PM', '6 PM']) hl.append(el('span', null, t));
+    csec.append(bars, hl);
+    const wk = s.weekdays || [];
+    const wmax = Math.max(...wk, 0);
+    if (wmax) {
+      const days = el('div', 'bars days'); days.setAttribute('role', 'img'); days.setAttribute('aria-label', 'Minutes listened by weekday');
+      const names = [...Array(7)].map((_, d) => new Date(2024, 0, 7 + d).toLocaleDateString(undefined, { weekday: 'short' }));
+      wk.forEach((m, d) => { const i = el('i'); i.style.height = Math.max(2, 100 * m / wmax) + '%'; i.title = names[d] + ' · ' + num(m) + ' min'; days.append(i); });
+      const dl = el('div', 'bar-labels days'); for (const n of names) dl.append(el('span', null, n));
+      csec.append(el('p', 'sub', 'By day of the week'), days, dl);
+    }
+    if (s.clock_since) csec.append(el('p', 'hint', 'The clock covers plays since ' + new Date(s.clock_since).toLocaleDateString() + '.'));
+    parts.push(csec);
+    if (s.traits.length) {
+      const sec = section('Your music fingerprint', 'Worked out on this host from what you played. Ares catalogs carry no genre or mood, so it uses plays, times, formats, follows and credits.');
+      for (const t of s.traits) {
+        const d = el('div', 'trait'); const row = el('div', 'row');
+        row.append(el('span', null, t.label), el('span', null, Math.round(t.value * 100) + '%'));
+        const m = el('div', 'meter'); m.setAttribute('role', 'meter'); m.setAttribute('aria-label', t.label); m.setAttribute('aria-valuemin', '0'); m.setAttribute('aria-valuemax', '100'); m.setAttribute('aria-valuenow', String(Math.round(t.value * 100)));
+        const i = el('i'); i.style.width = Math.round(t.value * 100) + '%'; m.append(i);
+        d.append(row, m, el('div', 'note', t.note)); sec.append(d);
+      }
+      if (s.genres.length) {
+        sec.append(el('p', 'sub', 'Genres, from the GENRE tags in FLAC files on this host'));
+        const c = el('div', 'chips static'); for (const g of s.genres) c.append(el('span', null, g.name + ' ' + Math.round(g.share * 100) + '%')); sec.append(c);
+      }
+      if (s.credits.length) {
+        sec.append(el('p', 'sub', 'People credited on what you play'));
+        const c = el('div', 'chips static'); for (const p of s.credits) c.append(el('span', null, p.name + (p.role ? ' (' + p.role + ')' : ''))); sec.append(c);
+      }
+      parts.push(sec);
+    }
+    const msec = section('Make a playlist', 'Saved privately on this host. Tracks it picks are saved to your Library. Your agent can do the same through Sol.');
+    const acts = el('div', 'row-actions');
+    for (const [kind, label] of [['on_repeat', 'On repeat'], ['mix', 'Your mix'], ['discover', 'Discover'], ['forgotten', 'Forgotten favourites']]) {
+      acts.append(button(label, 'tinted small', async () => {
+        const r = await act('ares.playlist_make', { kind });
+        toast('Saved “' + r.playlist.name + '” with ' + r.playlist.tracks.length + (r.playlist.tracks.length === 1 ? ' track' : ' tracks'));
+        await loadLibrary();
+      }));
+    }
+    msec.append(acts); parts.push(msec);
+    const c = s.counts || {};
+    const lib = el('div', 'stat-grid');
+    for (const [n, l] of [[c.followed, 'following'], [c.saved, 'saved'], [c.liked, 'liked'], [c.kept, 'kept'], [c.imported, 'imported'], [c.playlists, 'playlists'], [c.plays_all_time, 'plays, all time']]) {
+      const cell = el('div', 'cell'); cell.append(el('div', 'n', num(n)), el('div', 'l', l)); lib.append(cell);
+    }
+    const lsec = section('Your library'); lsec.append(lib); parts.push(lsec);
+    parts.push(el('p', 'hint', 'Stats stay on this host. Turning off listening history erases them, and a private session pauses them.'));
+    box.replaceChildren(...parts);
+  }
+
   function renderPlaylists() {
     const box = $('library-playlists');
     box.replaceChildren();
@@ -1660,6 +1888,11 @@
     const c = state.config;
     for (const b of $('mode').children) b.setAttribute('aria-pressed', String(b.dataset.mode === c.mode));
     $('s-discovery').checked = c.discovery;
+    $('s-cf').value = c.crossfade_s || 0; $('s-cf-out').textContent = c.crossfade_s ? c.crossfade_s + ' s' : 'Off';
+    $('s-gapless').checked = c.gapless; $('s-normalize').checked = c.normalize; $('s-autoplay').checked = c.autoplay;
+    $('s-private').checked = isPrivate();
+    $('s-private-note').textContent = isPrivate() ? 'On until ' + new Date(P.privateUntil).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + '. Nothing you play is added to history or stats.' : 'For six hours, nothing you play is added to history or stats.';
+    applyVolume();
     $('s-keep').checked = c.keep_played;
     for (const b of $('s-format').children) b.setAttribute('aria-pressed', String(b.dataset.format === (c.keep_format || 'any')));
     $('s-trpc').value = c.torrent_rpc || ''; $('s-tuser').value = c.torrent_user || '';
@@ -1710,6 +1943,17 @@
   $('s-index-add').addEventListener('submit', guard(async (e) => { e.preventDefault(); const u = $('s-index-url').value.trim(); if (!u) return; await act('ares.index_add', { url: u }); $('s-index-url').value = ''; loadSettings(); }));
   $('s-index-none').addEventListener('click', guard(async () => { await act('ares.index_remove', { url: 'all' }); loadSettings(); }));
   $('s-index-defaults').addEventListener('click', guard(async () => { await act('ares.index_defaults'); loadSettings(); }));
+  $('s-cf').addEventListener('input', () => { const v = Number($('s-cf').value); $('s-cf-out').textContent = v ? v + ' s' : 'Off'; });
+  $('s-cf').addEventListener('change', guard(async () => { await act('ares.set', { crossfade_s: Number($('s-cf').value) }); await loadSettings(); }));
+  for (const [id, key] of [['s-gapless', 'gapless'], ['s-normalize', 'normalize'], ['s-autoplay', 'autoplay']]) {
+    $(id).addEventListener('change', guard(async (e) => { await act('ares.set', { [key]: e.target.checked }); await loadSettings(); if (key === 'normalize' && P.current) loadGain(P.current); }));
+  }
+  $('s-private').addEventListener('change', guard(async (e) => {
+    const r = await act('ares.private_session', { on: e.target.checked });
+    P.privateUntil = r.until ? Date.parse(r.until) : null;
+    toast(r.private ? 'Private session on for six hours' : 'Private session off');
+    await loadSettings();
+  }));
   $('s-keep').addEventListener('change', guard(async (e) => { await act('ares.set', { keep_played: e.target.checked }); await loadSettings(); }));
   $('s-format').addEventListener('click', guard(async (e) => { const b = e.target.closest('button'); if (!b) return; await act('ares.set', { keep_format: b.dataset.format }); await loadSettings(); }));
   $('s-torrent-save').addEventListener('click', guard(async () => {

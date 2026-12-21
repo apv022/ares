@@ -63,12 +63,17 @@ type Config struct {
 	// only the local CLI can set them.
 	SearchSource string `json:"search_source,omitempty"`
 	SearchKey    string `json:"search_key,omitempty"`
+	// Playback preferences, shared by every device that opens this host.
+	CrossfadeS int  `json:"crossfade_s"`
+	Gapless    bool `json:"gapless"`
+	Normalize  bool `json:"normalize"`
+	Autoplay   bool `json:"autoplay"`
 }
 
 func defaultConfig() Config {
 	return Config{Mode: ModeListener, MediaAddr: "127.0.0.1:8791", IndexAddr: "127.0.0.1:8792", Discovery: true,
 		TorSOCKS: "socks5h://127.0.0.1:9050", CacheMB: 512, MaxUploadMB: 200,
-		KeepPlayed: true, KeepFormat: KeepAny}
+		KeepPlayed: true, KeepFormat: KeepAny, Gapless: true, Normalize: true, Autoplay: true}
 }
 
 func (c Config) creator() bool { return c.Mode == ModeCreator || c.Mode == ModeBoth }

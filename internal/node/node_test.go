@@ -187,6 +187,7 @@ func openTestNode(t *testing.T) *Node {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(n.WaitBackground) // runs before the temp dir is removed
 	return n
 }
 

@@ -170,11 +170,15 @@ func (n *Node) Listening() map[string]any {
 		v := n.resolveLocked(s.Current.Artist, s.Current.Track, s.Current.Draft)
 		cur = &v
 	}
-	return map[string]any{
+	out := map[string]any{
 		"session": map[string]any{"current": cur, "queue": resolve(s.Queue), "played": resolve(s.Played),
 			"position_ms": s.PositionMS, "shuffle": s.Shuffle, "repeat": s.Repeat, "speed": s.Speed},
 		"history_enabled": !h.Off,
 	}
+	if u := n.privateUntil(); !u.IsZero() {
+		out["private_until"] = u
+	}
+	return out
 }
 
 func (n *Node) loadHistory() listeningState {
@@ -194,6 +198,9 @@ func (n *Node) AddHistory(ref QueueRef, dry bool) (map[string]any, error) {
 	h := n.loadHistory()
 	if h.Off {
 		return map[string]any{"recorded": false, "reason": "listening history is off"}, nil
+	}
+	if !n.privateUntil().IsZero() {
+		return map[string]any{"recorded": false, "reason": "private session"}, nil
 	}
 	kept := h.Entries[:0]
 	for _, e := range h.Entries {
@@ -219,6 +226,11 @@ func (n *Node) SetHistory(enabled, clear, dry bool) (map[string]any, error) {
 	h.Off = !enabled
 	if clear || !enabled {
 		h.Entries = nil
+	}
+	if !dry && (clear || !enabled) {
+		if err := n.clearPlaysLocked(); err != nil {
+			return nil, err
+		}
 	}
 	if !dry {
 		if err := store.SaveJSON(n.path("history.json"), h); err != nil {
@@ -483,9 +495,38 @@ func (n *Node) Lyrics(ctx context.Context, artist, track, draft string) (map[str
 	if !ref.valid() {
 		return nil, sol.Errorf("bad_request", "invalid track reference")
 	}
-	unavailable := func(reason string) map[string]any {
-		return map[string]any{"available": false, "reason": reason}
+	tags, local, why := n.flacTagsReason(ctx, ref)
+	out := map[string]any{"available": false}
+	if tags.HasGain {
+		// ReplayGain from the same verified file, for volume leveling.
+		out["gain_db"] = tags.TrackGainDB
 	}
+	if why != "" {
+		out["reason"] = why
+		return out, nil
+	}
+	if tags.Lyrics == "" {
+		out["reason"] = "The artist did not embed lyrics in this track."
+		return out, nil
+	}
+	out["available"] = true
+	out["source"] = map[bool]string{true: "Embedded in the imported file (unverified)", false: "Embedded by the artist in the signed audio file"}[local]
+	out["text"] = tags.Lyrics
+	if lines := parseLRC(tags.Lyrics); len(lines) > 0 {
+		out["synced"] = lines
+	}
+	return out, nil
+}
+
+// flacTagsFor reads the tags of a track's FLAC file when a verified copy (or an imported
+// file) is on this host.
+func (n *Node) flacTagsFor(ctx context.Context, ref QueueRef) (media.FLACTags, bool, bool) {
+	tags, local, why := n.flacTagsReason(ctx, ref)
+	return tags, local, why == ""
+}
+
+func (n *Node) flacTagsReason(ctx context.Context, ref QueueRef) (media.FLACTags, bool, string) {
+	artist, track := ref.Artist, ref.Track
 	n.mu.Lock()
 	var m record.Media
 	own := false
@@ -511,10 +552,10 @@ func (n *Node) Lyrics(ctx context.Context, artist, track, draft string) (map[str
 		}
 	}
 	if m.Hash == "" {
-		return unavailable("This track is not in a catalog this host knows."), nil
+		return media.FLACTags{}, local, "This track is not in a catalog this host knows."
 	}
 	if m.Type != "audio/flac" {
-		return unavailable("No lyrics supplied. Ares catalogs have no lyrics field yet; Ares reads lyrics only from FLAC files."), nil
+		return media.FLACTags{}, local, "No lyrics supplied. Ares catalogs have no lyrics field yet; Ares reads lyrics only from FLAC files."
 	}
 	var (
 		f   io.ReadCloser
@@ -532,27 +573,23 @@ func (n *Node) Lyrics(ctx context.Context, artist, track, draft string) (map[str
 		f = kf
 	} else {
 		if n.isBad(m.Hash) || !n.cacheHasMedia(m) {
-			return unavailable("Download on host to read lyrics embedded in the artist's signed file."), nil
+			return media.FLACTags{}, local, "Download on host to read lyrics embedded in the artist's signed file."
 		}
 		f, _, err = n.cache.Open(ctx, m.Hash)
 	}
 	if err != nil {
-		return unavailable("The audio file is not on this host."), nil
+		return media.FLACTags{}, local, "The audio file is not on this host."
 	}
 	defer f.Close()
 	head, err := io.ReadAll(io.LimitReader(f, 256<<10))
 	if err != nil {
-		return unavailable("The audio file could not be read."), nil
+		return media.FLACTags{}, local, "The audio file could not be read."
 	}
 	tags, err := media.ReadFLACTags(bytes.NewReader(head))
-	if err != nil || tags.Lyrics == "" {
-		return unavailable("The artist did not embed lyrics in this track."), nil
+	if err != nil {
+		return media.FLACTags{}, local, "The artist did not embed lyrics in this track."
 	}
-	out := map[string]any{"available": true, "source": map[bool]string{true: "Embedded in the imported file (unverified)", false: "Embedded by the artist in the signed audio file"}[local], "text": tags.Lyrics}
-	if lines := parseLRC(tags.Lyrics); len(lines) > 0 {
-		out["synced"] = lines
-	}
-	return out, nil
+	return tags, local, ""
 }
 
 // parseLRC reads [mm:ss.xx] timed lines. It returns nil unless most lines are timed.

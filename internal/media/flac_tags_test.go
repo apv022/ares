@@ -96,3 +96,34 @@ func TestWithFLACCommentsKeepsAudio(t *testing.T) {
 		t.Fatal("accepted non-FLAC")
 	}
 }
+
+func TestReadFLACGenreAndGain(t *testing.T) {
+	src, err := os.ReadFile("../../fixtures/audio/low-tide.flac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		entries []string
+		genre   string
+		gain    float64
+		has     bool
+	}{
+		{[]string{"GENRE=Ambient", "REPLAYGAIN_TRACK_GAIN=-7.25 dB"}, "Ambient", -7.25, true},
+		{[]string{"replaygain_track_gain=+1.50 dB"}, "", 1.5, true},
+		{[]string{"REPLAYGAIN_TRACK_GAIN=loud"}, "", 0, false},
+		{[]string{"REPLAYGAIN_TRACK_GAIN=-90 dB"}, "", 0, false},
+		{[]string{"GENRE=A", "GENRE=B"}, "", 0, false},
+	} {
+		b, err := WithFLACComments(src, c.entries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tags, err := ReadFLACTags(bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tags.Genre != c.genre || tags.HasGain != c.has || tags.TrackGainDB != c.gain {
+			t.Fatalf("%v: got %+v", c.entries, tags)
+		}
+	}
+}

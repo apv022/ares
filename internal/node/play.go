@@ -73,7 +73,8 @@ func (n *Node) ServePlay(w http.ResponseWriter, r *http.Request, artist, track s
 	n.serveMedia(w, r, v, t.Media)
 	// Keep after serving, so the copy comes from the download the player just verified (or is
 	// still running) instead of a second transfer.
-	if r.Method == http.MethodGet && artist != n.ArtistID() && n.keptPath(t.Media.Hash) == "" {
+	// A gapless preload (?preload=1) only warms the next track; it isn't a play.
+	if r.Method == http.MethodGet && r.URL.Query().Get("preload") == "" && artist != n.ArtistID() && n.keptPath(t.Media.Hash) == "" {
 		n.maybeKeep(artist, track)
 	}
 }

@@ -212,7 +212,9 @@ func (n *Node) maybeKeep(artist, track string) {
 	if !c.KeepPlayed || artist == n.ArtistID() {
 		return
 	}
+	n.bg.Add(1)
 	go func() {
+		defer n.bg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
 		if _, err := n.Keep(ctx, artist, track, false); err != nil && !errors.Is(err, errSkipped) {
@@ -222,6 +224,9 @@ func (n *Node) maybeKeep(artist, track string) {
 }
 
 var errSkipped = errors.New("skipped")
+
+// WaitBackground waits for background keeps to finish.
+func (n *Node) WaitBackground() { n.bg.Wait() }
 
 // Keep saves a verified copy of a published track in the library folder and the track in the
 // Library. explicit is a listener's own request (Download), which ignores the automatic switch

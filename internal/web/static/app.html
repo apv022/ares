@@ -116,6 +116,7 @@
       <button type="button" data-lib="artists" aria-pressed="false">Artists</button>
       <button type="button" data-lib="downloads" aria-pressed="false">Downloads</button>
       <button type="button" data-lib="history" aria-pressed="false">History</button>
+      <button type="button" data-lib="stats" aria-pressed="false">Stats</button>
     </div>
     <div class="row-actions lib-controls" id="library-controls">
       <label class="lib-find"><span class="sr-only">Find saved music</span><input id="library-filter" type="search" placeholder="Find in Library"></label>
@@ -145,6 +146,7 @@
       <div class="row-actions"><button class="plain" id="import-incoming" type="button">Import the incoming folder</button><button class="plain" id="open-guide" type="button">Set up a downloader</button></div>
       <p class="hint mono" id="incoming-path"></p>
     </div>
+    <div id="stats" class="stats" hidden></div>
     <div id="library-list" class="tracks"></div>
     <div id="library-playlists"></div>
     <button id="library-export" type="button" class="plain">Export library labels (JSON)</button>
@@ -310,6 +312,16 @@
     <div id="s-indexes"></div>
     <form id="s-index-add" class="openlink"><input id="s-index-url" placeholder="Add an index by its onion link" autocomplete="off" aria-label="Index link"><button class="tinted">Add</button></form>
     <div class="row-actions"><button class="plain" id="s-index-none">Remove all indexes</button><button class="plain" id="s-index-defaults">Restore defaults</button></div>
+    <h3>Playback</h3>
+    <label class="range-row">Crossfade <output id="s-cf-out" for="s-cf">Off</output><input id="s-cf" type="range" min="0" max="12" step="1" aria-label="Crossfade seconds"></label>
+    <label class="switch"><input type="checkbox" role="switch" id="s-gapless"> Gapless playback</label>
+    <p class="hint">Gets the next track ready on the host before the current one ends, so it starts without a wait.</p>
+    <label class="switch"><input type="checkbox" role="switch" id="s-normalize"> Volume leveling</label>
+    <p class="hint">Evens out loudness with the ReplayGain tag in FLAC files that have one. Other tracks play as they are.</p>
+    <label class="switch"><input type="checkbox" role="switch" id="s-autoplay"> Autoplay similar tracks</label>
+    <p class="hint">When Up next runs out, Ares adds related tracks from catalogs on this host.</p>
+    <label class="switch"><input type="checkbox" role="switch" id="s-private"> Private session</label>
+    <p class="hint" id="s-private-note">For six hours, nothing you play is added to history or stats.</p>
     <h3>Library and downloads</h3>
     <label class="switch"><input type="checkbox" role="switch" id="s-keep"> Keep what you play</label>
     <p class="hint">Each track you play is saved into your library folder on this host, checked against the artist’s signature and sorted as Artist / Album / Track. It keeps playing when the artist is offline.</p>
