@@ -233,6 +233,10 @@ def device(sol, drive):
     if trace.exists():
         raise RuntimeError("Ordinary search contacted external service")
     control("More ways to find music")
+    # The extras sit under the results; bring them on screen.
+    for _ in range(3):
+        shell("input", "swipe", "540", "1800", "540", "600", "300")
+        time.sleep(0.5)
     control("Search YouTube Music directly")
     control("Fixture Singer", False)
     capture("songs")

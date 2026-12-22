@@ -35,8 +35,8 @@ javac --release 8 -classpath "$jar" -d "$temp/class" "$src"/java/io/solarae/ares
 "$tools/d8" --lib "$jar" --min-api 23 --output "$temp/dex" "$temp"/class/io/solarae/ares/*.class
 rm -f "$temp"/lib/*/*.h
 (cd "$temp/dex"; zip -q "$temp/packed.apk" classes.dex)
-(cd "$temp"; zip -q -0 packed.apk lib/{arm64-v8a,x86_64}/libares.so)
-# The interpreter's libraries compress well; Android unpacks them at install (extractNativeLibs).
+# Native libraries compress well, and Android unpacks them at install (extractNativeLibs).
+(cd "$temp"; zip -q -9 packed.apk lib/{arm64-v8a,x86_64}/libares.so)
 (cd "$temp"; shopt -s nullglob; py=(lib/*/libpython3.13.so lib/*/lib*_python.so lib/*/libpylaunch.so); (( ${#py[@]} )) && zip -q -9 packed.apk "${py[@]}" || true)
 mkdir -p "$(dirname "$out")"
 "$tools/zipalign" -P 16 -f 4 "$temp/packed.apk" "$out"
