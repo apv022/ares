@@ -117,7 +117,7 @@ def control(label, tap=True):
         bounds = wait("accessible " + label, find, 12 if label == "Seek.*" else 60)
     except RuntimeError:
         # Never record other apps or the Sol approval dialog.
-        if "io.solarae.ares/.MainActivity" in shell("dumpsys", "window").split("mCurrentFocus=")[-1].splitlines()[0]:
+        if "io.solarae.ares/.MainActivity" in shell("dumpsys", "activity", "top"):
             capture("failed-control")
         raise
     print(label, bounds, flush=True)
@@ -310,9 +310,29 @@ def device(sol, drive):
     shell("am", "start", "-W", "-n", activity)
     control("Search music field")
     shell("input", "keyevent", "KEYCODE_ENTER")
-    control("Top result", False)
-    control("Harbor", False)
+    # Mobile hides the desktop Top result card. Verify the first actual
+    # track button, independently of the title in the input and mini-player.
+    def first_track():
+        shell("uiautomator", "dump", "/data/local/tmp/first.xml")
+        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/first.xml"))
+        for node in tree.iter("node"):
+            label = node.get("text", "") + " " + node.get("content-desc", "")
+            if re.search("Play .* by ", label, re.I):
+                if not re.search("Play Harbor by ", label, re.I):
+                    raise RuntimeError("Wrong first track")
+                return node.get("bounds")
+    time.sleep(1)
     capture("local-first")
+    bounds = wait("first mobile track is Harbor", first_track, 20)
+    rows = json.loads(sol("do", "ares.search", "--args", '{"query":"Harbor"}', "--json"))
+    first = rows["library"][0]
+    if first["title"] != "Harbor" or not first.get("local_file") or not first["available"]:
+        raise RuntimeError("SolDrive result did not rank first")
+    shell("cmd", "media_session", "dispatch", "pause")
+    playback(2, title="Harbor")
+    x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
+    shell("input", "tap", str((x+r)//2), str((y+b)//2))
+    playback(3, title="Harbor")
     if trace.read_text().splitlines() != ["search", "audio"]:
         raise RuntimeError("Ordinary library replay contacted external service")
     print("PASS one host-only query, one authorized audio request, local replay")
