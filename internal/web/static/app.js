@@ -288,7 +288,7 @@
   function shuffleArray(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
   // An index song finds and saves its audio (yt-dlp on the host) the first time it plays.
   // Lookups run one at a time; the next song in Up next is looked up while this one plays.
-  let resolveChain = Promise.resolve(), loadSerial = 0;
+  let resolveChain = Promise.resolve(), loadSerial = 0, failStreak = 0, lastFailure = '';
   function resolveEntry(e) {
     if (!e || !e.pending) return Promise.resolve(e);
     if (e.resolving) return e.resolving;
@@ -338,8 +338,21 @@
             if (s) s.miss = m[1];
             if (lastSearch && !$('search').hidden) renderResults();
           }
-          toast(err.message, true);
-          if (!next()) { P.current = null; renderNow(); }
+          // A song that can't be found or saved says why. Ares moves on to the next one,
+          // but stops once songs keep failing (two for the same reason, or three in a row),
+          // so a blocked connection never turns into an endless "Finding…".
+          const reason = (err.message || 'Something went wrong.').replace(/\s+/g, ' ').trim();
+          failStreak++;
+          const same = reason === lastFailure; lastFailure = reason;
+          e.failed = reason;
+          if (!P.queue.length || failStreak >= 3 || (failStreak >= 2 && same)) {
+            renderNow(); renderQueues();
+            $('now-sub').textContent = 'Couldn’t play: ' + reason;
+            toast((failStreak > 1 ? 'Stopped: ' + failStreak + ' songs in a row wouldn’t play. ' : 'Couldn’t play ' + e.title + '. ') + reason, true);
+            return;
+          }
+          toast('Skipped ' + e.title + '. ' + reason, true);
+          next();
         });
     }
     flushListen(P.current);
@@ -455,6 +468,7 @@
   }
   function togglePlay() {
     if (!P.current) { if (P.queue.length) next(); return; }
+    if (P.current.pending) { failStreak = 0; load(P.current, true); return; }
     if (audio.paused) audio.play().then(() => { P.started = true; }).catch(e => toast(e.message, true)); else audio.pause();
   }
 
@@ -686,6 +700,7 @@
     audio.playbackRate = P.speed;
     tick();
   });
+  audio.addEventListener('playing', () => { failStreak = 0; lastFailure = ''; if (P.current) delete P.current.failed; });
   audio.addEventListener('play', () => { renderPlaying(); positionState(); listenAt = performance.now(); });
   audio.addEventListener('pause', () => { renderPlaying(); saveSoon(); countListen(); listenAt = 0; });
   audio.addEventListener('ratechange', positionState);
@@ -1446,8 +1461,8 @@
     document.body.append(a); a.click(); a.remove();
   }
   function songRow(e, list, i, from) {
-    const sub = e.miss ? 'Not matched on YouTube: ' + e.miss : [e.yt ? 'YouTube Music' : 'Song', e.name, e.durationMs ? fmt(e.durationMs / 1000) : ''].filter(Boolean).join(' · ');
-    return resultRow({ art: entryArt(e, 'sm'), title: e.title, sub, key: tkey(e.artist, e.track), label: 'Play ' + e.title + ' by ' + e.name,
+    const sub = e.miss ? 'Not matched on YouTube: ' + e.miss : [e.yt ? '' : 'Song', e.name, e.durationMs ? fmt(e.durationMs / 1000) : ''].filter(Boolean).join(' · ');
+    const row = resultRow({ art: entryArt(e, 'sm'), title: e.title, sub, key: tkey(e.artist, e.track), label: 'Play ' + e.title + ' by ' + e.name,
       like: likable(e) ? likeButton(e) : null,
       onTap: () => playCollection(list.slice(i), from || 'Search'),
       menu: () => [
@@ -1458,6 +1473,8 @@
         videoOf(e) ? { label: 'Open in YouTube', icon: 'i-play', fn: () => openYouTube(videoOf(e)) } : null,
         ...(e.pending ? [] : trackMenuItems(e).filter(x => x && !['Play next', 'Add to queue', 'Go to artist'].includes(x.label))),
       ] });
+    if (e.yt) row.dataset.source = 'yt';
+    return row;
   }
   function artistTile(a) {
     if (a.yt) {
@@ -1555,7 +1572,11 @@
     };
     if (searchFilter === 'all') {
       // Top result: an artist whose name is the query, else the first song.
-      const topArtist = artists.find(a => nameLike(q, a.name)) || (artists[0] && !songs.length ? artists[0] : null);
+      // YouTube Music ranks its own artists well: its first one wins when the query starts
+      // its name ("xxx" finds XXXTENTACION rather than an artist called XXX).
+      const squash = (x) => fold(x).replace(/[^\p{L}\p{N}]+/gu, '');
+      const firstYT = ytArtists.length && squash(q) && squash(ytArtists[0].name).startsWith(squash(q)) ? ytArtists[0] : null;
+      const topArtist = firstYT || artists.find(a => nameLike(q, a.name)) || (artists[0] && !songs.length ? artists[0] : null);
       const tc = el('section', 'top-result'); tc.append(el('h2', null, 'Top result'));
       const inner = el('div', 'top-card');
       if (topArtist) {
@@ -1589,11 +1610,11 @@
       songs.forEach((e, i) => box.append(songRow(e, songs, i)));
     } else if (searchFilter === 'artists') {
       if (!artists.length && !peerArtists.length) box.append(el('p', 'empty-note', 'No artists match.'));
-      for (const a of artists) box.append(resultRow({ art: idxArt(a.name, 'sm round'), title: a.name, sub: ['Artist', a.country, a.disambiguation].filter(Boolean).join(' · '), onTap: () => openIndexArtist(a.id) }));
+      for (const a of artists) box.append(resultRow({ art: idxArt(a.name, 'sm round', ytImg(a.thumb)), title: a.name, sub: ['Artist', a.country, a.disambiguation].filter(Boolean).join(' · '), onTap: () => a.yt ? openYTArtist(a.id) : openIndexArtist(a.id) }));
       for (const h of peerArtists) box.append(resultRow({ art: artBox(artURL(h.artist, h.artwork), 'sm round'), title: h.name, sub: 'Artist · On Ares', onTap: () => openArtist(h.artist) }));
     } else if (searchFilter === 'albums') {
       if (!albums.length) box.append(el('p', 'empty-note', 'No albums match.'));
-      for (const a of albums) box.append(resultRow({ art: idxArt(a.title, 'sm', coverURL(a.id)), title: a.title, sub: [a.type || 'Album', a.artist, a.year].filter(Boolean).join(' · '), onTap: () => openIndexAlbum(a.id) }));
+      for (const a of albums) box.append(resultRow({ art: idxArt(a.title, 'sm', a.yt ? ytImg(a.thumb) : coverURL(a.id)), title: a.title, sub: [a.type || 'Album', a.artist, a.year].filter(Boolean).join(' · '), onTap: () => a.yt ? openYTAlbum(a.id) : openIndexAlbum(a.id) }));
     }
     if (r.loading) box.append(el('p', 'hint center', 'Looking up more…'));
   }

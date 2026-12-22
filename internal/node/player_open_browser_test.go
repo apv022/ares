@@ -49,8 +49,8 @@ func TestOpeningFullPlayerKeepsPosition(t *testing.T) {
 	}
 	check(`document.querySelector('#bottom-nav [data-tab=search]')`)
 	_ = p.Eval(ctx, `document.querySelector('#bottom-nav [data-tab=search]').click();document.querySelector('#q').value='Low Tide';document.querySelector('#search-form').requestSubmit()`, nil)
-	check(`[...document.querySelectorAll('#results .trow.result .t2')].filter(x=>x.textContent.startsWith('YouTube Music')).length===2`)
-	_ = p.Eval(ctx, `[...document.querySelectorAll('#results .trow.result')].find(r=>r.querySelector('.t2').textContent.startsWith('YouTube Music')).querySelector('.trow-main').click()`, nil)
+	check(`document.querySelectorAll('#results .trow.result[data-source=yt]').length===2`)
+	_ = p.Eval(ctx, `document.querySelector('#results .trow.result[data-source=yt] .trow-main').click()`, nil)
 	check(`!document.querySelector('#audio').paused && document.querySelector('#audio').currentTime>0.3`)
 	// Find where the full player's seek bar sits, then tap the mini player at that height
 	// (and in the middle, where the bug landed) when the two overlap.

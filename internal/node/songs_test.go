@@ -33,6 +33,8 @@ case "$last" in
  'https://music.youtube.com/search?q=Low+Tide#songs')
    echo '{"entries":[{"id":"abcdefghijk","title":"Low Tide","artist":"Ares fixture"},{"id":"abcdefghijk","title":"Duplicate"},{"id":"abcdefghijL","title":"Low Tide","artist":"Second fixture"},{"id":"../../etc","title":"Bad"}]}' ;;
  'https://music.youtube.com/search?q=timeout#songs') exec sleep 10 ;;
+ 'https://music.youtube.com/search?q=Blocked#songs')
+   echo '{"entries":[{"id":"blockedAAAA","title":"First Blocked","artist":"Ares fixture"},{"id":"blockedBBBB","title":"Second Blocked","artist":"Ares fixture"},{"id":"blockedCCCC","title":"Third Blocked","artist":"Ares fixture"}]}' ;;
  'https://music.youtube.com/watch?v=abcdefghijk')
    cp "%s" 'Low Tide.flac'
    cp "%s" 'Low Tide.jpg'
@@ -146,14 +148,14 @@ func TestSongsInBrowser(t *testing.T) {
 	}
 	check(`document.querySelector('#bottom-nav [data-tab=search]')`)
 	run(`window.tap=s=>document.querySelector(s).click();tap('#bottom-nav [data-tab=search]');document.querySelector('#q').value='Low Tide';document.querySelector('#search-form').requestSubmit()`)
-	check(`[...document.querySelectorAll('#results .trow.result .t2')].filter(x=>x.textContent.startsWith('YouTube Music')).length===2 && !document.querySelector('#results input[type=checkbox]')`)
+	check(`document.querySelectorAll('#results .trow.result[data-source=yt]').length===2 && !document.querySelector('#results input[type=checkbox]')`)
 	check(`document.documentElement.scrollWidth<=innerWidth`)
 	if path := os.Getenv("ARES_SONGS_SCREENSHOT"); path != "" {
 		if err := p.Screenshot(ctx, path); err != nil {
 			t.Fatal(err)
 		}
 	}
-	run(`[...document.querySelectorAll('#results .trow.result')].find(r=>r.querySelector('.t2').textContent.startsWith('YouTube Music')).querySelector('.trow-main').click()`)
+	run(`document.querySelector('#results .trow.result[data-source=yt] .trow-main').click()`)
 	check(`document.querySelector('#player-bar img, .mini img, #mini img') || true`)
 	check(`!document.querySelector('#audio').paused && document.querySelector('#audio').currentTime>0 && document.querySelector('#audio').src.includes('/api/owned/')`)
 	run(`document.querySelector('#audio').currentTime=2`)
@@ -208,4 +210,54 @@ func TestYTErrorIsShortAndPlain(t *testing.T) {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}
+}
+
+// A song YouTube won't give up ends in a plain reason: Ares skips it, and stops once the
+// next one fails the same way, instead of searching forever.
+func TestFailingSongsStopWithAReason(t *testing.T) {
+	exe := browsertest.Executable()
+	if exe == "" || testing.Short() {
+		t.Skip("set ARES_CHROMIUM")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	n := songsFixture(t)
+	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Listener: true, Token: "test"}))
+	defer srv.Close()
+	b, err := browsertest.Launch(ctx, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	p, err := b.NewPage(ctx, 360, 732, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.Go(ctx, srv.URL+"/login?token=test"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(q string) {
+		t.Helper()
+		if err := p.WaitFor(ctx, q, 20*time.Second); err != nil {
+			t.Fatal(err, p.Errors)
+		}
+	}
+	check(`document.querySelector('#bottom-nav [data-tab=search]')`)
+	if err := p.Eval(ctx, `document.querySelector('#bottom-nav [data-tab=search]').click();document.querySelector('#q').value='Blocked';document.querySelector('#search-form').requestSubmit()`, nil); err != nil {
+		t.Fatal(err)
+	}
+	check(`document.querySelectorAll('#results .trow.result[data-source=yt]').length===3`)
+	if err := p.Eval(ctx, `document.querySelector('#results .trow.result[data-source=yt] .trow-main').click()`, nil); err != nil {
+		t.Fatal(err)
+	}
+	check(`/^Couldn’t play: ./.test(document.querySelector('#now-sub').textContent) && document.querySelector('#now-title, .now-title').textContent.includes('Second Blocked')`)
+	var sub string
+	_ = p.Eval(ctx, `document.querySelector('#now-sub').textContent`, &sub)
+	time.Sleep(1500 * time.Millisecond)
+	var still string
+	_ = p.Eval(ctx, `document.querySelector('#now-title, .now-title').textContent + ' | ' + document.querySelector('#now-sub').textContent`, &still)
+	if !strings.Contains(still, "Second Blocked") || strings.Contains(still, "Finding") {
+		t.Fatalf("player moved on or kept searching: %q (was %q)", still, sub)
+	}
+	t.Logf("player says: %s", sub)
 }

@@ -70,11 +70,11 @@ func TestRealScreens(t *testing.T) {
 	// The artist page: the top result for his name.
 	search("xxxtentacion", "2b-search-again")
 	run(`(document.querySelector('.top-card button.primary')||{click(){}}).click()`)
-	if ok("artist page", `location.hash.startsWith('#idx-artist/') && document.querySelector('.artist-hero h1')`, 60*time.Second) {
+	if ok("artist page", `/^#(yt|idx)-artist\//.test(location.hash) && document.querySelector('.artist-hero h1')`, 60*time.Second) {
 		ok("artist albums", `document.querySelectorAll('#artist .card-tile').length>0`, 30*time.Second)
 		shot("4-artist")
 		run(`(document.querySelector('#artist .card-tile .tile-main')||{click(){}}).click()`)
-		if ok("album page", `location.hash.startsWith('#idx-album/') && document.querySelectorAll('#artist .trow').length>0`, 60*time.Second) {
+		if ok("album page", `/^#(yt|idx)-album\//.test(location.hash) && document.querySelectorAll('#artist .trow').length>0`, 60*time.Second) {
 			shot("5-album")
 		}
 	}
@@ -93,6 +93,10 @@ func TestRealScreens(t *testing.T) {
 		_ = p.Eval(ctx, `[...document.querySelectorAll('.toast,#toast,[role=status],[role=alert]')].map(x=>x.textContent).join(' | ')`, &why)
 		t.Logf("PLAYBACK FAILED: %s", why)
 		shot("6-playback-failed")
+		// A failed song must end in a plain reason, not an endless "Finding…".
+		if ok("failure says why", `/Couldn’t play/.test(document.querySelector('#now-sub').textContent)`, 90*time.Second) {
+			shot("6b-playback-stopped-with-reason")
+		}
 	}
 }
 

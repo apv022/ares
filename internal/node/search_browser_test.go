@@ -160,7 +160,7 @@ func TestIndexSearchPlayAndPagesInBrowser(t *testing.T) {
 			// An artist the index doesn't know still gets songs, straight from YouTube Music,
 			// and tapping one saves and plays it.
 			run(`document.querySelector('#q').value='drake';document.querySelector('#search-form').requestSubmit()`)
-			check(`!document.querySelector('#results').dataset.loading && [...document.querySelectorAll('#results .trow.result')].some(r=>r.querySelector('.t1').textContent==='Hotline Bling' && r.querySelector('.t2').textContent.startsWith('YouTube Music'))`)
+			check(`!document.querySelector('#results').dataset.loading && [...document.querySelectorAll('#results .trow.result')].some(r=>r.querySelector('.t1').textContent==='Hotline Bling' && r.dataset.source==='yt')`)
 			shot("youtube")
 			// A heart on a song that isn't saved yet saves it and likes that one copy.
 			run(`[...document.querySelectorAll('#results .trow.result')].find(r=>r.querySelector('.t1').textContent==='Gods Plan').querySelector('.like').click()`)
