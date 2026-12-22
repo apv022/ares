@@ -206,6 +206,12 @@ func TestOffloadInBrowser(t *testing.T) {
 	run(`document.getElementById('settings').showModal(); document.getElementById('s-offload').click()`)
 	check(`document.querySelectorAll('#off-devices .choice').length===2`)
 	check(`document.querySelector('#off-devices .choice').getAttribute('aria-pressed')==='true' && document.querySelectorAll('#off-devices .choice')[1].disabled && /Phones don/.test(document.querySelectorAll('#off-devices .choice')[1].textContent)`)
+	if dir := os.Getenv("ARES_SHOTS"); dir != "" {
+		_ = p.Screenshot(ctx, filepath.Join(dir, "offload-pick.png"))
+	}
 	run(`document.getElementById('off-start').click()`)
 	check(`/Offloaded 1 of 2 songs, 0 MB freed|Offloaded 1 of 2 songs/.test(document.getElementById('off-state').textContent) && /It changed since you asked/.test(document.getElementById('off-kept').textContent) && document.getElementById('off-cancel').hidden`)
+	if dir := os.Getenv("ARES_SHOTS"); dir != "" {
+		_ = p.Screenshot(ctx, filepath.Join(dir, "offload-done.png"))
+	}
 }

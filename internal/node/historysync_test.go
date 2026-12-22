@@ -394,4 +394,16 @@ func TestWhereYourMusicLivesInBrowser(t *testing.T) {
 	check(`/shared through/.test(document.querySelector('#s-sync-note').textContent)`)
 	// Without Sol on this computer there is no Anchor to play from, and Settings says so.
 	check(`document.querySelector('#s-home-anchor').disabled && !document.querySelector('#s-home-note').hidden`)
+	// ARES_SHOTS=dir saves the screen, phone-sized and desktop-sized, for review.
+	if dir := os.Getenv("ARES_SHOTS"); dir != "" {
+		time.Sleep(500 * time.Millisecond)
+		_ = p.Screenshot(ctx, filepath.Join(dir, "settings-phone.png"))
+		d, err := b.NewPage(ctx, 1280, 860, false)
+		if err == nil && d.Go(ctx, srv.URL+"/login?token=test") == nil {
+			_ = d.WaitFor(ctx, `document.querySelectorAll('#s-sync .dev').length===3`, 10*time.Second)
+			_ = d.Eval(ctx, `document.getElementById('settings').showModal()`, nil)
+			time.Sleep(500 * time.Millisecond)
+			_ = d.Screenshot(ctx, filepath.Join(dir, "settings-desktop.png"))
+		}
+	}
 }

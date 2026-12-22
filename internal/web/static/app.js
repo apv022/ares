@@ -266,7 +266,7 @@
     const n = ids.length || savedTracks.filter(t => t.local_file && !t.elsewhere).length;
     $('off-what').textContent = ids.length === 1 ? title : n + (n === 1 ? ' song' : ' songs') + (ids.length ? '' : ' (everything saved on this device)');
     $('off-pick').hidden = false; $('off-progress').hidden = true;
-    $('off-start').disabled = true; $('off-start').textContent = ids.length === 1 ? 'Offload this song' : 'Offload ' + n + ' songs';
+    $('off-start').disabled = true; $('off-start').textContent = ids.length === 1 ? 'Offload this song' : 'Offload ' + n + (n === 1 ? ' song' : ' songs');
     const list = $('off-devices'); list.replaceChildren(el('p', 'hint', 'Asking your devices…'));
     $('offload').showModal();
     let t;
@@ -3105,7 +3105,8 @@
       $('s-sync-note').textContent = st.reason || 'This device keeps its library to itself.';
       if (st.fix_folder) { $('s-share-lib').hidden = false; }
     } else {
-      $('s-sync-note').textContent = 'Likes, playlists, history and what you were playing are shared through ' + (st.folder || 'Sol Drive') + '.' + (st.last_sync ? ' Checked ' + ago(st.last_sync) + '.' : '');
+      const where = st.folder ? (st.folder.includes('Sol Drive') ? st.folder.slice(st.folder.indexOf('Sol Drive')) : st.folder.split('/').slice(-2).join('/')) : 'Sol Drive';
+      $('s-sync-note').textContent = 'Likes, playlists, history and what you were playing are shared through ' + where + '.' + (st.last_sync ? ' Checked ' + ago(st.last_sync) + '.' : '');
     }
     $('s-offload').hidden = !(st.shared && state.in_sol && !onAnchor && !native && !(st.anchor && st.anchor.this_is_anchor));
     for (const d of st.devices || []) {

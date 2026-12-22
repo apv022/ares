@@ -739,7 +739,7 @@ dialog.np.moving::backdrop { background: transparent; }
 .s-group h3 { margin-top: 0; }
 .s-group h4 { margin: 18px 0 6px; font-size: .95rem; }
 .choices { display: grid; gap: 10px; }
-.choice { display: grid; gap: 4px; text-align: left; padding: 14px 16px; border-radius: 14px; border: 1px solid rgba(235,235,245,.16); background: var(--surface); color: inherit; font: inherit; min-height: 64px; cursor: pointer; }
+.choice { display: grid; gap: 4px; text-align: left; white-space: normal; justify-content: stretch; justify-items: start; align-content: center; padding: 14px 16px; border-radius: 14px; border: 1px solid rgba(235,235,245,.16); background: var(--surface); color: inherit; font: inherit; min-height: 64px; cursor: pointer; }
 .choice .c1 { font-weight: 700; font-size: 1.05rem; }
 .choice .c2 { color: var(--label-2); line-height: 1.35; }
 .choice .c3 { font-size: .85rem; color: var(--tint); }
