@@ -297,6 +297,51 @@ var Actions = []Action{
 			}
 			return n.searchSongs(ctx, in.Query)
 		}),
+	act("ares.yt_search", "Search YouTube Music for songs, albums and artists.", sol.EffectRead,
+		obj([]string{"query"}, map[string]*sol.Schema{"query": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Query string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can request an external search.")
+			}
+			q := strings.TrimSpace(in.Query)
+			if q == "" || len([]rune(q)) > maxQueryLen {
+				return nil, sol.Errorf("bad_request", "Enter a song, album or artist.")
+			}
+			return n.YTSearch(ctx, q), nil
+		}),
+	act("ares.yt_album", "Open a YouTube Music album: its details and tracks.", sol.EffectRead,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can request an external search.")
+			}
+			p, err := n.YTAlbumOffered(ctx, in.ID)
+			if err != nil {
+				return nil, sol.Errorf("unavailable", err.Error())
+			}
+			return p, nil
+		}),
+	act("ares.yt_artist", "Open a YouTube Music artist: top songs, albums and singles.", sol.EffectRead,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can request an external search.")
+			}
+			p, err := n.YTArtistOffered(ctx, in.ID)
+			if err != nil {
+				return nil, sol.Errorf("unavailable", err.Error())
+			}
+			return p, nil
+		}),
 	act("ares.song_radio", "List songs YouTube Music plays after a song (its radio), to keep playing.", sol.EffectRead,
 		obj(nil, map[string]*sol.Schema{"video": str(), "title": str(), "artist": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct{ Video, Title, Artist string }

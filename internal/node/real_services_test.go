@@ -17,8 +17,42 @@ func TestRealServices(t *testing.T) {
 	t.Setenv("SOL_FILES", t.TempDir())
 	n := openTestNode(t)
 	n.bundled = os.Getenv("ARES_YTDLP")
+	n.ytmURL = "" // the real YouTube Music API
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
+	// YouTube Music's own API, read the way ytmusicapi does.
+	if songs, err := n.YTMSearchSongs(ctx, "xxxtentacion"); err != nil || len(songs) == 0 {
+		t.Errorf("YTM songs: %d, %v", len(songs), err)
+	} else {
+		for i, s := range songs[:min(6, len(songs))] {
+			t.Logf("YTM song %d: %+v", i, s)
+		}
+		if r, err := n.YTMRadio(ctx, songs[0].ID); err != nil || len(r) < 5 {
+			t.Errorf("YTM radio: %d, %v", len(r), err)
+		} else {
+			t.Logf("YTM radio after %q: %+v | %+v | %+v", songs[0].Title, r[0], r[1], r[2])
+		}
+	}
+	if albums, err := n.YTMSearchAlbums(ctx, "xxxtentacion"); err != nil || len(albums) == 0 {
+		t.Errorf("YTM albums: %d, %v", len(albums), err)
+	} else {
+		t.Logf("YTM albums: %+v", albums[:min(4, len(albums))])
+		if page, err := n.YTMAlbum(ctx, albums[0].ID); err != nil || len(page.Songs) == 0 {
+			t.Errorf("YTM album page: %v", err)
+		} else {
+			t.Logf("YTM album %+v: %d songs, first %+v", page.Album, len(page.Songs), page.Songs[0])
+		}
+	}
+	if artists, err := n.YTMSearchArtists(ctx, "xxx"); err != nil || len(artists) == 0 {
+		t.Errorf("YTM artists: %d, %v", len(artists), err)
+	} else {
+		t.Logf("YTM artists for xxx: %+v", artists[:min(4, len(artists))])
+		if page, err := n.YTMArtist(ctx, artists[0].ID); err != nil || len(page.Songs) == 0 {
+			t.Errorf("YTM artist page: %v", err)
+		} else {
+			t.Logf("YTM artist %+v: %d songs, %d albums, first album %+v", page.Artist, len(page.Songs), len(page.Albums), page.Albums)
+		}
+	}
 	for _, q := range []string{"Drake", "xxx", "xxxtentacon", "hope", "help", "hope xxxtentacion", "Hallelujah", "Hoppipolla", "radiohed"} {
 		songs, err := n.searchSongs(ctx, q)
 		if err != nil {

@@ -191,6 +191,27 @@ func (p Policy) GetUA(ctx context.Context, c *http.Client, u string, max int64, 
 	return readBounded(resp, max)
 }
 
+// PostHeaders is Post with extra request headers, for public APIs that expect them.
+func (p Policy) PostHeaders(ctx context.Context, c *http.Client, u string, body []byte, max int64, headers map[string]string) ([]byte, error) {
+	if err := p.Check(u); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(string(body)))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return readBounded(resp, max)
+}
+
 // Post sends body to u under p and returns at most max bytes of the answer.
 func (p Policy) Post(ctx context.Context, c *http.Client, u string, body []byte, max int64) ([]byte, error) {
 	if err := p.Check(u); err != nil {

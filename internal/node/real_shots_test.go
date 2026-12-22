@@ -22,6 +22,7 @@ func TestRealScreens(t *testing.T) {
 	t.Setenv("SOL_FILES", t.TempDir())
 	n := openTestNode(t)
 	n.bundled = os.Getenv("ARES_YTDLP")
+	n.ytmURL = "" // the real YouTube Music API
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Listener: true, Token: "test"}))

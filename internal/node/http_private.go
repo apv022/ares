@@ -43,7 +43,7 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 			return
 		}
 		name := strings.TrimPrefix(r.URL.Path, "/api/action/")
-		if (operatorAcquisition(name) || name == "ares.songs" || name == "ares.song_radio" || name == "ares.song_save" || name == "ares.index_play") && opt.Sol && sol.CallerOf(r).IsAgent() {
+		if (operatorAcquisition(name) || name == "ares.songs" || name == "ares.yt_search" || name == "ares.yt_album" || name == "ares.yt_artist" || name == "ares.song_radio" || name == "ares.song_save" || name == "ares.index_play") && opt.Sol && sol.CallerOf(r).IsAgent() {
 			writeErr(w, sol.Errorf("forbidden", "only your human node operator can acquire media"))
 			return
 		}
@@ -216,6 +216,7 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 		n.ServePlay(w, r, a, t)
 	})
 	mux.HandleFunc("/api/cover/", n.serveAlbumCover)
+	mux.HandleFunc("/api/ytimg", n.serveYTThumb)
 	mux.HandleFunc("/api/share.zip", func(w http.ResponseWriter, r *http.Request) {
 		if opt.Listener || opt.Sol && sol.CallerOf(r).IsAgent() {
 			writeErr(w, sol.Errorf("forbidden", "export the share page from your own Studio"))

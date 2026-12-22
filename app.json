@@ -422,6 +422,54 @@
       "effect": "read"
     },
     {
+      "name": "ares.yt_search",
+      "description": "Search YouTube Music for songs, albums and artists.",
+      "input": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.yt_album",
+      "description": "Open a YouTube Music album: its details and tracks.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.yt_artist",
+      "description": "Open a YouTube Music artist: top songs, albums and singles.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
       "name": "ares.song_radio",
       "description": "List songs YouTube Music plays after a song (its radio), to keep playing.",
       "input": {

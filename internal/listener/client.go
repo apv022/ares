@@ -22,7 +22,7 @@ const Path = "/listener/v1"
 // AllowedPath is checked independently at both ends. Reject operator
 // uploads before streaming a body to a host which will close the stream.
 func AllowedPath(p string) bool {
-	return !(strings.HasPrefix(p, "/api/") && p != "/api/state" && !strings.HasPrefix(p, "/api/action/") && !strings.HasPrefix(p, "/api/play/") && !strings.HasPrefix(p, "/api/owned/") && !strings.HasPrefix(p, "/api/art/") && !strings.HasPrefix(p, "/api/cover/"))
+	return !(strings.HasPrefix(p, "/api/") && p != "/api/state" && !strings.HasPrefix(p, "/api/action/") && !strings.HasPrefix(p, "/api/play/") && !strings.HasPrefix(p, "/api/owned/") && !strings.HasPrefix(p, "/api/art/") && !strings.HasPrefix(p, "/api/cover/") && p != "/api/ytimg")
 }
 
 // Connect verifies the selected device speaks the listener protocol before

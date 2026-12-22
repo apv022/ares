@@ -187,7 +187,8 @@ func openTestNode(t *testing.T) *Node {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(n.WaitBackground) // runs before the temp dir is removed
+	t.Cleanup(n.WaitBackground)      // runs before the temp dir is removed
+	n.ytmURL = "http://127.0.0.1:9/" // no YouTube Music API in tests: search falls back to the yt-dlp fixture
 	return n
 }
 

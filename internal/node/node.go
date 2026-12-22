@@ -77,9 +77,11 @@ type Node struct {
 	index     *Index
 	fetching  map[string]chan struct{}
 	// bg counts background keeps, so tests and shutdown can wait for them.
-	bg        sync.WaitGroup
-	libOnce   sync.Once
-	syncOnce  sync.Once
+	bg       sync.WaitGroup
+	libOnce  sync.Once
+	syncOnce sync.Once
+	// ytmURL replaces YouTube Music's API address (tests point it at a fake or nowhere).
+	ytmURL    string
 	sync      *librarySync
 	lib       *libraryFolder
 	torrents  *torrentState

@@ -309,7 +309,7 @@
       await loadLibraryData();
       const item = lib.get(tkey(ref.artist, ref.track));
       if (!item) throw new Error('Saved, but not in the Library yet. Try again.');
-      return Object.assign(entryFromLib(item), { idx: e.idx, yt: e.yt, artistId: e.artistId, albumId: e.albumId, auto: e.auto, reason: e.reason });
+      return Object.assign(entryFromLib(item), { idx: e.idx, yt: e.yt, thumb: e.thumb, ytArtist: e.ytArtist, ytAlbum: e.ytAlbum, artistId: e.artistId, albumId: e.albumId, auto: e.auto, reason: e.reason });
     });
     e.resolving.catch(() => { e.resolving = null; });
     return e.resolving;
@@ -1200,6 +1200,8 @@
     if (tab.startsWith('artist/')) await openArtist(tab.slice(7), true);
     else if (tab.startsWith('idx-artist/')) await openIndexArtist(tab.slice(11), true);
     else if (tab.startsWith('idx-album/')) await openIndexAlbum(tab.slice(10), true);
+    else if (tab.startsWith('yt-artist/')) await openYTArtist(tab.slice(10), true);
+    else if (tab.startsWith('yt-album/')) await openYTAlbum(tab.slice(9), true);
     else show(['home', 'search', 'following', 'library', 'studio'].includes(tab) ? tab : 'home', true);
   }));
   function show(tab, keepHash) {
@@ -1365,7 +1367,11 @@
     const local = act('ares.index_search', { query: q }).then(keep).then((r) => { if (!lastSearch.live) { lastSearch.index = r; renderResults(); } }).catch(() => {});
     // YouTube Music through yt-dlp runs every time, so a quiet or unreachable index never
     // leaves the page empty. Songs that match the index play as the index song.
-    const yt = act('ares.songs', { query: q }).then(keep).then((r) => { lastSearch.yt = r || []; renderResults(); })
+    const yt = act('ares.yt_search', { query: q }).then(keep).then((r) => {
+      lastSearch.yt = r.songs || []; lastSearch.ytAlbums = r.albums || []; lastSearch.ytArtists = r.artists || [];
+      if (r.error && !lastSearch.yt.length) lastSearch.ytError = r.error;
+      renderResults();
+    })
       .catch((err) => { if (serial === searchSerial) { lastSearch.ytError = err.message; lastSearch.yt = []; } });
     try {
       const r = await act('ares.index_search', { query: q, live: true });
@@ -1390,8 +1396,10 @@
   // A YouTube Music result that the index doesn't know: saved through yt-dlp when played.
   function ytEntry(song) {
     return { artist: 'yt', track: 'yt:' + song.id, yt: song.id, pending: true, title: song.title, name: song.artist || 'YouTube Music',
-      album: '', artwork: null, durationMs: 0, credits: [], from: 'YouTube Music' };
+      album: song.album || '', artwork: null, durationMs: song.duration_ms || 0, credits: [], from: 'YouTube Music',
+      thumb: song.thumb || '', ytArtist: song.artist_id || '', ytAlbum: song.album_id || '' };
   }
+  const ytImg = (u) => u ? '/api/ytimg?u=' + encodeURIComponent(u) : '';
   const songKey = (title, artist) => fold((title || '').replace(/\s*[([][^)\]]*[)\]]/g, '')) + '\0' + fold(artist);
   const hue = (name) => { let h = 0; for (const c of name || '') h = (h * 31 + c.codePointAt(0)) % 360; return h; };
   // Index entries have no cover until saved: a coloured tile with the initials stands in.
@@ -1406,7 +1414,10 @@
     return box;
   }
   const coverURL = (albumId) => albumId && !(state && state.config && state.config.no_covers) ? '/api/cover/' + encodeURIComponent(albumId) : '';
-  function entryArt(e, cls) { return e.pending ? idxArt(e.album || e.title, cls, coverURL(e.albumId)) : artBox(artURL(e.artist, e.artwork), cls); }
+  function entryArt(e, cls) {
+    if (e.thumb && (e.pending || !e.artwork)) return idxArt(e.album || e.title, cls, ytImg(e.thumb));
+    return e.pending ? idxArt(e.album || e.title, cls, coverURL(e.albumId)) : artBox(artURL(e.artist, e.artwork), cls);
+  }
   // A search row: artwork, title, what it is, and a menu, like a music app.
   function resultRow({ art, title, sub, onTap, menu, label, key, like }) {
     const row = el('div', 'trow result');
@@ -1442,17 +1453,28 @@
       menu: () => [
         { label: 'Play next', icon: 'i-play', fn: () => queueAdd([e], true) },
         { label: 'Add to queue', icon: 'i-queue', fn: () => queueAdd([e], false) },
-        e.artistId ? { label: 'Go to artist', icon: 'i-people', fn: () => openIndexArtist(e.artistId) } : null,
-        e.albumId ? { label: 'Go to album', icon: 'i-library', fn: () => openIndexAlbum(e.albumId) } : null,
+        e.ytArtist ? { label: 'Go to artist', icon: 'i-people', fn: () => openYTArtist(e.ytArtist) } : e.artistId ? { label: 'Go to artist', icon: 'i-people', fn: () => openIndexArtist(e.artistId) } : null,
+        e.ytAlbum ? { label: 'Go to album', icon: 'i-library', fn: () => openYTAlbum(e.ytAlbum) } : e.albumId ? { label: 'Go to album', icon: 'i-library', fn: () => openIndexAlbum(e.albumId) } : null,
         videoOf(e) ? { label: 'Open in YouTube', icon: 'i-play', fn: () => openYouTube(videoOf(e)) } : null,
         ...(e.pending ? [] : trackMenuItems(e).filter(x => x && !['Play next', 'Add to queue', 'Go to artist'].includes(x.label))),
       ] });
   }
   function artistTile(a) {
+    if (a.yt) {
+      const c = card({ artist: '', title: a.name, name: '' }, { round: true, art: '', sub: 'Artist', label: 'Open ' + a.name, onClick: () => openYTArtist(a.id) });
+      c.querySelector('.art').replaceWith(idxArt(a.name, 'tile round', ytImg(a.thumb)));
+      return c;
+    }
     const meta = [a.type === 'Person' ? 'Artist' : a.type || 'Artist', a.country].filter(Boolean).join(' · ');
     return card({ artist: '', title: a.name, name: '' }, { round: true, art: '', sub: meta, label: 'Open ' + a.name, onClick: () => openIndexArtist(a.id) });
   }
   function albumTile(a, showArtist = true) {
+    if (a.yt || (a.id || '').startsWith('MPRE')) {
+      const c = card({ artist: '', title: a.title, name: '' }, { title: a.title, sub: [a.type || 'Album', showArtist ? a.artist : '', a.year].filter(Boolean).join(' · '), art: '',
+        label: 'Open ' + a.title, onClick: () => openYTAlbum(a.id) });
+      c.querySelector('.art').replaceWith(idxArt(a.title, 'tile', ytImg(a.thumb)));
+      return c;
+    }
     const c = card({ artist: '', title: a.title, name: '' }, { title: a.title, sub: [a.type || 'Album', showArtist ? a.artist : '', a.year].filter(Boolean).join(' · '), art: '',
       label: 'Open ' + a.title, onClick: () => openIndexAlbum(a.id) });
     const old = c.querySelector('.art'); old.replaceWith(idxArt(a.title, 'tile', coverURL(a.id)));
@@ -1507,12 +1529,15 @@
       }
       // Saved songs that YouTube didn't list stay on top; other index songs follow.
       const savedLeft = songs.filter(e => !used.has(e) && !e.pending);
-      const rest = songs.filter(e => !used.has(e) && e.pending);
-      songs.splice(0, songs.length, ...savedLeft, ...ordered, ...rest);
+      // Index songs YouTube didn't list are left out, so one search shows one source.
+      songs.splice(0, songs.length, ...savedLeft, ...ordered);
     }
-    const artists = ix.artists || [];
+    // YouTube Music leads; the music index fills in only when YouTube Music has nothing.
+    const ytArtists = (r.ytArtists || []).map(a => ({ id: a.id, name: a.name, thumb: a.thumb, yt: true }));
+    const ytAlbums = (r.ytAlbums || []).map(a => Object.assign({ yt: true }, a));
+    const artists = ytArtists.length ? ytArtists : ix.artists || [];
     const peerArtists = [...new Map((peer.hits || []).map(h => [h.artist, h])).values()];
-    const albums = ix.albums || [];
+    const albums = ytAlbums.length ? ytAlbums : ix.albums || [];
     if (r.loading && !songs.length && !artists.length && !albums.length && (!r.indexError || r.yt === null)) {
       for (let i = 0; i < 6; i++) box.append(el('div', 'skeleton-row'));
       return;
@@ -1534,16 +1559,17 @@
       const tc = el('section', 'top-result'); tc.append(el('h2', null, 'Top result'));
       const inner = el('div', 'top-card');
       if (topArtist) {
-        inner.append(idxArt(topArtist.name, 'lg round'));
+        inner.append(idxArt(topArtist.name, 'lg round', ytImg(topArtist.thumb)));
         const t = el('div', 'top-txt'); t.append(el('div', 'top-title', topArtist.name), el('div', 't2', ['Artist', topArtist.country].filter(Boolean).join(' · ')));
-        const acts = el('div', 'row-actions'); acts.append(button('Open', 'primary', () => openIndexArtist(topArtist.id)));
+        const acts = el('div', 'row-actions'); acts.append(button('Open', 'primary', () => topArtist.yt ? openYTArtist(topArtist.id) : openIndexArtist(topArtist.id)));
         t.append(acts); inner.append(t);
       } else if (songs.length) {
         const e = songs[0];
         inner.append(entryArt(e, 'lg'));
         const t = el('div', 'top-txt'); t.append(el('div', 'top-title', e.title), el('div', 't2', ['Song', e.name].join(' · ')));
         const acts = el('div', 'row-actions'); acts.append(button('Play', 'primary', () => playCollection(songs, 'Search')));
-        if (e.artistId) acts.append(button('Artist', 'plain', () => openIndexArtist(e.artistId)));
+        if (e.ytArtist) acts.append(button('Artist', 'plain', () => openYTArtist(e.ytArtist)));
+        else if (e.artistId) acts.append(button('Artist', 'plain', () => openIndexArtist(e.artistId)));
         t.append(acts); inner.append(t);
       }
       if (inner.children.length) { tc.append(inner); box.append(tc); }
@@ -1577,8 +1603,12 @@
   // Ares catalog for published tracks, else the index artist with that name.
   async function goArtist(e) {
     if (!e) return;
+    if (e.ytArtist) return openYTArtist(e.ytArtist);
     if (e.artistId) return openIndexArtist(e.artistId);
-    if (!e.draftHash && e.artist && e.artist !== 'idx') return openArtist(e.artist);
+    if (!e.draftHash && e.artist && e.artist !== 'idx' && e.artist !== 'yt') return openArtist(e.artist);
+    const y = await act('ares.yt_search', { query: e.name }).catch(() => null);
+    const hit = y && (y.artists || []).find(x => nameLike(e.name, x.name));
+    if (hit) return openYTArtist(hit.id);
     const r = await act('ares.index_search', { query: e.name, live: true });
     const name = (e.name || '').toLocaleLowerCase();
     const a = (r.artists || []).find(x => x.name.toLocaleLowerCase() === name);
@@ -1630,6 +1660,76 @@
       if (groups[k].length) box.append(shelf(title, groups[k].map(al => albumTile(al, false))));
     }
 
+  }
+  // YouTube Music artist and album pages.
+  function ytPageStart(hash, fromHistory) {
+    const box = $('artist');
+    box.replaceChildren(el('div', 'skeleton-row'), el('div', 'skeleton-row'));
+    show('artist', true);
+    if (fromHistory) history.replaceState({ depth: navDepth() }, '', hash); else navTo(hash);
+    return box;
+  }
+  function backButton() { const b = button('Back', 'plain back', () => { if (navDepth() > 0) history.back(); else show(tabBefore); }); b.prepend(svg('i-down', 18)); return b; }
+  async function openYTArtist(id, fromHistory) {
+    const hash = '#yt-artist/' + id, box = ytPageStart(hash, fromHistory);
+    let v;
+    try { v = await act('ares.yt_artist', { id }); }
+    catch (err) { if (location.hash === hash) box.replaceChildren(backButton(), el('p', 'empty-note', err.message)); return; }
+    if (location.hash !== hash) return;
+    box.replaceChildren();
+    const a = v.artist, songs = (v.songs || []).map(ytEntry);
+    const hero = el('header', 'artist-hero');
+    hero.append(idxArt(a.name, 'hero round', ytImg(a.thumb)));
+    const info = el('div', 'hero-txt');
+    info.append(el('span', 'eyebrow', 'Artist'), el('h1', null, a.name));
+    const acts = el('div', 'row-actions');
+    if (songs.length) acts.append(button('Play', 'primary', () => playCollection(songs, a.name)), button('Shuffle', 'plain', () => playCollection(shuffleArray(songs.slice()), a.name)));
+    info.append(acts); hero.append(info);
+    box.append(backButton(), hero);
+    if (songs.length) {
+      const s = el('section', 'result-sec'); s.append(el('h2', null, 'Songs'));
+      songs.slice(0, 10).forEach((e, i) => s.append(songRow(e, songs, i, a.name)));
+      box.append(s);
+    }
+    const groups = { Album: [], EP: [], Single: [] };
+    for (const al of v.albums || []) (groups[al.type] || groups.Album).push(Object.assign({ yt: true }, al));
+    for (const [k, title] of [['Album', 'Albums'], ['EP', 'EPs'], ['Single', 'Singles']]) {
+      if (groups[k].length) box.append(shelf(title, groups[k].map(al => albumTile(al, false))));
+    }
+    if (!songs.length && !(v.albums || []).length) box.append(el('p', 'empty-note', 'YouTube Music lists nothing for this artist.'));
+  }
+  async function openYTAlbum(id, fromHistory) {
+    const hash = '#yt-album/' + id, box = ytPageStart(hash, fromHistory);
+    let v;
+    try { v = await act('ares.yt_album', { id }); }
+    catch (err) { if (location.hash === hash) box.replaceChildren(backButton(), el('p', 'empty-note', err.message)); return; }
+    if (location.hash !== hash) return;
+    box.replaceChildren();
+    const al = v.album, songs = (v.songs || []).map(ytEntry);
+    const hero = el('header', 'artist-hero album');
+    hero.append(idxArt(al.title, 'hero', ytImg(al.thumb)));
+    const info = el('div', 'hero-txt');
+    const total = songs.reduce((t, e) => t + (e.durationMs || 0), 0);
+    const meta = el('p', 't2');
+    if (al.artist) {
+      const by = el('button', 'link-btn', al.artist); by.type = 'button';
+      if (al.artist_id) by.addEventListener('click', guard(() => openYTArtist(al.artist_id)));
+      meta.append(by, document.createTextNode(' · '));
+    }
+    meta.append(document.createTextNode([al.type || 'Album', al.year, songs.length ? songs.length + ' songs' : '', total ? Math.round(total / 60000) + ' min' : ''].filter(Boolean).join(' · ')));
+    info.append(el('span', 'eyebrow', al.type || 'Album'), el('h1', null, al.title), meta);
+    const acts = el('div', 'row-actions');
+    if (songs.length) acts.append(button('Play', 'primary', () => playCollection(songs, al.title)), button('Shuffle', 'plain', () => playCollection(shuffleArray(songs.slice()), al.title)));
+    info.append(acts); hero.append(info);
+    box.append(backButton(), hero);
+    const list = el('section', 'result-sec');
+    songs.forEach((e, i) => {
+      const row = songRow(e, songs, i, al.title);
+      row.querySelector('.art').replaceWith(el('span', 'trow-num', String(i + 1)));
+      list.append(row);
+    });
+    if (!songs.length) list.append(el('p', 'empty-note', 'YouTube Music lists no tracks for this release.'));
+    box.append(list);
   }
   async function openIndexAlbum(id, fromHistory) {
     const box = $('artist');
@@ -2571,7 +2671,7 @@
   const trackKey = tkey;
   const startHash = (() => {
     const tab = decodeURIComponent(location.hash.slice(1));
-    if (tab.startsWith('artist/') || tab.startsWith('idx-artist/') || tab.startsWith('idx-album/')) return location.hash;
+    if (tab.startsWith('artist/') || tab.startsWith('idx-artist/') || tab.startsWith('idx-album/') || tab.startsWith('yt-artist/') || tab.startsWith('yt-album/')) return location.hash;
     return '#' + (['home', 'search', 'following', 'library', 'studio'].includes(tab) ? tab : tab === 'discover' ? 'search' : 'home');
   })();
   history.replaceState({ depth: 0 }, '', startHash);
@@ -2583,7 +2683,9 @@
     // Someone who already moved on while this loaded keeps the page they chose.
     if (navDepth() > 0 || location.hash !== startHash) return;
     const tab = decodeURIComponent(startHash.slice(1));
-    if (tab.startsWith('idx-artist/') || tab.startsWith('idx-album/')) {
+    if (tab.startsWith('yt-artist/') || tab.startsWith('yt-album/')) {
+      try { await (tab.startsWith('yt-artist/') ? openYTArtist(tab.slice(10), true) : openYTAlbum(tab.slice(9), true)); } catch (e) { show('home'); throw e; }
+    } else if (tab.startsWith('idx-artist/') || tab.startsWith('idx-album/')) {
       try { await (tab.startsWith('idx-artist/') ? openIndexArtist(tab.slice(11), true) : openIndexAlbum(tab.slice(10), true)); } catch (e) { show('home'); throw e; }
     } else if (tab.startsWith('artist/')) {
       try { await openArtist(tab.slice(7), true); } catch (e) { show('home'); throw e; }

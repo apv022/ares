@@ -36,9 +36,42 @@ type offer struct {
 }
 
 type song struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Artist string `json:"artist,omitempty"`
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Artist     string `json:"artist,omitempty"`
+	ArtistID   string `json:"artist_id,omitempty"`
+	Album      string `json:"album,omitempty"`
+	AlbumID    string `json:"album_id,omitempty"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
+	Thumb      string `json:"thumb,omitempty"`
+}
+
+func songOf(y YTSong) song {
+	return song{ID: y.ID, Title: clip(y.Title, 200), Artist: clip(y.Artist, 120), ArtistID: y.ArtistID, Album: clip(y.Album, 200),
+		AlbumID: y.AlbumID, DurationMS: y.DurationMS, Thumb: y.Thumb}
+}
+
+// offerSongs remembers results the host showed, so they can be saved later.
+func (n *Node) offerSongs(list []song) {
+	now := n.now()
+	n.songs.om.Lock()
+	defer n.songs.om.Unlock()
+	if n.songs.offered == nil || len(n.songs.offered) > 2000 {
+		n.songs.offered = make(map[string]offer)
+	}
+	for _, s := range list {
+		n.songs.offered[s.ID] = offer{now.Add(24 * time.Hour), s.Title, s.Artist}
+	}
+}
+
+// ytmSongs turns YouTube Music API results into offered songs.
+func (n *Node) ytmSongs(list []YTSong) []song {
+	out := make([]song, 0, len(list))
+	for _, y := range list {
+		out = append(out, songOf(y))
+	}
+	n.offerSongs(out)
+	return out
 }
 
 var songID = regexp.MustCompile("^[A-Za-z0-9_-]{11}$")
@@ -80,6 +113,14 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 	if q == "" || record.ValidateText("query", q, 1, maxQueryLen, false) != nil {
 		return nil, sol.Errorf("bad_request", "Enter a song or artist.")
 	}
+	// YouTube Music's own API first: it gives artist, album, length and cover with each
+	// song. yt-dlp's search, which gives titles only, is the fallback.
+	if list, err := n.YTMSearchSongs(ctx, q); err == nil && len(list) > 0 {
+		if len(list) > 20 {
+			list = list[:20]
+		}
+		return n.ytmSongs(list), nil
+	}
 	n.songs.search.Lock()
 	defer n.songs.search.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -120,7 +161,7 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 		seen[e.ID] = true
 		artist := clip(e.artist(), 120)
 		n.songs.offered[e.ID] = offer{now.Add(24 * time.Hour), title, artist} // a queue built from results can play much later
-		out = append(out, song{e.ID, title, artist})
+		out = append(out, song{ID: e.ID, Title: title, Artist: artist})
 		if len(out) == 20 {
 			break
 		}
@@ -207,6 +248,12 @@ func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]so
 		}
 		video = found[0].ID
 	}
+	if list, err := n.YTMRadio(ctx, video); err == nil && len(list) >= 3 {
+		if len(list) > 25 {
+			list = list[:25]
+		}
+		return n.ytmSongs(list), nil
+	}
 	n.songs.search.Lock()
 	defer n.songs.search.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
@@ -243,7 +290,7 @@ func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]so
 		seen[e.ID] = true
 		artist := clip(e.artist(), 120)
 		n.songs.offered[e.ID] = offer{now.Add(24 * time.Hour), title, artist}
-		out = append(out, song{e.ID, title, artist})
+		out = append(out, song{ID: e.ID, Title: title, Artist: artist})
 		if len(out) == 25 {
 			break
 		}
