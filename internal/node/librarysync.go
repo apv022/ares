@@ -1,0 +1,446 @@
+package node
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/apv022/ares/internal/media"
+	"github.com/apv022/ares/internal/record"
+	"github.com/apv022/ares/internal/store"
+)
+
+// One library across devices.
+//
+// The music files live in one folder that Sol Drive keeps the same on every device
+// (Sol Drive/Ares/Music). Each device indexes files it finds there in place, so a song
+// saved on the phone shows up on the laptop once Sol has copied it.
+//
+// Likes and playlists travel beside the files, in Sol Drive/Ares/.ares/devices: every
+// device appends its own changes to its own file (<device>.jsonl) and reads everyone
+// else's. No two devices ever write the same file, so Sol's file sync never has to pick
+// a winner; for each song or playlist the newest change wins. Songs are named by the
+// hash of their audio, which is the same on every device.
+
+type syncEvent struct {
+	T        time.Time     `json:"t"`
+	Dev      string        `json:"dev"`
+	Op       string        `json:"op"` // "like", "playlist" or "playlist_delete"
+	Hash     string        `json:"hash,omitempty"`
+	Liked    bool          `json:"liked,omitempty"`
+	Playlist *syncPlaylist `json:"playlist,omitempty"`
+}
+
+type syncPlaylist struct {
+	ID     string    `json:"id"`
+	Name   string    `json:"name"`
+	Tracks []syncRef `json:"tracks"`
+}
+
+// syncRef names a playlist entry in a way every device understands: a local file by its
+// audio hash, a catalog track by its artist key and track ID (the same everywhere).
+type syncRef struct {
+	Hash   string `json:"hash,omitempty"`
+	Artist string `json:"artist,omitempty"`
+	Track  string `json:"track,omitempty"`
+}
+
+type librarySync struct {
+	mu      sync.Mutex // own log file
+	dev     string
+	applied map[string]time.Time // newest change applied per key ("like:<hash>", "pl:<id>")
+}
+
+func (n *Node) libsync() *librarySync {
+	n.syncOnce.Do(func() {
+		s := &librarySync{applied: map[string]time.Time{}}
+		raw, err := os.ReadFile(n.path("device-id"))
+		if id := strings.TrimSpace(string(raw)); err == nil && len(id) == 16 {
+			s.dev = id
+		} else {
+			b := make([]byte, 8)
+			_, _ = rand.Read(b)
+			s.dev = hex.EncodeToString(b)
+			_ = store.WriteFileAtomic(n.path("device-id"), []byte(s.dev+"\n"), 0o600)
+		}
+		n.sync = s
+	})
+	return n.sync
+}
+
+// sharedDir is where devices leave their changes for each other, or "" when the
+// library is a private folder that no other device sees.
+func (n *Node) sharedDir() string {
+	lib := n.LibraryDir()
+	if filepath.Base(lib) != "Music" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(lib), ".ares", "devices")
+}
+
+// share appends one change to this device's log.
+func (n *Node) share(e syncEvent) {
+	dir := n.sharedDir()
+	if dir == "" {
+		return
+	}
+	s := n.libsync()
+	e.Dev = s.dev
+	if e.T.IsZero() {
+		e.T = n.now().UTC()
+	}
+	line, err := json.Marshal(e)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	path := filepath.Join(dir, s.dev+".jsonl")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = f.Write(append(line, '\n'))
+	info, _ := f.Stat()
+	f.Close()
+	if info != nil && info.Size() > 1<<20 {
+		compactLog(path)
+	}
+	key := e.Op + ":" + e.Hash
+	if e.Playlist != nil {
+		key = "pl:" + e.Playlist.ID
+	}
+	s.applied[key] = e.T
+}
+
+// compactLog keeps only the newest change per song and playlist in one device's log.
+func compactLog(path string) {
+	events := readLog(path)
+	latest := map[string]syncEvent{}
+	for _, e := range events {
+		latest[eventKey(e)] = e
+	}
+	keep := make([]syncEvent, 0, len(latest))
+	for _, e := range latest {
+		keep = append(keep, e)
+	}
+	sort.Slice(keep, func(i, j int) bool { return keep[i].T.Before(keep[j].T) })
+	var b strings.Builder
+	for _, e := range keep {
+		line, _ := json.Marshal(e)
+		b.Write(line)
+		b.WriteByte('\n')
+	}
+	_ = store.WriteFileAtomic(path, []byte(b.String()), 0o600)
+}
+
+func eventKey(e syncEvent) string {
+	switch e.Op {
+	case "playlist", "playlist_delete":
+		if e.Playlist != nil {
+			return "pl:" + e.Playlist.ID
+		}
+	}
+	return "like:" + e.Hash
+}
+
+func readLog(path string) []syncEvent {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []syncEvent
+	sc := bufio.NewScanner(io.LimitReader(f, 8<<20))
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		var e syncEvent
+		if json.Unmarshal(sc.Bytes(), &e) == nil && !e.T.IsZero() {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// SyncLibrary indexes files other devices put in the shared folder and applies their
+// likes and playlists. It is cheap when nothing changed.
+func (n *Node) SyncLibrary(ctx context.Context) (adopted int, err error) {
+	if n.sharedDir() == "" {
+		return 0, nil
+	}
+	adopted, err = n.AdoptLibraryFolder(ctx)
+	n.applyShared()
+	return adopted, err
+}
+
+func (n *Node) applyShared() {
+	dir := n.sharedDir()
+	if dir == "" {
+		return
+	}
+	s := n.libsync()
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	latest := map[string]syncEvent{}
+	for _, p := range paths {
+		for _, e := range readLog(p) {
+			k := eventKey(e)
+			if old, ok := latest[k]; !ok || e.T.After(old.T) || e.T.Equal(old.T) && e.Dev > old.Dev {
+				latest[k] = e
+			}
+		}
+	}
+	s.mu.Lock()
+	var fresh []syncEvent
+	for k, e := range latest {
+		if e.Dev == s.dev || !e.T.After(s.applied[k]) {
+			continue
+		}
+		s.applied[k] = e.T
+		fresh = append(fresh, e)
+	}
+	s.mu.Unlock()
+	if len(fresh) == 0 {
+		return
+	}
+	sort.Slice(fresh, func(i, j int) bool { return fresh[i].T.Before(fresh[j].T) })
+	// Likes on files.
+	lf := n.folder()
+	lf.mu.Lock()
+	changed := false
+	byHash := map[string]string{}
+	for i := range lf.local {
+		lt := &lf.local[i]
+		byHash[lt.Hash] = lt.ID
+		for _, e := range fresh {
+			if e.Op == "like" && e.Hash == lt.Hash && e.T.After(lt.LikedAt) {
+				lt.Liked, lt.LikedAt, changed = e.Liked, e.T, true
+			}
+		}
+	}
+	if changed {
+		_ = store.SaveJSON(n.path("local.json"), lf.local)
+	}
+	lf.mu.Unlock()
+	// Playlists, newest version wins.
+	me := n.key.ID()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	pchanged := false
+	for _, e := range fresh {
+		if e.Playlist == nil {
+			continue
+		}
+		idx := -1
+		for i, p := range n.playlists {
+			if p.ID == e.Playlist.ID {
+				idx = i
+			}
+		}
+		if idx >= 0 && !e.T.After(n.playlists[idx].Updated) {
+			continue
+		}
+		if e.Op == "playlist_delete" {
+			if idx >= 0 {
+				n.playlists = append(n.playlists[:idx:idx], n.playlists[idx+1:]...)
+				pchanged = true
+			}
+			continue
+		}
+		var tracks []PlaylistTrack
+		for _, r := range e.Playlist.Tracks {
+			switch {
+			case r.Hash != "" && byHash[r.Hash] != "":
+				tracks = append(tracks, PlaylistTrack{Artist: me, Track: byHash[r.Hash]})
+			case r.Artist != "" && r.Track != "":
+				tracks = append(tracks, PlaylistTrack{Artist: r.Artist, Track: r.Track})
+			}
+		}
+		if len(tracks) > 100 {
+			tracks = tracks[:100]
+		}
+		if !mbIDLike(e.Playlist.ID) || record.ValidateText("playlist name", e.Playlist.Name, 1, 80, false) != nil {
+			continue
+		}
+		p := Playlist{ID: e.Playlist.ID, Name: e.Playlist.Name, Tracks: tracks, Updated: e.T}
+		if idx >= 0 {
+			p.Revision = n.playlists[idx].Revision + 1
+			n.playlists[idx] = p
+		} else if len(n.playlists) < 50 {
+			p.Revision = 1
+			n.playlists = append(n.playlists, p)
+		}
+		pchanged = true
+	}
+	if pchanged {
+		_ = store.SaveJSON(n.path("playlists.json"), n.playlists)
+	}
+}
+
+// mbIDLike accepts the IDs Ares makes for playlists (record track IDs).
+func mbIDLike(id string) bool {
+	return record.ValidTrackID(id)
+}
+
+// sharePlaylistLocked tells other devices about a playlist's new version. Callers hold
+// n.mu, so the work happens on its own goroutine, after the caller lets go.
+func (n *Node) sharePlaylistLocked(p Playlist, deleted bool) {
+	p.Tracks = append([]PlaylistTrack(nil), p.Tracks...)
+	if p.Updated.IsZero() {
+		p.Updated = n.now().UTC()
+	}
+	go n.sharePlaylist(p, deleted)
+}
+
+func (n *Node) sharePlaylist(p Playlist, deleted bool) {
+	if n.sharedDir() == "" {
+		return
+	}
+	me := n.key.ID()
+	hashes := map[string]string{}
+	lf := n.folder()
+	lf.mu.Lock()
+	for _, lt := range lf.local {
+		hashes[lt.ID] = lt.Hash
+	}
+	lf.mu.Unlock()
+	sp := &syncPlaylist{ID: p.ID, Name: p.Name, Tracks: []syncRef{}}
+	for _, t := range p.Tracks {
+		if t.Artist == me && hashes[t.Track] != "" {
+			sp.Tracks = append(sp.Tracks, syncRef{Hash: hashes[t.Track]})
+		} else if t.Artist != me {
+			sp.Tracks = append(sp.Tracks, syncRef{Artist: t.Artist, Track: t.Track})
+		}
+	}
+	op := "playlist"
+	if deleted {
+		op = "playlist_delete"
+	}
+	n.share(syncEvent{Op: op, Playlist: sp, T: p.Updated})
+}
+
+// AdoptLibraryFolder indexes audio files in the library folder that this device has not
+// seen yet, where they are: files another device saved and Sol Drive copied here, or files
+// someone dropped in by hand. Nothing is moved, copied or deleted.
+func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
+	root := n.LibraryDir()
+	if _, err := os.Stat(root); err != nil {
+		return 0, nil
+	}
+	lf := n.folder()
+	lf.mu.Lock()
+	known := make(map[string]bool, len(lf.local))
+	hashes := make(map[string]bool, len(lf.local))
+	for _, lt := range lf.local {
+		known[filepath.ToSlash(lt.Path)] = true
+		hashes[lt.Hash] = true
+	}
+	lf.mu.Unlock()
+	var files []string
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		name := d.Name()
+		if p != root && strings.HasPrefix(name, ".") {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() || !d.Type().IsRegular() || isSidecar(p) || strings.HasSuffix(strings.ToLower(name), ".part") {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, p)
+		if !known[filepath.ToSlash(rel)] && len(files) < 2000 {
+			files = append(files, p)
+		}
+		return nil
+	})
+	sort.Strings(files)
+	c := n.Config()
+	added := 0
+	for _, p := range files {
+		if ctx.Err() != nil {
+			return added, ctx.Err()
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		head := make([]byte, 64)
+		nr, _ := io.ReadFull(f, head)
+		f.Close()
+		typ, err := media.SniffAudio(head[:nr])
+		if err != nil || !keepFormatOK(c.KeepFormat, typ) {
+			continue
+		}
+		hash, size, err := hashFile(p)
+		if err != nil || hashes[hash] {
+			continue
+		}
+		title, artist, album, number := guessLabels(root, p, typ)
+		if info, ok := readSidecarInfo(p); ok {
+			t, a, al, num := info.labels()
+			title, artist, album = firstNonEmpty(t, title), firstNonEmpty(a, artist), firstNonEmpty(al, album)
+			if num > 0 {
+				number = num
+			}
+		}
+		if typ == "audio/flac" || typ == "audio/ogg" || typ == "audio/mpeg" {
+			if fh, err := os.Open(p); err == nil {
+				if tags, err := media.ReadTags(typ, fh); err == nil {
+					title, artist, album = firstNonEmpty(tags.Title, title), firstNonEmpty(tags.Artist, artist), firstNonEmpty(tags.Album, album)
+					if tags.TrackNumber > 0 {
+						number = tags.TrackNumber
+					}
+				}
+				fh.Close()
+			}
+		}
+		quality, err := inspectFile(p, typ, size)
+		if err != nil {
+			continue
+		}
+		rel, _ := filepath.Rel(root, p)
+		lt := LocalTrack{Artwork: n.storeCover(ctx, findCover(p, typ)), ID: record.NewTrackID(), Title: title, Artist: artist,
+			Album: album, TrackNumber: number, Path: rel, Hash: hash, Type: typ, Size: size, Quality: quality,
+			DurationMS: quality.Duration, Source: "Sol Drive", Added: n.now().UTC()}
+		lf.mu.Lock()
+		if len(lf.local) < 20000 {
+			lf.local = append(lf.local, lt)
+			_ = store.SaveJSON(n.path("local.json"), lf.local)
+			hashes[hash] = true
+			added++
+		}
+		lf.mu.Unlock()
+	}
+	return added, nil
+}
+
+// syncLoop keeps the library in step with the shared folder while the node runs.
+func (n *Node) syncLoop(ctx context.Context, every time.Duration) {
+	_, _ = n.SyncLibrary(ctx)
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			_, _ = n.SyncLibrary(ctx)
+		}
+	}
+}

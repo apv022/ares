@@ -200,7 +200,7 @@ func writeTestJPEG(t *testing.T, path string, w, h int) {
 
 func TestYTErrorIsShortAndPlain(t *testing.T) {
 	for in, want := range map[string]string{
-		"WARNING: x\nERROR: [youtube] abcdefghijk: Video unavailable\n": "Video unavailable",
+		"WARNING: x\nERROR: [youtube] abcdefghijk: Video unavailable\n":                                                                      "Video unavailable",
 		"ERROR: [youtube] abcdefghijk: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication.": "Sign in to confirm you’re not a bot.",
 		"nothing here": "",
 	} {

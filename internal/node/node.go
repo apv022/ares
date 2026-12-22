@@ -79,6 +79,8 @@ type Node struct {
 	// bg counts background keeps, so tests and shutdown can wait for them.
 	bg        sync.WaitGroup
 	libOnce   sync.Once
+	syncOnce  sync.Once
+	sync      *librarySync
 	lib       *libraryFolder
 	torrents  *torrentState
 	downloads downloadState
@@ -276,6 +278,20 @@ func (n *Node) Start(ctx context.Context) {
 		n.wg.Add(1)
 		go func() { defer n.wg.Done(); n.watchSolFeed(ctx) }()
 	}
+	n.StartLibrarySync(ctx)
+}
+
+// StartLibrarySync keeps this device's library in step with the shared Sol Drive folder
+// (see librarysync.go) until ctx ends.
+func (n *Node) StartLibrarySync(ctx context.Context) {
+	if n.sharedDir() == "" {
+		return
+	}
+	if n.stopping == nil { // called on its own, as phone-only mode does
+		ctx, n.stopping = context.WithCancel(ctx)
+	}
+	n.wg.Add(1)
+	go func() { defer n.wg.Done(); n.syncLoop(ctx, 90*time.Second) }()
 }
 
 // Stop ends background work and waits for it.

@@ -105,6 +105,8 @@ func (n *Node) likeLocal(id string, liked, dry bool) (*LibraryItem, bool, error)
 			*lt = old
 			return nil, true, err
 		}
+		// Outside the folder lock: sharing reads settings, which take n.mu.
+		go n.share(syncEvent{Op: "like", Hash: lt.Hash, Liked: liked, T: n.now().UTC()})
 		return item, true, nil
 	}
 	return nil, false, nil

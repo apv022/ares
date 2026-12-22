@@ -2,6 +2,7 @@ package node
 
 import (
 	"strings"
+	"time"
 
 	"github.com/apv022/ares/internal/record"
 	"github.com/apv022/ares/internal/store"
@@ -20,6 +21,8 @@ type Playlist struct {
 	Name     string          `json:"name"`
 	Tracks   []PlaylistTrack `json:"tracks"`
 	Revision uint64          `json:"revision"`
+	// Updated is when this playlist last changed on any device; the newest version wins.
+	Updated time.Time `json:"updated,omitzero"`
 }
 
 // Playlists returns snapshots of this host's private playlists.
@@ -57,12 +60,13 @@ func (n *Node) SavePlaylist(name string, refs []PlaylistTrack, dry bool) (Playli
 	if dry {
 		return p, nil
 	}
-	p.ID, p.Revision = record.NewTrackID(), 1
+	p.ID, p.Revision, p.Updated = record.NewTrackID(), 1, n.now().UTC()
 	n.playlists = append(n.playlists, p)
 	if err := store.SaveJSON(n.path("playlists.json"), n.playlists); err != nil {
 		n.playlists = n.playlists[:len(n.playlists)-1]
 		return Playlist{}, err
 	}
+	n.sharePlaylistLocked(p, false)
 	return p, nil
 }
 
@@ -97,6 +101,7 @@ func (n *Node) EditPlaylist(id string, rev uint64, name string, refs []PlaylistT
 		next.Name = strings.TrimSpace(name)
 		next.Tracks = append([]PlaylistTrack{}, refs...)
 		next.Revision++
+		next.Updated = n.now().UTC()
 		if dry {
 			return next, nil
 		}
@@ -105,6 +110,7 @@ func (n *Node) EditPlaylist(id string, rev uint64, name string, refs []PlaylistT
 			n.playlists[i] = old
 			return Playlist{}, err
 		}
+		n.sharePlaylistLocked(next, false)
 		return next, nil
 	}
 	return Playlist{}, sol.Errorf("not_found", "no such playlist")
@@ -130,6 +136,7 @@ func (n *Node) AppendPlaylistTrack(id string, rev uint64, ref PlaylistTrack, dry
 		next := old
 		next.Tracks = append(append([]PlaylistTrack{}, old.Tracks...), ref)
 		next.Revision++
+		next.Updated = n.now().UTC()
 		if dry {
 			return next, nil
 		}
@@ -138,6 +145,7 @@ func (n *Node) AppendPlaylistTrack(id string, rev uint64, ref PlaylistTrack, dry
 			n.playlists[i] = old
 			return Playlist{}, err
 		}
+		n.sharePlaylistLocked(next, false)
 		return next, nil
 	}
 	return Playlist{}, sol.Errorf("not_found", "no such playlist")
@@ -160,6 +168,7 @@ func (n *Node) RemovePlaylist(id string, dry bool) error {
 			return err
 		}
 		n.playlists = next
+		n.sharePlaylistLocked(Playlist{ID: p.ID, Name: p.Name}, true)
 		return nil
 	}
 	return sol.Errorf("not_found", "no such playlist")

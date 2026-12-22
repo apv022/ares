@@ -174,8 +174,18 @@ on the host and restart. Revert the configuration to roll back. Never merge
 into an occupied tree or erase the original automatically.
 
 Keep what you play can be disabled. It is distinct from the bounded playback
-cache, private imports and public catalogs. No other device copies your files
-to a second host automatically. Existing Android profiles remain untouched.
+cache, private imports and public catalogs.
+
+### One library on every device
+
+Under Sol the library is `Sol Drive/Ares/Music`, which Sol keeps the same on all your
+devices. Each device indexes songs it finds there in place, so a song saved on one
+device shows up on the others once Sol has copied the file. Likes and playlists travel
+in `Sol Drive/Ares/.ares/devices`: each device writes only its own file and reads the
+others', and for each song or playlist the newest change wins. Nothing is moved or
+deleted, and a library a device already had stays as it is. Labels you edit by hand and
+listening history stay on the device where you made them. The phone in "Use this phone"
+mode copies the same folders to and from the Sol Drive folder you pick.
 
 ### Under Sol
 

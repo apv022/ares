@@ -6,6 +6,7 @@
 package phone
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -67,6 +68,9 @@ func Start(o Options) (*Running, error) {
 		n.Stop()
 		return nil, err
 	}
+	// The phone's library sits beside .ares/devices, which the app copies to and from the
+	// Sol Drive folder, so likes and playlists match the owner's other devices.
+	n.StartLibrarySync(context.Background())
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		n.Stop()
