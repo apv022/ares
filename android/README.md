@@ -1,17 +1,12 @@
-# Ares for Android
+# Areēs for Android
 
-This APK embeds the same Go Ares node and UI as desktop. The Android app runs an
-authenticated private listener on a randomly assigned IPv4 loopback port, and
-rendering is restricted to that origin. App data and the artist key stay in
-Android app-private storage. Uninstalling deletes local data; do not uninstall
-to change signing certificates.
-
-Tap **Connect to Sol** to request access from Sol Mobile. Sol must be installed
-and set up. This registers `ares-mobile` in Sol Apps through the documented
-Android approval intent. The token stays in Ares app-private storage and is not
-passed to the browser. Ares keeps separate local and Sol-backed profiles to
-avoid silently uploading or replacing media. If Sol is unavailable, Ares
-shows the local profile. It is not a foreground hosting service.
+Configure Sol Mobile and choose **Connect to Sol**. Approve access to your
+own devices and select a reachable host running Areēs. The APK uses a
+random authenticated loopback origin to carry WebView requests over the
+selected Sol connection. It contains no Areēs host, artist key generation,
+Studio backend, downloader or library service. A failed connection returns
+to host selection. Existing local profile data is left in app storage.
+Uninstalling can delete that data. Use a signed upgrade.
 
 **Playback in the background:** while a track plays, a foreground media service
 (`PlaybackService`) keeps the app alive with the screen off and mirrors the
@@ -33,6 +28,8 @@ key and uses an emulator to smoke-test launch. Do not distribute test builds as
 upgrades to release builds.
 
 ## One-time release setup
+
+First complete the [corresponding source review](../docs/payload.md). Both jobs require the repository variable `ARES_HELPER_SOURCE_READY` to equal `1`.
 
 In GitHub's `android-release` environment, restrict deployments to the selected
 branch `master`. The sign/publish job stays skipped until the repository Actions variable

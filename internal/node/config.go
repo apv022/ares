@@ -58,9 +58,7 @@ type Config struct {
 	// Downloader is an executable with yt-dlp's command-line syntax. It can only be set from the
 	// local CLI (admin socket), never from the browser or Sol actions.
 	Downloader string `json:"downloader,omitempty"`
-	// SearchSource is an executable that answers yt-dlp style searches
-	// (--flat-playlist --dump-json "KEYN:query"); SearchKey is the KEY part. Like Downloader,
-	// only the local CLI can set them.
+	// Preserve old settings when saving config. No search program is executed.
 	SearchSource string `json:"search_source,omitempty"`
 	SearchKey    string `json:"search_key,omitempty"`
 	// Playback preferences, shared by every device that opens this host.

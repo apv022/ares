@@ -333,13 +333,21 @@ func TestOperatorAndListenerOverLoopback(t *testing.T) {
 // self-hosted original Ares fixtures (no third-party media or real tracker).
 func TestAuthorizedLocalYTDLP(t *testing.T) {
 	tool := os.Getenv("ARES_YTDLP")
-	if tool == "" {
+	bundled := os.Getenv("ARES_REQUIRE_PAYLOAD") == "1"
+	if !bundled && tool == "" {
 		t.Skip("set ARES_YTDLP for the upstream executable smoke test")
 	}
 	n := openTestNode(t)
 	enableOperatorImports(t, n)
-	tool = filepath.Clean(tool)
-	if _, e := n.SetLocalPaths(nil, &tool); e != nil {
+	ffmpeg, _ := exec.LookPath("ffmpeg")
+	if bundled {
+		var err error
+		n.bundled, err = filepath.Abs("../../cmd/ares/audio/runtime/python")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", "")
+	} else if _, e := n.SetLocalPaths(nil, &tool); e != nil {
 		t.Fatal(e)
 	}
 	dir := t.TempDir()
@@ -349,6 +357,7 @@ func TestAuthorizedLocalYTDLP(t *testing.T) {
 	s := httptest.NewServer(http.FileServer(http.Dir(dir)))
 	defer s.Close()
 	run := func(link, typ string) {
+		before := len(n.CreatorState().Tracks)
 		j, e := n.Download(s.URL + "/" + link)
 		if e != nil {
 			t.Fatal(e)
@@ -363,12 +372,32 @@ func TestAuthorizedLocalYTDLP(t *testing.T) {
 			}
 			return false
 		})
+		if typ == "" {
+			if done.State != "failed" || done.Error == "" || len(n.CreatorState().Tracks) != before {
+				t.Fatalf("video entered Studio: %+v", done)
+			}
+			t.Log("rejected combined video and audio without creating a draft")
+			return
+		}
 		if done.State != "done" || done.Result == nil || len(done.Result.Imported) != 1 || done.Result.Imported[0].Media.Type != typ {
 			t.Fatalf("yt-dlp %s: %+v\n%s", link, done, done.Log)
 		}
+		source, err := os.ReadFile(filepath.Join(dir, link))
+		if err != nil || done.Result.Imported[0].Media.Hash != record.HashBytes(sum(source)) {
+			t.Fatal("source changed", err)
+		}
+		t.Logf("%s retained unchanged", typ)
 	}
+	video, err := os.ReadFile("../../fixtures/video-rejected.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "video.mp4"), video, 0600); err != nil {
+		t.Fatal(err)
+	}
+	run("video.mp4", "")
 	run("harbor-drift.mp3", "audio/mpeg")
-	if ffmpeg, e := exec.LookPath("ffmpeg"); e == nil {
+	if ffmpeg != "" {
 		cmd := exec.Command(ffmpeg, "-nostdin", "-loglevel", "error", "-i", filepath.Join(dir, "beep.wav"), "-c:a", "aac", filepath.Join(dir, "fixture.m4a"))
 		if b, e := cmd.CombinedOutput(); e != nil {
 			t.Fatalf("make owned M4A fixture: %v %s", e, b)

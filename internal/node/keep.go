@@ -41,30 +41,32 @@ const (
 
 // KeptFile is a verified copy of a published track in the library folder.
 type KeptFile struct {
-	Artist string    `json:"artist"`
-	Track  string    `json:"track"`
-	Path   string    `json:"path"` // relative to the library folder
-	Hash   string    `json:"hash"`
-	Size   int64     `json:"size"`
-	Kept   time.Time `json:"kept"`
+	Quality media.Quality `json:"quality,omitzero"`
+	Artist  string        `json:"artist"`
+	Track   string        `json:"track"`
+	Path    string        `json:"path"` // relative to the library folder
+	Hash    string        `json:"hash"`
+	Size    int64         `json:"size"`
+	Kept    time.Time     `json:"kept"`
 }
 
 // LocalTrack is an audio file imported into the library folder from outside Ares (the incoming
 // folder or a torrent). It has no artist key or signature: it is labelled from its tags or
 // folder names, which are unverified.
 type LocalTrack struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title"`
-	Artist      string    `json:"artist"`
-	Album       string    `json:"album,omitempty"`
-	TrackNumber int       `json:"track_number,omitempty"`
-	Path        string    `json:"path"`
-	Hash        string    `json:"hash"`
-	Type        string    `json:"type"`
-	Size        int64     `json:"size"`
-	DurationMS  int64     `json:"duration_ms,omitempty"`
-	Source      string    `json:"source,omitempty"`
-	Added       time.Time `json:"added"`
+	Quality     media.Quality `json:"quality,omitzero"`
+	ID          string        `json:"id"`
+	Title       string        `json:"title"`
+	Artist      string        `json:"artist"`
+	Album       string        `json:"album,omitempty"`
+	TrackNumber int           `json:"track_number,omitempty"`
+	Path        string        `json:"path"`
+	Hash        string        `json:"hash"`
+	Type        string        `json:"type"`
+	Size        int64         `json:"size"`
+	DurationMS  int64         `json:"duration_ms,omitempty"`
+	Source      string        `json:"source,omitempty"`
+	Added       time.Time     `json:"added"`
 }
 
 type libraryFolder struct {
@@ -96,7 +98,20 @@ func (n *Node) LibraryDir() string {
 	if c.LibraryDir != "" {
 		return c.LibraryDir
 	}
-	return filepath.Join(n.dir, "library")
+	legacy := filepath.Join(n.dir, "library")
+	// Never move a previous installation's files or shadow its relative paths.
+	if root := os.Getenv("SOL_FILES"); n.sol != nil && filepath.IsAbs(root) {
+		if _, err := os.Stat(legacy); errors.Is(err, os.ErrNotExist) {
+			for _, name := range []string{"Areēs", "Ares"} {
+				candidate := filepath.Join(root, name, "Music")
+				if info, e := os.Lstat(candidate); e == nil && info.IsDir() {
+					return candidate
+				}
+			}
+			return filepath.Join(root, "Areēs", "Music")
+		}
+	}
+	return legacy
 }
 
 var unsafeName = regexp.MustCompile(`[/\\:*?"<>|]`)
@@ -129,32 +144,83 @@ func libraryPath(artist, album string, number int, title, typ string) string {
 	return filepath.Join(pathPart(artist, "Unknown artist"), pathPart(album, "Singles"), name+media.Extension(typ))
 }
 
+// Keep automatic SolDrive roots confined even if a synced folder is a symlink.
+func openLibraryRoot(path string) (*os.Root, error) {
+	drive := os.Getenv("SOL_FILES")
+	if filepath.IsAbs(drive) {
+		for _, name := range []string{"Areēs", "Ares"} {
+			rel := filepath.Join(name, "Music")
+			if path != filepath.Join(drive, rel) {
+				continue
+			}
+			base, err := os.OpenRoot(drive)
+			if err != nil {
+				return nil, err
+			}
+			defer base.Close()
+			if err = base.MkdirAll(rel, 0700); err != nil {
+				return nil, err
+			}
+			return base.OpenRoot(rel)
+		}
+	}
+	if err := os.MkdirAll(path, 0700); err != nil {
+		return nil, err
+	}
+	return os.OpenRoot(path)
+}
+
 // placeFile moves or copies src to a free path under the library folder, never overwriting a
 // different file. It returns the relative path used.
 func placeFile(root, rel, src string, move bool) (string, error) {
+	if !filepath.IsLocal(rel) {
+		return "", errors.New("invalid library path")
+	}
+	dir, err := openLibraryRoot(root)
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	if err := dir.MkdirAll(filepath.Dir(rel), 0700); err != nil {
+		return "", err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	tmp := ".ares-" + record.NewTrackID() + ".part"
+	out, err := dir.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return "", err
+	}
+	defer dir.Remove(tmp)
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	if e := out.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return "", err
+	}
 	ext := filepath.Ext(rel)
-	base := strings.TrimSuffix(rel, ext)
 	for i := 1; i < 1000; i++ {
 		cand := rel
 		if i > 1 {
-			cand = fmt.Sprintf("%s (%d)%s", base, i, ext)
+			cand = fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(rel, ext), i, ext)
 		}
-		dst := filepath.Join(root, cand)
-		if _, err := os.Lstat(dst); err == nil {
+		// Link is atomic and unlike Rename cannot replace a competing writer's file.
+		err := dir.Link(tmp, cand)
+		if errors.Is(err, os.ErrExist) {
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err != nil {
 			return "", err
 		}
 		if move {
-			if err := os.Rename(src, dst); err == nil {
-				return cand, nil
-			}
-		}
-		if err := copyFile(src, dst); err != nil {
-			return "", err
-		}
-		if move {
+			in.Close()
 			_ = os.Remove(src)
 		}
 		return cand, nil
@@ -162,27 +228,13 @@ func placeFile(root, rel, src string, move bool) (string, error) {
 	return "", errors.New("too many files with the same name")
 }
 
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
+func inspectFile(path, typ string, size int64) (media.Quality, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return media.Quality{}, err
 	}
-	defer in.Close()
-	tmp := dst + ".part"
-	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, dst)
+	defer f.Close()
+	return media.Inspect(typ, f, size)
 }
 
 func hashFile(path string) (string, int64, error) {
@@ -292,11 +344,15 @@ func (n *Node) Keep(ctx context.Context, artist, track string, explicit bool) (*
 		}
 	}
 	n.mu.Unlock()
+	quality, err := inspectFile(n.cachePath(t.Media.Hash), t.Media.Type, t.Media.Size)
+	if err != nil {
+		return nil, err
+	}
 	rel, err := placeFile(n.LibraryDir(), libraryPath(v.Catalog.Name, album, number, t.Title, t.Media.Type), n.cachePath(t.Media.Hash), false)
 	if err != nil {
 		return nil, err
 	}
-	k := &KeptFile{Artist: artist, Track: track, Path: rel, Hash: t.Media.Hash, Size: t.Media.Size, Kept: n.now().UTC()}
+	k := &KeptFile{Quality: quality, Artist: artist, Track: track, Path: rel, Hash: t.Media.Hash, Size: t.Media.Size, Kept: n.now().UTC()}
 	lf.mu.Lock()
 	lf.kept[t.Media.Hash] = k
 	err = store.SaveJSON(n.path("kept.json"), lf.kept)
@@ -330,7 +386,7 @@ func (n *Node) openKept(m record.Media) (*os.File, bool) {
 		lf.verified[p] = info.ModTime()
 		lf.mu.Unlock()
 	}
-	f, err := os.Open(p)
+	f, err := os.OpenInRoot(n.LibraryDir(), k.Path)
 	if err != nil {
 		return nil, false
 	}
@@ -393,7 +449,7 @@ func (n *Node) openLocal(hash string) (*os.File, *LocalTrack, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() != lt.Size {
 		return nil, nil, sol.Errorf("not_found", "the file was moved or changed in the library folder")
 	}
-	f, err := os.Open(p)
+	f, err := os.OpenInRoot(n.LibraryDir(), lt.Path)
 	return f, lt, err
 }
 
@@ -439,7 +495,7 @@ func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportRes
 			}
 			return nil
 		}
-		if d.Type().IsRegular() && len(files) < maxImportFiles {
+		if d.Type().IsRegular() && !strings.HasSuffix(strings.ToLower(d.Name()), ".part") && len(files) < maxImportFiles {
 			files = append(files, p)
 		}
 		return nil
@@ -494,10 +550,10 @@ func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportRes
 				fh.Close()
 			}
 		}
-		var dur int64
-		if fh, err := os.Open(p); err == nil {
-			dur = media.DurationMS(typ, fh, size)
-			fh.Close()
+		quality, err := inspectFile(p, typ, size)
+		if err != nil {
+			skip("unsupported audio or video container")
+			continue
 		}
 		placed, err := placeFile(root, libraryPath(artist, album, number, title, typ), p, true)
 		if err != nil {
@@ -505,7 +561,7 @@ func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportRes
 			continue
 		}
 		lt := LocalTrack{ID: record.NewTrackID(), Title: title, Artist: artist, Album: album, TrackNumber: number,
-			Path: placed, Hash: hash, Type: typ, Size: size, DurationMS: dur, Source: source, Added: n.now().UTC()}
+			Path: placed, Hash: hash, Type: typ, Size: size, Quality: quality, DurationMS: quality.Duration, Source: source, Added: n.now().UTC()}
 		lf := n.folder()
 		lf.mu.Lock()
 		if len(lf.local) >= 20000 {
@@ -590,7 +646,7 @@ func (n *Node) LibraryFolderInfo() map[string]any {
 	c := n.Config()
 	return map[string]any{"dir": n.LibraryDir(), "incoming": filepath.Join(n.LibraryDir(), incomingName),
 		"keep_played": c.KeepPlayed, "keep_format": c.KeepFormat, "kept": kept, "imported": local,
-		"downloader": c.Downloader, "search_source": c.SearchSource, "search_key": c.SearchKey,
+		"downloader":  firstNonEmpty(c.Downloader, n.bundled),
 		"torrents_on": c.TorrentRPC != ""}
 }
 
@@ -598,7 +654,7 @@ func (n *Node) LibraryFolderInfo() map[string]any {
 // only guides labelling; it never chooses where the file is written.
 func (n *Node) ImportUpload(ctx context.Context, body io.Reader, name string) (*ImportResult, error) {
 	base := pathPart(strings.TrimSuffix(filepath.Base(strings.ReplaceAll(name, "\\", "/")), filepath.Ext(name)), "Untitled")
-	dir := filepath.Join(n.LibraryDir(), incomingName, "uploads", record.NewTrackID())
+	dir := filepath.Join(n.dir, "uploads", record.NewTrackID())
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}

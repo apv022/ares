@@ -1,9 +1,8 @@
 # Operator imports and the listener library
 
-**Listeners** play and follow music from signed artist catalogs or add their own
-audio files in Library → Downloads. Their Ares host does not run import tools
-to discover artists, open tracks, or keep verified copies. A listener does not
-need yt-dlp, Transmission, accounts, or Sol contacts with artists.
+**Listeners** use a selected Sol host. On desktop an owner can add their
+own audio in Library. Phone users can listen, search and follow, with no
+filesystem, downloader or transfer management access.
 
 **Node operators** can prepare audio in **Studio → Operator imports** (creator
 or both mode). Only an authenticated owner can queue work on that node. Import
@@ -13,13 +12,9 @@ separately publish a signed catalog. The downloader does not prove rights.
 
 ## Add audio by link
 
-Install yt-dlp (and ffmpeg for container/audio extraction) separately on the
-Ares host, then set the local executable:
-
-```sh
-ares downloader set /absolute/path/to/yt-dlp
-ares downloader show
-```
+A staged Linux x86-64 host includes a [pinned helper](payload.md). Check
+`ares downloader show`. An existing explicit operator override takes priority.
+The listener Songs option below always uses the pinned host payload.
 
 Paste a link and choose **Review** to see up to the first 24 playlist entries
 that expose usable web links, then choose the tracks to queue. **Import one link**
@@ -37,8 +32,11 @@ ares download cancel JOB_ID
 ares download retry JOB_ID
 ```
 
-Any format asks for audio extraction in the best compatible source codec (MP3
-and M4A are supported). Lossless only selects **original** FLAC or WAV; importing
+Any format requests an audio-only source. Combined video, WebM and unsupported
+streams are rejected. There is no extraction or transcoding fallback. The host
+measures finalized audio including average file bitrate, sample rate, channels
+and meaningful bit depth. Unknown values remain unknown. Older records may lack
+these measurements. Lossless only selects **original** FLAC or WAV; importing
 an MP3 or AAC source cannot create real lossless quality. Upload original FLAC
 in Studio if you or the artist have it. Embedded timed or plain lyrics remain
 artist-provided metadata; the importer does not look them up.
@@ -52,9 +50,7 @@ for test hosts. This proxy is not a sandbox: install only a trusted,
 proxy-aware yt-dlp or compatible local wrapper; integrations outside proxy-aware
 networking are not covered. Link imports go directly to the selected source,
 not through Sol or Tor. Ares does not ship cookies, account integration, source
-lists, or background search. A previously configured custom search program
-remains operator-only and opt-in; clear it with `ares search-source clear` if
-you only want pasted links.
+lists, or background search.
 
 ### Custom wrapper example
 
@@ -110,3 +106,22 @@ Existing transfers are not stopped, deleted, or restarted as part of upgrading.
 Check any legacy torrent already running in Transmission before assuming it is
 paused or has the new seeding limit. The Library incoming-folder action does
 not sweep operator torrent/download folders.
+
+
+## Live Songs on an authorized host
+
+Enter a query in Search. Normal submission searches your library and configured
+catalogs. **Search YouTube Music** also sends that query from the host to
+YouTube Music. The pinned yt-dlp YoutubeMusicSearchURL extractor uses
+`https://music.youtube.com/search?q=…#songs` with flat metadata for up to 20
+songs. Only the offered IDs are retained in memory for up to ten minutes.
+There is no background query, public index, upload or listening history sent.
+
+Use **Open in YouTube** for playback there. Only if permitted, check permission
+for a single song and choose **Save & play**. The host requests original
+audio only, checks the returned ID, verifies the audio container and stores
+a private SolDrive copy. Replay reuses an exact source ID after hashing the
+copy. This explicit save is independent of automatic Keep. No publication or
+Studio draft is created. No cookies, optional runtimes or conversion tools are
+provided. Unsupported, restricted, timed-out or unavailable audio can fail.
+Search waits up to 15 seconds and saving up to 35 seconds on the host.

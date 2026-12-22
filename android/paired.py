@@ -1,0 +1,342 @@
+"""Disposable Android CI only. Real Sol pairing and private original audio."""
+import http.client
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shlex
+import struct
+import subprocess as sp
+import sys
+import tempfile
+import time
+import wave
+import xml.etree.ElementTree as ET
+
+work = Path(sys.argv[1])
+out = Path("build/acceptance")
+out.mkdir(exist_ok=True, parents=True)
+
+
+def wait(label, probe, seconds=60):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            result = probe()
+            if result:
+                print("PASS", label, flush=True)
+                return result
+        except (sp.CalledProcessError, ET.ParseError):
+            pass
+        time.sleep(1)
+    raise RuntimeError(label)
+
+
+def seed(sol):
+    def action(name, **args):
+        return json.loads(sol("do", "ares." + name, "--args", json.dumps(args), "--json"))
+
+    wait("Sol host", lambda: sol("status", "--json"))
+    sol("app", "install", work / "host-app")
+    wait("managed Areēs", lambda: action("status"))
+    action("set", mode="creator")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as f:
+        f.setparams((1, 2, 8000, 0, "NONE", ""))
+        tone = b"".join(struct.pack("<h", int(600 * math.sin(i * math.tau * 220 / 8000)))
+                        for i in range(8000))
+        f.writeframes(tone * 180)
+    # A second, distinct original recording for authorized import.
+    with wave.open(str(work / "original.wav"), "wb") as f:
+        f.setparams((1, 2, 8000, 0, "NONE", ""))
+        f.writeframes(tone * 90)
+    conn = http.client.HTTPConnection("127.0.0.1", 18952, timeout=30)
+    conn.request("POST", "/api/upload?name=Low%20Tide.wav", buf.getvalue(), {
+        "Host": "ares.localhost:18952", "Origin": "http://ares.localhost:18952",
+        "X-Ares": "1", "Content-Type": "application/octet-stream"})
+    response = conn.getresponse()
+    if response.status != 200:
+        raise RuntimeError(response.status)
+    draft = json.load(response)
+    row = action("library_import_local", track=draft["id"])
+    action("session_save", current=dict(artist=row["artist"], track=row["track"],
+                                       draft=draft["media"]["hash"]), speed=1, repeat="off")
+    action("set", mode="listener")
+    print("Private audio ready", flush=True)
+
+
+def main(tmp):
+    env = dict(os.environ, HOME=tmp, SOL_NOTIFY="off")
+    suffix = ["--dir", tmp + "/data"]
+
+    def sol(*args):
+        return sp.check_output([work / "sol", *args, *suffix], env=env, timeout=45,
+                               text=True, stderr=sp.DEVNULL).strip()
+
+    sol("init", "--name", "Studio", "--device", "Anchor", "--listen", "127.0.0.1:18951",
+        "--ui", "127.0.0.1:18952", "--transport", "clearnet", "--files", tmp + "/drive")
+    proc = sp.Popen([work / "sol", "run", *suffix], env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    try:
+        seed(sol)
+        if "--host-only" not in sys.argv:
+            device(sol, Path(tmp) / "drive")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=20)
+
+
+def adb(*args):
+    return sp.check_output(["adb", *args], text=True, timeout=45).strip()
+
+
+def shell(*args):
+    return adb("shell", shlex.join(args))
+
+
+def capture(name):
+    (out / (name + ".png")).write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+
+
+def control(label, tap=True):
+    def find():
+        shell("uiautomator", "dump", "/data/local/tmp/window.xml")
+        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/window.xml"))
+        for node in tree.iter("node"):
+            if node.get("enabled") != "true":
+                continue
+            if label == "Search music field" and node.get("class") == "android.widget.EditText":
+                return node.get("bounds")
+            if label == "Seek.*" and node.get("class") == "android.widget.SeekBar":
+                print("SeekBar", node.get("text", "")[:40], node.get("content-desc", "")[:40])
+                return node.get("bounds")
+            if any(re.fullmatch(label, node.get(k, "").strip(), re.I) for k in ("text", "content-desc")):
+                return node.get("bounds")
+    try:
+        bounds = wait("accessible " + label, find, 12 if label == "Seek.*" else 60)
+    except RuntimeError:
+        # Never record other apps or the Sol approval dialog.
+        if "io.solarae.ares/.MainActivity" in shell("dumpsys", "activity", "top"):
+            capture("failed-control")
+        raise
+    print(label, bounds, flush=True)
+    if tap:
+        x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
+        shell("input", "tap", str((x+r)//2), str((y+b)//2))
+
+
+def playback(state, minimum=0, title="Low Tide"):
+    def probe():
+        dump = shell("dumpsys", "media_session")
+        block = re.search(r"io\.solarae\.ares/Ares[^\n]*\n(.*?)(?=\n *\S+/\S+ \(userId=|\Z)", dump, re.S)
+        if not block or title not in block[1]:
+            return
+        for line in block[1].splitlines():
+            match = re.search(r"state=PlaybackState.*?state=(?:[A-Z_]+\()?([23])\)?.*?position=(\d+)", line)
+            if match and int(match[1]) == state and int(match[2]) >= minimum:
+                print(line.strip(), flush=True)
+                return (int(match[2]),)
+    try:
+        return wait("playback state %s at >=%d ms" % (state, minimum), probe, 30)[0]
+    except RuntimeError:
+        for line in shell("dumpsys", "media_session").splitlines():
+            if "io.solarae.ares/" in line or "state=PlaybackState" in line:
+                print(line.strip()[:180])
+        raise
+
+
+def device(sol, drive):
+    if shell("getprop", "ro.kernel.qemu") != "1" or os.environ.get("GITHUB_ACTIONS") != "true":
+        raise RuntimeError("Disposable CI emulator required")
+    for command in ("wm size 1080x2340", "wm density 480", "settings put system font_scale 1.0",
+                    "settings put system screen_off_timeout 1800000", "input keyevent 82",
+                    "getprop ro.build.fingerprint", "wm size", "wm density", "settings get system font_scale"):
+        print(command, shell(*command.split()))
+    activity = "io.solarae.ares/.MainActivity"
+    shell("am", "start", "-W", "-n", activity)
+    control("Pair this phone in Sol.*", False)
+    control("Connect to Sol", False)
+    capture("clean")
+    adb("reverse", "tcp:18951", "tcp:18951")
+    adb("install", str(work / "mobile/build/sol.apk"))
+    shell("pm", "grant", "app.sol", "android.permission.POST_NOTIFICATIONS")
+    binary = shell("pm", "path", "app.sol").removeprefix("package:").replace("base.apk", "lib/x86_64/libsol.so")
+    files = "/data/user/0/app.sol/files"
+    prefix = ["run-as", "app.sol", binary]
+    suffix = ["--dir", files + "/sol"]
+    shell("run-as", "app.sol", "mkdir", "-p", "files/SolDrive")
+    shell(*prefix, "init", *suffix, "--join", "--device", "Phone",
+          "--transport", "clearnet", "--listen", "127.0.0.1:0", "--ui", "127.0.0.1:7777",
+          "--files", files + "/SolDrive")
+    shell("am", "start", "-W", "-n", "app.sol/.MainActivity")
+    wait("Sol Mobile daemon", lambda: shell(*prefix, "status", "--json", *suffix))
+    # Never include invitation arguments or device credentials in CI errors/artifacts.
+    pair = [*prefix, "pair", sol("invite", "--join"), *suffix]
+    try:
+        shell(*pair)
+    except sp.SubprocessError:
+        raise RuntimeError("Sol Mobile join failed") from None
+    time.sleep(5)
+    shell("am", "start", "-W", "-n", activity)
+    for label in ("Connect to Sol", "Continue", "Allow", "Anchor · .*"):
+        control(label)
+    control("Open player", False)
+    capture("paired")
+    control("Play")
+    playback(3)
+    control("Open player")
+    control("Pause", False)
+    capture("playing")
+    try:
+        control("Seek.*")
+    except RuntimeError:
+        # API 35 WebView may expose just the current time. Keep the media
+        # check independent, without reporting accessibility as passed.
+        print("WARNING: no accessible seek control")
+        # Midpoint measured on this exact 1080x2340 KVM player capture.
+        shell("input", "tap", "540", "1908")
+    position = playback(3, 60000)
+    if "isForeground=true" not in shell("dumpsys", "activity", "services", "io.solarae.ares"):
+        raise RuntimeError("Missing foreground service")
+    shell("input", "keyevent", "KEYCODE_HOME")
+    playback(3)
+    time.sleep(3)
+    shell("input", "keyevent", "KEYCODE_SLEEP")
+    wait("asleep", lambda: "mWakefulness=Asleep" in shell("dumpsys", "power"))
+    shell("cmd", "media_session", "dispatch", "pause")
+    paused = playback(2, position + 1000)
+    time.sleep(2)
+    if abs(playback(2) - paused) > 500:
+        raise RuntimeError("position advanced while paused")
+    shell("cmd", "media_session", "dispatch", "play")
+    playback(3)
+    time.sleep(4)
+    shell("cmd", "media_session", "dispatch", "pause")
+    playback(2, paused + 1000)
+    shell("cmd", "media_session", "dispatch", "play")
+    playback(3)
+    shell("input", "keyevent", "KEYCODE_WAKEUP")
+    time.sleep(1)
+    capture("wake")
+    shell("wm", "dismiss-keyguard")
+    shell("am", "start", "-W", "-n", activity)
+    control("Pause")
+    playback(2)
+    control("Close player")
+    control("Search")
+    control("Search music field")
+    shell("input", "text", "Harbor")
+    shell("input", "keyevent", "KEYCODE_ENTER")
+    time.sleep(1)
+    trace = work / "requests"
+    if trace.exists():
+        raise RuntimeError("Ordinary search contacted external service")
+    control("Search YouTube Music")
+    control("Fixture Singer", False)
+    capture("songs")
+    if trace.read_text().splitlines() != ["search"]:
+        raise RuntimeError("Expected one host query and no audio")
+    control(".*permission to save.*")
+    control("Save and play Harbor|Save & play")
+    playback(3, title="Harbor")
+    copies = list((drive / "Areēs" / "Music").rglob("*.wav"))
+    if len(copies) != 1 or copies[0].read_bytes() != (work / "original.wav").read_bytes():
+        raise RuntimeError("Expected one byte-identical SolDrive recording")
+    print("PASS verified private SolDrive audio")
+    capture("imported")
+    control("Save and play Harbor|Save & play")
+    time.sleep(2)
+    if trace.read_text().splitlines() != ["search", "audio"]:
+        raise RuntimeError("Duplicate retrieval")
+    # Receive the exact link offline, in a separate package without network permission.
+    # This disposable Google APIs image includes a handler for music.youtube.com.
+    # Turn off its supported-links preference only on this fresh CI profile.
+    if shell("pm", "path", "com.google.android.apps.youtube.music"):
+        shell("pm", "set-app-links-allowed", "--user", "0", "--package",
+              "com.google.android.apps.youtube.music", "false")
+    adb("install", str(work / "receiver.apk"))
+    shell("cmd", "role", "add-role-holder", "android.app.role.BROWSER", "io.ares.testbrowser")
+    shell("pm", "set-app-links-user-selection", "--user", "0", "--package",
+          "io.ares.testbrowser", "true", "music.youtube.com")
+    target = "https://music.youtube.com/watch?v=testAudio01"
+    handler = shell("cmd", "package", "resolve-activity", "--brief", "-a",
+                    "android.intent.action.VIEW", "-d", target)
+    print("Fixture intent handler", handler)
+    print(shell("cmd", "package", "query-activities", "--brief", "-a", "android.intent.action.VIEW", "-d", target))
+    if "io.ares.testbrowser/" not in handler and "ResolverActivity" not in handler:
+        raise RuntimeError("Unexpected online handler")
+    control("Open Harbor in YouTube|Open in YouTube")
+    # On AOSP the resolver can appear even after setting the browser role.
+    # Choose the fixture like a user. Never select an installed network browser.
+    picked = False
+    for attempt in range(5):
+        time.sleep(1)
+        if "verified fixture intent" in shell("logcat", "-d", "-s", "AresHandoff:I"):
+            break
+        capture("chooser-" + str(attempt))
+        try:
+            shell("uiautomator", "dump", "/data/local/tmp/chooser.xml")
+            tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/chooser.xml"))
+        except (sp.CalledProcessError, ET.ParseError):
+            continue
+        choices = {}
+        for node in tree.iter("node"):
+            if node.get("enabled") != "true":
+                continue
+            label = (node.get("text") or node.get("content-desc") or "").lower()
+            if "open with offline handoff test" in label:
+                picked = True
+            if label in ("offline handoff test", "just once", "only once", "once"):
+                choices[label] = node.get("bounds")
+        print("Offline chooser actions", choices)
+        for label in ("just once", "only once", "once", "offline handoff test"):
+            if label in choices and (picked or label == "offline handoff test"):
+                picked = True
+                x, y, r, b = map(int, re.findall(r"-?\d+", choices[label]))
+                shell("input", "tap", str((x+r)//2), str((y+b)//2))
+                break
+    def received():
+        events = shell("logcat", "-d", "-s", "AresHandoff:I")
+        if "verified fixture intent" in events:
+            return True
+        focus = shell("dumpsys", "window")
+        print([line.strip() for line in focus.splitlines() if "mCurrentFocus=" in line])
+        return False
+    wait("exact ACTION_VIEW and selected song URL", received, 15)
+    control("Song handoff verified", False)
+    capture("handoff")
+    shell("input", "keyevent", "KEYCODE_BACK")
+    shell("am", "start", "-W", "-n", activity)
+    control("Search music field")
+    shell("input", "keyevent", "KEYCODE_ENTER")
+    # Mobile hides the desktop Top result card. Verify the first actual
+    # track button, independently of the title in the input and mini-player.
+    def first_track():
+        shell("uiautomator", "dump", "/data/local/tmp/first.xml")
+        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/first.xml"))
+        for node in tree.iter("node"):
+            label = node.get("text", "") + " " + node.get("content-desc", "")
+            if re.search("Play .* by ", label, re.I):
+                if not re.search("Play Harbor by ", label, re.I):
+                    raise RuntimeError("Wrong first track")
+                return node.get("bounds")
+    time.sleep(1)
+    capture("local-first")
+    bounds = wait("first mobile track is Harbor", first_track, 20)
+    rows = json.loads(sol("do", "ares.search", "--args", '{"query":"Harbor"}', "--json"))
+    first = rows["library"][0]
+    if first["title"] != "Harbor" or not first.get("local_file") or not first["available"]:
+        raise RuntimeError("SolDrive result did not rank first")
+    shell("cmd", "media_session", "dispatch", "pause")
+    playback(2, title="Harbor")
+    x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
+    shell("input", "tap", str((x+r)//2), str((y+b)//2))
+    playback(3, title="Harbor")
+    if trace.read_text().splitlines() != ["search", "audio"]:
+        raise RuntimeError("Ordinary library replay contacted external service")
+    print("PASS one host-only query, one authorized audio request, local replay")
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    main(tmp)

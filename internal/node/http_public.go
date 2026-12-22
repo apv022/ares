@@ -70,7 +70,9 @@ func (n publicMedia) handler() http.Handler {
 		}
 		p := r.URL.Path
 		switch {
-		case p == "/favicon.svg" || p == "/favicon.ico":
+		case p == "/favicon.ico":
+			serveStatic(w, r, "favicon.ico", "image/x-icon")
+		case p == "/favicon.svg":
 			serveStatic(w, r, "favicon.svg", "image/svg+xml")
 		case p == "/static/logo.svg":
 			serveStatic(w, r, "logo.svg", "image/svg+xml")
@@ -277,7 +279,9 @@ func (n *Node) IndexHandler() http.Handler {
 		}
 		q := r.URL.Query()
 		switch {
-		case p == "/favicon.svg" || p == "/favicon.ico":
+		case p == "/favicon.ico":
+			serveStatic(w, r, "favicon.ico", "image/x-icon")
+		case p == "/favicon.svg":
 			serveStatic(w, r, "favicon.svg", "image/svg+xml")
 		case p == "/" || p == "/ares/v1/index":
 			writeJSON(w, ix.Info())

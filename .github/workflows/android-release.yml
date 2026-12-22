@@ -2,7 +2,7 @@ name: Signed Android release
 on:
   push:
     branches: [master]
-    paths: ['android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-release.yml', 'install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
+    paths: ['cmd/ares/**', 'scripts/stage-audio-helper.sh', 'scripts/audio/**', 'android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-release.yml', 'install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.repository == 'apv022/ares' && github.ref == 'refs/heads/master'
+    if: github.repository == 'apv022/ares' && github.ref == 'refs/heads/master' && vars.ARES_HELPER_SOURCE_READY == '1'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -44,7 +44,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: android/setup-ci-sdk.sh 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
-      - run: make check
+      - run: scripts/stage-audio-helper.sh
+      - run: ARES_REQUIRE_PAYLOAD=1 make check
       - run: android/build.sh "$VERSION" build/ares-unsigned.apk
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -64,7 +65,7 @@ jobs:
           retention-days: 1
   sign:
     needs: build
-    if: github.repository == 'apv022/ares' && github.ref == 'refs/heads/master'
+    if: github.repository == 'apv022/ares' && github.ref == 'refs/heads/master' && vars.ARES_HELPER_SOURCE_READY == '1'
       && vars.ARES_ANDROID_RELEASE_ENABLED == '1'
     environment: android-release
     runs-on: ubuntu-latest
@@ -112,7 +113,7 @@ jobs:
           set -euo pipefail
           tag="v$VERSION"
           gh release create "$tag" build/ares.apk build/ares-*.tar.gz build/SHA256SUMS --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "Ares $tag" --notes "Signed Android APK and attested Sol desktop bundles for commit $GITHUB_SHA." --draft
+            --target "$GITHUB_SHA" --title "Ares $tag" --notes "Signed Android APK and attested Sol desktop bundles with matching audio helper source and notices (ares-helper-sources.tar.gz) for commit $GITHUB_SHA." --draft
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
-            --jq '.isDraft and ([.assets[].name] | sort == ["SHA256SUMS","ares-darwin-amd64.tar.gz","ares-darwin-arm64.tar.gz","ares-linux-amd64.tar.gz","ares-linux-arm64.tar.gz","ares.apk"])' | grep -Fx true
+            --jq '.isDraft and ([.assets[].name] | sort == ["SHA256SUMS","ares-darwin-amd64.tar.gz","ares-darwin-arm64.tar.gz","ares-helper-sources.tar.gz","ares-linux-amd64.tar.gz","ares-linux-arm64.tar.gz","ares.apk"])' | grep -Fx true
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false

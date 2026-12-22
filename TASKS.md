@@ -1,5 +1,25 @@
 # Ares tasks
 
+## Live Songs follow-up
+
+- [x] Separate host-only extractor and explicit listener approval tested with a synthetic source response, private FLAC playback and seek through mobile Chromium. Exact ID, corrupted copies, unavailable service, timeout and library order covered.
+- [ ] Live service availability, direct audio permission and Android external browser handoff remain unverified. No public index or background requests.
+
+## Sol listener candidate
+
+- [x] Local race suite and vet, Chromium listener and operator tests, synthetic
+  audio quality and video rejection, two simulated devices, real paired Sol
+  daemons, loopback signed indexes, installer fixture and official Linux helper
+  with a local HTTP origin. See [phone measurements](docs/phone.md).
+- [x] Android API 35 emulator launch to Connect to Sol, disposable signature,
+  1080 × 2340, density 480, font scale 1.0. Both native ABIs inspected.
+- [x] Pinned Sol Mobile test APK build and managed host private WAV setup verified locally.
+- [x] KVM paired playback, named accessibility controls and sleep/resume passed on the pre-Songs candidate. Recheck these on each PR head.
+- [ ] End-to-end Sol Mobile approval on device, WebView playback, TalkBack,
+  media controls and insets on physical devices. No live Tor or public index.
+- [ ] Review [rebuilt helper source kit](docs/payload.md), verify signing
+  and attestations in GitHub CI and review remaining visual differences.
+
 ## Local CLI update
 
 - [x] Installer fixture checks the exact archive digest, release commit and workflow policy. Missing or rejected evidence leaves Sol registration and the executable untouched.
@@ -256,3 +276,15 @@ workflows without adopting accounts, cloud recommendations or commercial-stream 
 - [x] Stage magnet lists and metainfo paused. Allow explicit start/pause/seed/forget with files kept; setting a zero seed ratio doesn't prevent uploading pieces during the download.
 - [x] Regression coverage: two separate loopback nodes and the signed artist range path; draft bytes unavailable through the public media listener; mock Transmission RPC, and source MP3/M4A/FLAC through stock yt-dlp on local fixtures, and both 390px Studio import and full listener flows in headless Chromium.
 - [ ] Run the real-process Unix-socket acceptance suite in a normal runner. The Dot Cloud runner denies Unix socket bind. Real Transmission, Android hardware, and real Tor have not been verified for this change.
+
+## Additional release verification
+
+- [x] Replaced the previous Linux PyInstaller payload. Compared two isolated
+  builds and a network-free source kit rebuild. All four payload files matched.
+  Verified independent managed install, unchanged MP3, AAC/M4A and FLAC,
+  and rejection of combined video in the restricted import path.
+- [x] Anonymous public track playback and seek on Chromium and the verified
+  Tor Browser Linux 16.0.4 binary in a disposable loopback profile. JavaScript
+  was disabled for pages in the Tor Browser run. No live onion network test.
+- [x] Rechecked foreground control hit targets and quick access to history,
+  followed artists, albums, playlists, likes and verified host copies.

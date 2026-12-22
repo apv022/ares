@@ -34,6 +34,7 @@ import (
 
 // Options configures Open.
 type Options struct {
+	Bundled string
 	// Dir is the node's private data directory (0700).
 	Dir string
 	// Sol is the Sol API when Ares runs as a Sol app; nil when standalone.
@@ -46,12 +47,14 @@ type Options struct {
 
 // Node is one Ares node.
 type Node struct {
-	dir   string
-	sol   sol.API
-	logf  func(string, ...any)
-	now   func() time.Time
-	blobs store.Blobs
-	cache store.Disk // verified copies of other artists' media and artwork
+	songs   songSession
+	bundled string
+	dir     string
+	sol     sol.API
+	logf    func(string, ...any)
+	now     func() time.Time
+	blobs   store.Blobs
+	cache   store.Disk // verified copies of other artists' media and artwork
 
 	mu        sync.Mutex
 	cfg       Config
@@ -88,7 +91,7 @@ func Open(opts Options) (*Node, error) {
 		return nil, err
 	}
 	_ = os.Chmod(opts.Dir, 0o700)
-	n := &Node{dir: opts.Dir, sol: opts.Sol, logf: opts.Logf, now: opts.Now,
+	n := &Node{bundled: opts.Bundled, dir: opts.Dir, sol: opts.Sol, logf: opts.Logf, now: opts.Now,
 		follows: map[string]*Follow{}, records: map[string]*cachedRecord{}, bad: map[string]time.Time{},
 		fetching: map[string]chan struct{}{}}
 	if n.logf == nil {

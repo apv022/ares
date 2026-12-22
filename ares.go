@@ -2,7 +2,7 @@
 // manifest and the version.
 package ares
 
-import _ "embed"
+import "embed"
 
 // Version is the Ares version.
 const Version = "0.1.0"
@@ -17,3 +17,16 @@ var ManifestJSON []byte
 //
 //go:embed icon.svg
 var IconSVG []byte
+
+//go:embed LICENSE NOTICE GO-LICENSE
+var notices embed.FS
+
+// Notices returns the license and attribution texts for the CLI.
+func Notices() string {
+	var out string
+	for _, name := range []string{"NOTICE", "LICENSE", "GO-LICENSE"} {
+		b, _ := notices.ReadFile(name)
+		out += string(b) + "\n"
+	}
+	return out
+}

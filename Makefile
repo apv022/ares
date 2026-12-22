@@ -1,7 +1,8 @@
-# Ares needs only Go (see go.mod). `make check` is what CI and agents run before committing.
+# Core development builds use Go. The staged Linux helper build also needs the tools in docs/payload.md.
 .PHONY: build check test e2e manifest fixtures
 
 build:
+	@if [ "$$(go env GOOS)-$$(go env GOARCH)" = linux-amd64 ]; then scripts/stage-audio-helper.sh; fi
 	go build -o ares ./cmd/ares
 
 manifest:

@@ -2,9 +2,9 @@ name: Android APK checks
 on:
   push:
     branches: [master]
-    paths: ['android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
+    paths: ['cmd/ares/**', 'scripts/stage-audio-helper.sh', 'scripts/audio/**', 'android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
   pull_request:
-    paths: ['android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
+    paths: ['cmd/ares/**', 'scripts/stage-audio-helper.sh', 'scripts/audio/**', 'android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
 permissions:
   contents: read
 jobs:
@@ -14,6 +14,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - run: test "$(git rev-parse HEAD)" = "$EXPECTED" && git rev-parse HEAD
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -22,16 +26,16 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: android/setup-ci-sdk.sh 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
-      - run: make check
-      - run: scripts/test-install.sh
-      - run: android/build.sh 0.1.0 build/ares-unsigned.apk
+      - run: android/build.sh 0.1.13 build/ares-unsigned.apk
       - run: |
           BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/zipalign" -c -P 16 4 build/ares-unsigned.apk
-          "$BT/aapt2" dump badging build/ares-unsigned.apk | grep -E "^package: name='io.solarae.ares'.*versionName='0.1.0'"
+          "$BT/aapt2" dump badging build/ares-unsigned.apk | grep -E "^package: name='io.solarae.ares'.*versionName='0.1.13'"
           unzip -l build/ares-unsigned.apk | grep 'lib/arm64-v8a/libares.so'
           unzip -l build/ares-unsigned.apk | grep 'lib/x86_64/libares.so'
-      - name: Boot Android and smoke-test the local app
+      - name: Build isolated Sol test peers from go.mod
+        run: bash android/build-test-peer.sh
+      - name: Verify private playback on KVM
         timeout-minutes: 20
         run: |
           set -euo pipefail
@@ -44,15 +48,17 @@ jobs:
             --package 'system-images;android-35;google_apis;x86_64'
           test -s "$ANDROID_AVD_HOME/ares-ci.ini"
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx ares-ci
-          if [[ -e /dev/kvm ]]; then
-            sudo chown "$USER" /dev/kvm
-            accel=(-accel on)
-          else
-            export ANDROID_I_WANT_MY_TCG=yes
-            accel=(-accel off)
-          fi
+          mkdir -p build/acceptance
+          test -c /dev/kvm || { echo "KVM is required"; exit 1; }
+          sudo chown "$USER" /dev/kvm
+          {
+            uname -a
+            git rev-parse HEAD
+            go list -m github.com/apv022/sol
+            "$ANDROID_HOME/emulator/emulator" -accel-check
+          } | tee build/acceptance/runner.log
           "$ANDROID_HOME/emulator/emulator" @ares-ci -no-window -no-audio -no-boot-anim \
-            "${accel[@]}" -gpu software -no-snapshot > "$RUNNER_TEMP/ares-emulator.log" 2>&1 &
+            -accel on -gpu software -no-snapshot > "$RUNNER_TEMP/ares-emulator.log" 2>&1 &
           emulator_pid=$!
           cleanup() {
             result=$?
@@ -76,20 +82,46 @@ jobs:
           done
           BT="$ANDROID_HOME/build-tools/35.0.0"
           keytool -genkeypair -keystore "$RUNNER_TEMP/ares-test.p12" -storepass android -keypass android \
-            -alias test -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=Disposable Ares CI'
+            -alias test -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=Disposable Ares CI'
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/ares-test.p12" --ks-pass pass:android \
             --out build/ares-test.apk build/ares-unsigned.apk
           "$BT/apksigner" verify build/ares-test.apk
           adb install build/ares-test.apk
-          adb shell input keyevent 82
-          adb shell am start -W -n io.solarae.ares/.MainActivity
-          for i in {1..10}; do
-            if adb shell uiautomator dump /sdcard/ares-ui.xml >/dev/null &&
-                adb shell cat /sdcard/ares-ui.xml | grep -q 'Discover'; then
-              adb shell rm /sdcard/ares-ui.xml
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "Ares launched but Discover did not render" >&2
-          exit 1
+          sha256sum build/ares-test.apk | tee build/acceptance/sha256.txt
+          python3 -u android/paired.py "$(cat "$RUNNER_TEMP/paired-path")" 2>&1 | tee build/acceptance/device.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-review-${{ github.event.pull_request.head.sha || github.sha }}
+          retention-days: 14
+          path: |
+            build/acceptance/
+            build/ares-test.apk
+
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - run: test "$(git rev-parse HEAD)" = "$EXPECTED" && git rev-parse HEAD
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: scripts/stage-audio-helper.sh
+      - run: ARES_REQUIRE_PAYLOAD=1 make check
+      - run: scripts/test-install.sh
+      - name: Check bundled Songs support and matching source
+        run: |
+          set -euo pipefail
+          env -i PATH='' cmd/ares/audio/runtime/python -I -S -B -c '
+          from yt_dlp.extractor.youtube._search import YoutubeMusicSearchURLIE as Songs
+          assert Songs.suitable("https://music.youtube.com/search?q=Harbor#songs")
+          print(Songs.IE_NAME)'
+          scripts/build-desktop-release.sh 0.1.13
+          tar xOf build/ares-helper-sources.tar.gz ./SHA256SUMS | cmp - cmd/ares/audio/runtime/SHA256SUMS
+          tar xOf build/ares-helper-sources.tar.gz ./NOTICES | cmp - cmd/ares/audio/runtime/NOTICES
+          sha256sum build/ares-*.tar.gz
