@@ -282,7 +282,12 @@
   const rowSong = new WeakMap();
   function markPlaying() {
     const k = P.current ? tkey(P.current.artist, P.current.track) : '';
-    for (const r of document.querySelectorAll('.trow[data-key]')) r.classList.toggle('playing', rowSong.has(r) ? sameSong(P.current, rowSong.get(r)) : r.dataset.key === k);
+    const fetching = !!(P.current && (P.current.pending || !P.started) && !P.current.failed);
+    for (const r of document.querySelectorAll('.trow[data-key]')) {
+      const on = rowSong.has(r) ? sameSong(P.current, rowSong.get(r)) : r.dataset.key === k;
+      r.classList.toggle('playing', on);
+      r.classList.toggle('loading', on && fetching);
+    }
   }
   function card(e, opts = {}) {
     const c = el('div', 'card-tile');
@@ -372,7 +377,7 @@
           console.warn('Ares: could not play ' + e.title + ': ' + reason);
           failStreak++;
           const same = reason === lastFailure; lastFailure = reason;
-          e.failed = reason;
+          e.failed = reason; markPlaying();
           if (!P.queue.length || failStreak >= 3 || (failStreak >= 2 && same)) {
             renderNow(); renderQueues();
             $('now-sub').textContent = 'Couldn’t play: ' + reason + (e.yt ? ' Tap for details.' : '');
@@ -812,7 +817,7 @@
     audio.playbackRate = P.speed;
     tick();
   });
-  audio.addEventListener('playing', () => { if (P.current) console.info('Ares: playing ' + P.current.title); failStreak = 0; lastFailure = ''; if (P.current) delete P.current.failed; });
+  audio.addEventListener('playing', () => { if (P.current) console.info('Ares: playing ' + P.current.title); failStreak = 0; lastFailure = ''; if (P.current) delete P.current.failed; P.started = true; markPlaying(); });
   audio.addEventListener('play', () => { renderPlaying(); positionState(); listenAt = performance.now(); });
   audio.addEventListener('pause', () => { renderPlaying(); saveSoon(); countListen(); listenAt = 0; });
   audio.addEventListener('ratechange', positionState);

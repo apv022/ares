@@ -85,4 +85,10 @@ func TestFingerTapPlaysSongRowsInBrowser(t *testing.T) {
 	check(`document.getElementById('np-from').textContent==='Radio · Hotline Bling'`)
 	tap(row("Gods Plan") + `.querySelector('.art')`)
 	check(`!document.querySelector('#audio').paused && document.querySelector('#now-title')?.textContent.includes('Gods Plan')`)
+	// In the Library, a finger tap on a saved song plays it too, and its heart matches.
+	run(`document.querySelector('#bottom-nav [data-tab=library]').click()`)
+	lrow := `[...document.querySelectorAll('#library-list .trow')].find(r=>r.textContent.includes('Hotline Bling'))`
+	check(lrow + ` && ` + lrow + `.querySelector('.like').getAttribute('aria-pressed')==='true'`)
+	tap(lrow + `.querySelector('.t1')`)
+	check(`!document.querySelector('#audio').paused && document.querySelector('#now-title')?.textContent.includes('Hotline Bling') && ` + lrow + `.classList.contains('playing')`)
 }

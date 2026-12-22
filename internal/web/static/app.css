@@ -675,3 +675,15 @@ input[type="search"], .openlink input, .lib-controls select { border-radius: 999
 .top-card .top-txt .t2 { margin-top: 6px; }
 
 .dl-report { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.4; background: var(--surface-2); padding: 12px; border-radius: 10px; max-height: 60vh; overflow: auto; user-select: text; -webkit-user-select: text; }
+
+/* Tap feedback: a row or tile answers the finger at once, and a song being fetched says so
+   on its own row until it starts. Transform and opacity only, so it stays smooth. */
+.trow-main, .tile-main { transition: transform .12s ease-out, background-color .12s; }
+.trow-main:active, .tile-main:active { transform: scale(.98); background-color: rgb(255 255 255 / .07); }
+.trow.loading .art-play { opacity: 1; }
+.trow.loading .art-play svg { display: none; }
+.trow.loading .art-play::after { content: ""; width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgb(255 255 255 / .35); border-top-color: #fff; animation: row-spin .8s linear infinite; }
+.trow.loading .trow-num { visibility: hidden; position: relative; }
+.trow.loading .trow-num::after { visibility: visible; content: ""; position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--label-3); border-top-color: var(--tint-text); animation: row-spin .8s linear infinite; }
+@keyframes row-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .trow-main:active, .tile-main:active { transform: none; } }
