@@ -54,16 +54,22 @@ func (n *Node) songTool(ctx context.Context, dir string, args ...string) ([]byte
 	defer closeProxy()
 	base := []string{
 		"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--no-cache-dir", "--no-warnings",
-		"--fixup", "never", "--proxy", proxy, "--retries", "0", "--extractor-retries", "0", "--socket-timeout", "8",
+		// Phones drop connections now and then: retry a few times before giving up.
+		"--fixup", "never", "--proxy", proxy, "--retries", "3", "--extractor-retries", "2", "--fragment-retries", "3",
+		"--retry-sleep", "1", "--socket-timeout", "15",
 	}
 	cmd := n.audioCommand(ctx, n.bundled, append(base, args...)...)
-	buf := limitedWriter{max: 1 << 20}
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.WaitDelay = dir, n.importEnvironment(dir, proxy), &buf, 2*time.Second
+	buf := limitedWriter{max: 4 << 20}
+	errs := limitedWriter{max: 16 << 10}
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = dir, n.importEnvironment(dir, proxy), &buf, &errs, 2*time.Second
 	err = cmd.Run()
 	if ctx.Err() != nil {
 		return nil, sol.Errorf("source_failed", "YouTube Music timed out. Try again.")
 	}
 	if err != nil || buf.Len() >= buf.max {
+		if why := ytError(errs.Bytes()); why != "" {
+			return nil, sol.Errorf("source_failed", "YouTube Music said: "+why)
+		}
 		return nil, sol.Errorf("source_failed", "YouTube Music unavailable or no supported audio. Open in YouTube.")
 	}
 	return buf.Bytes(), nil
@@ -88,7 +94,7 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 		return nil, err
 	}
 	var page struct {
-		Entries []struct{ ID, Title, Track, Artist, Uploader, Channel string }
+		Entries []ytEntry
 	}
 	if json.Unmarshal(data, &page) != nil || page.Entries == nil {
 		return nil, sol.Errorf("source_failed", "No valid Songs response.")
@@ -112,7 +118,7 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 			continue
 		}
 		seen[e.ID] = true
-		artist := clip(firstSet(e.Artist, e.Uploader, e.Channel), 120)
+		artist := clip(e.artist(), 120)
 		n.songs.offered[e.ID] = offer{now.Add(24 * time.Hour), title, artist} // a queue built from results can play much later
 		out = append(out, song{e.ID, title, artist})
 		if len(out) == 20 {
@@ -216,7 +222,7 @@ func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]so
 		return nil, err
 	}
 	var page struct {
-		Entries []struct{ ID, Title, Track, Artist, Uploader, Channel string }
+		Entries []ytEntry
 	}
 	if json.Unmarshal(data, &page) != nil || page.Entries == nil {
 		return nil, sol.Errorf("source_failed", "No valid radio response.")
@@ -235,7 +241,7 @@ func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]so
 			continue
 		}
 		seen[e.ID] = true
-		artist := clip(strings.TrimSuffix(firstSet(e.Artist, e.Uploader, e.Channel), " - Topic"), 120)
+		artist := clip(e.artist(), 120)
 		n.songs.offered[e.ID] = offer{now.Add(24 * time.Hour), title, artist}
 		out = append(out, song{e.ID, title, artist})
 		if len(out) == 25 {
@@ -288,4 +294,45 @@ func (n *Node) waitSongs(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// ytError is yt-dlp's last ERROR line in plain words, short and without the video id
+// prefix, so a failed song says why ("Video unavailable", "Sign in to confirm...").
+func ytError(stderr []byte) string {
+	var last string
+	for _, line := range strings.Split(string(stderr), "\n") {
+		if i := strings.Index(line, "ERROR:"); i >= 0 {
+			last = strings.TrimSpace(line[i+6:])
+		}
+	}
+	if last == "" {
+		return ""
+	}
+	// "[youtube] abcdefghijk: Video unavailable" -> "Video unavailable"
+	if strings.HasPrefix(last, "[") {
+		if _, rest, ok := strings.Cut(last, "]"); ok {
+			last = strings.TrimSpace(rest)
+		}
+	}
+	if id, rest, ok := strings.Cut(last, ": "); ok && songID.MatchString(id) {
+		last = rest
+	}
+	if i := strings.Index(last, ". Use --cookies"); i > 0 {
+		last = last[:i+1]
+	}
+	return clip(last, 160)
+}
+
+// ytEntry is one flat result from yt-dlp. YouTube Music fills different fields for
+// songs, videos and uploads, so the artist comes from whichever is there.
+type ytEntry struct {
+	ID, Title, Track, Artist, Uploader, Channel, Creator string
+	Artists                                              []string
+	Creators                                             []string
+	Duration                                             float64
+}
+
+func (e ytEntry) artist() string {
+	a := firstSet(e.Artist, strings.Join(e.Artists, ", "), strings.Join(e.Creators, ", "), e.Creator, e.Channel, e.Uploader)
+	return strings.TrimSpace(strings.TrimSuffix(a, " - Topic"))
 }
