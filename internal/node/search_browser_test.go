@@ -24,6 +24,7 @@ func indexFixture(t *testing.T) (*Node, func()) {
 	n.mbIndex().base = mb.URL
 	src, _ := filepath.Abs("../../fixtures/audio/low-tide.flac")
 	other, _ := filepath.Abs("../../fixtures/audio/first-light.ogg")
+	third, _ := filepath.Abs("../../fixtures/audio/harbor-drift.mp3")
 	thumb := filepath.Join(t.TempDir(), "thumb.jpg")
 	writeTestJPEG(t, thumb, 160, 90)
 	entries, _ := json.Marshal(map[string]any{"entries": []map[string]any{
@@ -41,6 +42,11 @@ case "$last" in
  'https://music.youtube.com/search?q=drake#songs'|'https://music.youtube.com/search?q=Drake#songs')
    echo '{"entries":[{"id":"ddddddddddd","title":"Hotline Bling","artist":"Drake"},{"id":"eeeeeeeeeee","title":"Gods Plan","artist":"Drake"}]}' ;;
  https://music.youtube.com/search*) echo '{"entries":[]}' ;;
+ 'https://music.youtube.com/watch?v=eeeeeeeeeee&list=RDAMVMeeeeeeeeeee')
+   echo '{"entries":[{"id":"eeeeeeeeeee","title":"Gods Plan","artist":"Drake"},{"id":"fffffffffff","title":"Passionfruit","channel":"Drake - Topic"}]}' ;;
+ 'https://music.youtube.com/watch?v=eeeeeeeeeee')
+   mkdir -p 'NA - NA'; cp %[5]q 'NA - NA/NA Gods Plan.mp3'
+   echo eeeeeeeeeee ;;
  'https://music.youtube.com/watch?v=ddddddddddd')
    mkdir -p 'NA - NA'; cp %[4]q 'NA - NA/NA Hotline Bling.ogg'
    echo ddddddddddd ;;
@@ -49,7 +55,7 @@ case "$last" in
    echo aaaaaaaaaaa ;;
  *) exit 2 ;;
 esac
-`, entries, src, thumb, other)
+`, entries, src, thumb, other, third)
 	if err := os.WriteFile(n.bundled, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +164,12 @@ func TestIndexSearchPlayAndPagesInBrowser(t *testing.T) {
 			shot("youtube")
 			run(`[...document.querySelectorAll('#results .trow.result')].find(r=>r.querySelector('.t1').textContent==='Hotline Bling').querySelector('.trow-main').click()`)
 			check(`!document.querySelector('#audio').paused && document.querySelector('#audio').src.includes('/api/owned/') && document.querySelector('#now-title')?.textContent.includes('Hotline Bling')`)
+			// When Up next runs out, autoplay continues with YouTube Music's radio for the song.
+			run(`[...document.querySelectorAll('#results .trow.result')].find(r=>r.querySelector('.t1').textContent==='Gods Plan').querySelector('.trow-main').click()`)
+			check(`!document.querySelector('#audio').paused && document.querySelector('#now-title')?.textContent.includes('Gods Plan')`)
+			run(`document.querySelector('#now-playing').showModal(); document.querySelector('#np-queue').click()`)
+			check(`[...document.querySelectorAll('.queue-panel .qrow .t1')].some(x=>x.textContent==='Passionfruit')`)
+			run(`document.querySelector('#now-playing').close()`)
 			// With the index unreachable, search says so instead of "nothing found".
 			n.mbIndex().base = "http://127.0.0.1:9"
 			run(`document.querySelector('#q').value='zzqx';document.querySelector('#search-form').requestSubmit()`)

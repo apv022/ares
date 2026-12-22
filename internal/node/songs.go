@@ -93,7 +93,7 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 			delete(n.songs.offered, id)
 		}
 	}
-	if n.songs.offered == nil || len(n.songs.offered) > 180 {
+	if n.songs.offered == nil || len(n.songs.offered) > 2000 {
 		n.songs.offered = make(map[string]time.Time)
 	}
 	seen := map[string]bool{}
@@ -104,7 +104,7 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 			continue
 		}
 		seen[e.ID] = true
-		n.songs.offered[e.ID] = now.Add(10 * time.Minute)
+		n.songs.offered[e.ID] = now.Add(24 * time.Hour) // a queue built from results can play much later
 		out = append(out, song{e.ID, title, clip(firstSet(e.Artist, e.Uploader, e.Channel), 120)})
 		if len(out) == 20 {
 			break
@@ -164,4 +164,68 @@ func (n *Node) saveSong(ctx context.Context, id string) (map[string]string, erro
 		return nil, sol.Errorf("source_failed", "No new supported audio. Check the Library or open in YouTube.")
 	}
 	return result(r.Imported[0].ID), nil
+}
+
+// songRadio lists songs YouTube Music plays after the given one (its "radio" mix),
+// found through yt-dlp. With no video id, the song is first looked up by title and
+// artist. The results can be saved like search results.
+func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]song, error) {
+	if video != "" && !songID.MatchString(video) {
+		return nil, sol.Errorf("bad_request", "Not a YouTube song.")
+	}
+	if video == "" {
+		q := strings.TrimSpace(artist + " " + title)
+		if q == "" {
+			return nil, sol.Errorf("bad_request", "Name a song.")
+		}
+		found, err := n.searchSongs(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		if len(found) == 0 {
+			return []song{}, nil
+		}
+		video = found[0].ID
+	}
+	n.songs.search.Lock()
+	defer n.songs.search.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	dir, err := os.MkdirTemp(n.dir, ".songs-")
+	if err != nil {
+		return nil, sol.Errorf("source_failed", "Host storage unavailable.")
+	}
+	defer os.RemoveAll(dir)
+	data, err := n.songTool(ctx, dir, "--flat-playlist", "--skip-download", "--dump-single-json", "--playlist-end", "30", "--",
+		"https://music.youtube.com/watch?v="+video+"&list=RDAMVM"+video)
+	if err != nil {
+		return nil, err
+	}
+	var page struct {
+		Entries []struct{ ID, Title, Track, Artist, Uploader, Channel string }
+	}
+	if json.Unmarshal(data, &page) != nil || page.Entries == nil {
+		return nil, sol.Errorf("source_failed", "No valid radio response.")
+	}
+	now := n.now()
+	n.songs.om.Lock()
+	defer n.songs.om.Unlock()
+	if n.songs.offered == nil || len(n.songs.offered) > 2000 {
+		n.songs.offered = make(map[string]time.Time)
+	}
+	seen := map[string]bool{video: true}
+	out := []song{}
+	for _, e := range page.Entries {
+		title := clip(firstSet(e.Track, e.Title), 200)
+		if !songID.MatchString(e.ID) || seen[e.ID] || title == "" {
+			continue
+		}
+		seen[e.ID] = true
+		n.songs.offered[e.ID] = now.Add(24 * time.Hour)
+		out = append(out, song{e.ID, title, clip(strings.TrimSuffix(firstSet(e.Artist, e.Uploader, e.Channel), " - Topic"), 120)})
+		if len(out) == 25 {
+			break
+		}
+	}
+	return out, nil
 }

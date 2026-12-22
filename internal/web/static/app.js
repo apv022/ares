@@ -291,12 +291,23 @@
     if (!e || !e.pending) return Promise.resolve(e);
     if (e.resolving) return e.resolving;
     e.resolving = resolveChain = resolveChain.catch(() => {}).then(async () => {
-      const ref = e.yt ? await act('ares.song_save', { id: e.yt }) : await act('ares.index_play', { id: e.idx });
+      let ref;
+      if (e.yt) {
+        const hint = { id: e.yt };
+        try { ref = await act('ares.song_save', hint); }
+        catch (err) {
+          // After a restart the host no longer remembers which results it offered: look the
+          // song up again, then save it.
+          if (!/search again/i.test(err.message || '')) throw err;
+          await act('ares.songs', { query: (e.name && e.name !== 'YouTube Music' ? e.name + ' ' : '') + e.title }).catch(() => []);
+          ref = await act('ares.song_save', hint);
+        }
+      } else ref = await act('ares.index_play', { id: e.idx });
       syncDrive();
       await loadLibraryData();
       const item = lib.get(tkey(ref.artist, ref.track));
       if (!item) throw new Error('Saved, but not in the Library yet. Try again.');
-      return Object.assign(entryFromLib(item), { idx: e.idx, artistId: e.artistId, albumId: e.albumId, auto: e.auto, reason: e.reason });
+      return Object.assign(entryFromLib(item), { idx: e.idx, yt: e.yt, artistId: e.artistId, albumId: e.albumId, auto: e.auto, reason: e.reason });
     });
     e.resolving.catch(() => { e.resolving = null; });
     return e.resolving;
@@ -409,6 +420,10 @@
     if (!entries.length) { toast('Nothing playable here', true); return; }
     if (P.queue.length + entries.length - 1 > 100) { toast('This will not fit in Up next (100 tracks)', true); return; }
     const [first, ...rest] = entries;
+    // A new list replaces autoplay's leftover picks and any queued copy of the same songs.
+    const keys = new Set(entries.flatMap(e => [tkey(e.artist, e.track), e.yt || videoOf(e), songKey(e.title, e.name)]).filter(k => k && k !== '\0'));
+    const keep = (x) => !x.auto && !keys.has(tkey(x.artist, x.track)) && !keys.has(x.yt || videoOf(x) || '-') && !keys.has(songKey(x.title, x.name));
+    P.queue = P.queue.filter(keep); if (P.unshuffled) P.unshuffled = P.unshuffled.filter(keep);
     P.queue.unshift(...rest); if (P.unshuffled) P.unshuffled.unshift(...rest);
     playNow(first, from);
   }
@@ -486,10 +501,10 @@
   }
   window.addEventListener('pagehide', () => flushListen(P.current, true));
 
-  let autoplayFor = '';
+  let autoplayFor = '', autoplayNote = '';
   async function maybeAutoplay() {
     const e = P.current;
-    if (!e || P.suggest || P.repeat !== 'off' || !P.auto || (e.draftHash && !e.idx) || P.queue.length > 2) return;
+    if (!e || P.suggest || P.repeat !== 'off' || !P.auto || P.queue.length > 2) return;
     // Radio refills itself as it runs low; autoplay adds related tracks when Up next ends
     // (and keeps topping up its own picks), but never mixes into a queue you built.
     const radio = (P.from || '').startsWith('Radio');
@@ -498,7 +513,7 @@
     if (!radio && P.queue.length && !onlyAuto) return;
     const k = tkey(e.artist, e.track);
     if (autoplayFor === k) return;
-    autoplayFor = k;
+    autoplayFor = k; autoplayNote = '';
     if (e.idx) {
       // Only songs in the music index, never the same song twice.
       try {
@@ -508,6 +523,18 @@
         const add = songs.slice(0, Math.min(10, 100 - P.queue.length)).map(s => Object.assign(idxEntry(s), radio ? { auto: 'radio' } : { reason: 'Autoplay', auto: 'autoplay' }));
         if (add.length) { P.queue.push(...add); if (P.unshuffled) P.unshuffled.push(...add); renderQueues(); saveSoon(); prefetchNext(); return; }
       } catch (_) { /* fall back to catalog radio */ }
+    }
+    // YouTube Music's own radio for the song works for anything: a search result, a saved
+    // song or an index song. Saved files without a known video are looked up by name.
+    if (e.yt || videoOf(e) || e.idx || e.draftHash || e.title) {
+      try {
+        const seen = new Set([e, ...P.played.slice(-80), ...P.queue].flatMap(x => [x.yt || videoOf(x), songKey(x.title, x.name)]).filter(Boolean));
+        const list = await act('ares.song_radio', { video: e.yt || videoOf(e) || '', title: e.title || '', artist: e.name && e.name !== 'YouTube Music' ? e.name : '' });
+        if (P.current !== e || P.queue.length > 2) return;
+        const add = (list || []).filter(y => !seen.has(y.id) && !seen.has(songKey(y.title, y.artist))).slice(0, Math.min(10, 100 - P.queue.length))
+          .map(y => Object.assign(ytEntry(y), radio ? { auto: 'radio' } : { reason: 'Autoplay', auto: 'autoplay' }));
+        if (add.length) { P.queue.push(...add); if (P.unshuffled) P.unshuffled.push(...add); renderQueues(); saveSoon(); prefetchNext(); return; }
+      } catch (err) { autoplayNote = 'Autoplay couldn’t find songs: ' + (err.message || 'no answer'); renderQueues(); }
     }
     try {
       const r = await act('ares.radio', { artist: e.artist, track: e.track, limit: 15 });
@@ -1035,7 +1062,7 @@
     root.querySelector('.q-clear').disabled = !P.queue.length;
     root.querySelector('.q-save-btn').disabled = !P.queue.length;
     root.querySelector('.q-head h3').textContent = 'Up next' + (P.queue.length ? ' · ' + P.queue.length : '') + (P.shuffle ? ' · shuffled' : '');
-    if (!P.queue.length) box.append(el('li', 'empty-note', P.repeat === 'all' && P.played.length ? 'Repeat all starts the played tracks again.' : 'Nothing queued. Use Play next or Add to queue on any track.'));
+    if (!P.queue.length) box.append(el('li', 'empty-note', P.repeat === 'all' && P.played.length ? 'Repeat all starts the played tracks again.' : autoplayNote || 'Nothing queued. Use Play next or Add to queue on any track.'));
     P.queue.forEach((t, i) => {
       const row = el('li', 'qrow'); row.dataset.index = String(i);
       const txt = el('button', 'txt linkish'); txt.type = 'button'; txt.tabIndex = -1;

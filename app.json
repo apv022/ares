@@ -422,6 +422,25 @@
       "effect": "read"
     },
     {
+      "name": "ares.song_radio",
+      "description": "List songs YouTube Music plays after a song (its radio), to keep playing.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "artist": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "video": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
       "name": "ares.song_save",
       "description": "Save a recent Songs result, with its cover art and tags, in the private host library.",
       "input": {

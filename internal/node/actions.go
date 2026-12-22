@@ -297,6 +297,17 @@ var Actions = []Action{
 			}
 			return n.searchSongs(ctx, in.Query)
 		}),
+	act("ares.song_radio", "List songs YouTube Music plays after a song (its radio), to keep playing.", sol.EffectRead,
+		obj(nil, map[string]*sol.Schema{"video": str(), "title": str(), "artist": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Video, Title, Artist string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can request an external search.")
+			}
+			return n.songRadio(ctx, in.Video, in.Title, in.Artist)
+		}),
 	act("ares.song_save", "Save a recent Songs result, with its cover art and tags, in the private host library.", sol.EffectWrite,
 		obj([]string{"id"}, map[string]*sol.Schema{"id": str(), "authorized": boolean()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct {
