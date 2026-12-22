@@ -508,6 +508,22 @@
       "effect": "write"
     },
     {
+      "name": "ares.song_stream",
+      "description": "Start saving a recent Songs result and get an address that plays it while it downloads.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
       "name": "ares.search",
       "description": "Search the private library and signed catalogs, including optional indexes.",
       "input": {

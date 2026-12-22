@@ -389,6 +389,7 @@
   function playStream(e, url, autoplay, saved, fail) {
     P.logged = false; pendingSeek = 0;
     e.stream = url;
+    console.info('Ares: streaming ' + e.title);
     audio.loop = P.repeat === 'one';
     audio.src = url;
     audio.defaultPlaybackRate = P.speed; audio.playbackRate = P.speed;

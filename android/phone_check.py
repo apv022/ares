@@ -125,6 +125,7 @@ def playing(title, seconds=120):
         if re.search(r"Ares: could not play", log):
             raise RuntimeError("Ares said: " + re.findall(r"Ares: could not play[^\"]*", log)[-1])
         if re.search(r"Ares: playing " + re.escape(title), log):
+            print("media session:", "Ares listed" if "io.solarae.ares/" in shell("dumpsys", "media_session") else "no Ares session yet", flush=True)
             return True
     try:
         return wait("playing " + title, probe_any, seconds)
@@ -161,6 +162,10 @@ def song_end_to_end():
     adb("reverse", "tcp:8971", "tcp:8971")
     search_and_play()
     playing("Fixture Song")
+    # It started from the download in progress, not after it.
+    if "Ares: streaming Fixture Song" not in adb("logcat", "-d", "-s", "chromium:I"):
+        raise RuntimeError("the song did not start while it was downloading")
+    print("PASS started playing while downloading", flush=True)
     (out / "phone-song.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     downloads = log.read_text().count("media") if log.exists() else 0
     if downloads == 0:

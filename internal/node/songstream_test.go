@@ -233,3 +233,61 @@ func TestStreamingInBrowser(t *testing.T) {
 		t.Fatalf("library: %+v", l)
 	}
 }
+
+// YouTube refusing the link partway through the first try: the stream of that try ends,
+// never continuing with the bytes of the next try, and the song still saves whole.
+func TestStreamOfARefusedTryEndsCleanly(t *testing.T) {
+	t.Setenv("SOL_FILES", t.TempDir())
+	n := openTestNode(t)
+	n.mbIndex().base = "http://127.0.0.1:9"
+	src, _ := filepath.Abs("../../fixtures/audio/low-tide.flac")
+	audio, _ := os.ReadFile(src)
+	tries := filepath.Join(t.TempDir(), "tries")
+	n.bundled = filepath.Join(t.TempDir(), "fixture")
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+for last; do :; done
+src='%[1]s'; half=%[2]d
+case "$last" in
+ 'https://music.youtube.com/search?q=Refuse#songs') echo '{"entries":[{"id":"refuseAAAAA","title":"Low Tide","artist":"Ares fixture"}]}' ;;
+ 'https://music.youtube.com/watch?v=refuseAAAAA')
+   echo try >> '%[3]s'
+   f='03 Low Tide.flac'
+   echo '{"id":"refuseAAAAA","title":"Low Tide","track":"Low Tide","artist":"Ares fixture","ext":"flac","filesize":%[4]d}' > '03 Low Tide.info.json'
+   if [ "$(wc -l < '%[3]s')" -eq 1 ]; then
+     head -c "$half" "$src" > "$f.part"; sleep 1
+     echo 'ERROR: [download] Got error: HTTP Error 403: Forbidden' >&2; exit 1
+   fi
+   tail -c +$((half / 2 + 1)) "$src" > "$f.part"; sleep 0.5; mv "$f.part" "$f"; cp "$src" "$f"; echo refuseAAAAA ;;
+ *) exit 2 ;;
+esac
+`, src, len(audio)/2, tries, len(audio))
+	if err := os.WriteFile(n.bundled, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := n.searchSongs(ctx, "Refuse"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := n.StreamSong(ctx, "refuseAAAAA")
+	if err != nil || got["url"] == "" {
+		t.Fatal(got, err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(n.servePartial))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/api/partial/refuseAAAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if len(body) >= len(audio) || !bytes.Equal(body, audio[:len(body)]) {
+		t.Fatalf("the first try's stream: %d bytes, a clean start of the song: %v", len(body), bytes.Equal(body, audio[:min(len(body), len(audio))]))
+	}
+	if _, err := n.saveSong(ctx, "refuseAAAAA"); err != nil {
+		t.Fatal(err)
+	}
+	if l := n.Locals(); len(l) != 1 || l[0].Size != int64(len(audio)) {
+		t.Fatalf("%+v", l)
+	}
+}

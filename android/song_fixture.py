@@ -6,7 +6,7 @@ app's own bundled yt-dlp downloads. Every media request is logged, so a test can
 download from a replay out of the library.
     android/song_fixture.py PORT SONG.m4a LOG
 """
-import json, sys
+import json, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 port, song, log = int(sys.argv[1]), sys.argv[2], sys.argv[3]
@@ -50,8 +50,23 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/media/%s.m4a" % VIDEO:
             with open(log, "a") as f:
                 f.write("media\n")
+            # Sent in pieces over a few seconds, like a phone on a slow connection, so the
+            # song can start playing before its download has finished.
             with open(song, "rb") as f:
-                return self.send(200, f.read(), "audio/mp4")
+                body = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mp4")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            step = len(body) // 8 + 1
+            try:
+                for i in range(0, len(body), step):
+                    self.wfile.write(body[i:i + step])
+                    self.wfile.flush()
+                    time.sleep(0.8)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         self.send(404, b"", "text/plain")
 
 

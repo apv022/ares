@@ -2,14 +2,12 @@ package node
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +33,6 @@ type songJob struct {
 
 	mu       sync.Mutex
 	file     *os.File // the file yt-dlp writes; kept open, so it stays readable after renames
-	size     int64    // the whole file's size, from yt-dlp's info file
 	mime     string
 	ended    time.Time
 	readyOne sync.Once
@@ -43,14 +40,15 @@ type songJob struct {
 
 const keepStreams = 30 * time.Minute
 
-// songJobFor returns the running or recent download for a song, starting one if needed.
+// songJobFor returns the running download for a song, starting one if none is running.
+// A finished download is never reused: a new request checks the library again.
 func (n *Node) songJobFor(id string) *songJob {
 	n.songs.jm.Lock()
 	defer n.songs.jm.Unlock()
 	if n.songs.jobs == nil {
-		n.songs.jobs = map[string]*songJob{}
+		n.songs.jobs, n.songs.streams = map[string]*songJob{}, map[string]*songJob{}
 	}
-	n.pruneSongJobsLocked()
+	n.pruneStreamsLocked()
 	if j := n.songs.jobs[id]; j != nil {
 		return j
 	}
@@ -60,11 +58,12 @@ func (n *Node) songJobFor(id string) *songJob {
 	return j
 }
 
-// pruneSongJobsLocked forgets failed downloads at once and finished ones after a while,
-// keeping the few newest so a song playing from its stream can finish.
-func (n *Node) pruneSongJobsLocked() {
+// pruneStreamsLocked closes the files of streams whose download failed at once, and of
+// finished ones after a while, keeping the few newest so a song playing from its stream
+// can finish.
+func (n *Node) pruneStreamsLocked() {
 	var finished []*songJob
-	for id, j := range n.songs.jobs {
+	for id, j := range n.songs.streams {
 		select {
 		case <-j.done:
 		default:
@@ -75,7 +74,7 @@ func (n *Node) pruneSongJobsLocked() {
 		j.mu.Unlock()
 		if old {
 			j.close()
-			delete(n.songs.jobs, id)
+			delete(n.songs.streams, id)
 			continue
 		}
 		finished = append(finished, j)
@@ -83,7 +82,7 @@ func (n *Node) pruneSongJobsLocked() {
 	sort.Slice(finished, func(a, b int) bool { return finished[a].ended.After(finished[b].ended) })
 	for _, j := range finished[min(len(finished), 6):] {
 		j.close()
-		delete(n.songs.jobs, j.id)
+		delete(n.songs.streams, j.id)
 	}
 }
 
@@ -101,6 +100,9 @@ func (n *Node) runSongJob(j *songJob) {
 		// A new try (after YouTube refused a link) starts from an empty folder: forget the
 		// file of the try before, so a stream never mixes two downloads.
 		j.close()
+		n.songs.jm.Lock()
+		n.songs.streams[j.id] = j
+		n.songs.jm.Unlock()
 		stop := make(chan struct{})
 		go j.watch(dir, stop)
 		return func() { close(stop) }
@@ -114,23 +116,21 @@ func (n *Node) runSongJob(j *songJob) {
 	j.mu.Unlock()
 	j.readyOne.Do(func() { close(j.ready) })
 	close(j.done)
-	if err != nil {
-		n.songs.jm.Lock()
-		if n.songs.jobs[j.id] == j {
-			delete(n.songs.jobs, j.id)
-		}
-		n.songs.jm.Unlock()
+	n.songs.jm.Lock()
+	if n.songs.jobs[j.id] == j {
+		delete(n.songs.jobs, j.id)
 	}
+	n.songs.jm.Unlock()
 }
 
 var streamTypes = map[string]string{".m4a": "audio/mp4", ".mp4": "audio/mp4", ".aac": "audio/aac", ".mp3": "audio/mpeg",
 	".webm": "audio/webm", ".opus": "audio/ogg", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".flac": "audio/flac", ".wav": "audio/wav"}
 
-// watch waits for yt-dlp's info file and the audio file it writes, then opens the audio.
+// watch waits for the audio file yt-dlp writes, then opens it. The file is kept open, so
+// it stays readable when yt-dlp renames it at the end and Ares moves it into the library.
 func (j *songJob) watch(dir string, stop <-chan struct{}) {
 	t := time.NewTicker(100 * time.Millisecond)
 	defer t.Stop()
-	var size int64
 	for {
 		select {
 		case <-stop:
@@ -139,19 +139,12 @@ func (j *songJob) watch(dir string, stop <-chan struct{}) {
 		}
 		var media string
 		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
-			}
-			name := d.Name()
-			switch {
-			case strings.HasSuffix(name, ".info.json") && size == 0:
-				size = infoFileSize(p)
-			case streamTypes[filepath.Ext(strings.TrimSuffix(name, ".part"))] != "" && !strings.HasSuffix(name, ".ytdl"):
+			if err == nil && !d.IsDir() && streamTypes[filepath.Ext(strings.TrimSuffix(d.Name(), ".part"))] != "" {
 				media = p
 			}
 			return nil
 		})
-		if size <= 0 || media == "" {
+		if media == "" {
 			continue
 		}
 		f, err := os.Open(media)
@@ -159,26 +152,11 @@ func (j *songJob) watch(dir string, stop <-chan struct{}) {
 			continue
 		}
 		j.mu.Lock()
-		j.file, j.size, j.mime = f, size, streamTypes[filepath.Ext(strings.TrimSuffix(media, ".part"))]
+		j.file, j.mime = f, streamTypes[filepath.Ext(strings.TrimSuffix(media, ".part"))]
 		j.mu.Unlock()
 		j.readyOne.Do(func() { close(j.ready) })
 		return
 	}
-}
-
-// infoFileSize reads the exact size of the chosen format; an estimate doesn't count.
-func infoFileSize(path string) int64 {
-	raw, err := os.ReadFile(path)
-	if err != nil || len(raw) > 8<<20 {
-		return 0
-	}
-	var info struct {
-		Filesize int64 `json:"filesize"`
-	}
-	if json.Unmarshal(raw, &info) != nil || info.Filesize <= 0 || info.Filesize > 256<<20 {
-		return 0
-	}
-	return info.Filesize
 }
 
 // StreamSong starts saving a recent result and returns an address that plays it while it
@@ -206,7 +184,7 @@ func (n *Node) StreamSong(ctx context.Context, id string) (map[string]string, er
 	default:
 	}
 	j.mu.Lock()
-	ok := j.file != nil && j.size > 0
+	ok := j.file != nil
 	j.mu.Unlock()
 	if !ok {
 		return map[string]string{}, nil
@@ -214,84 +192,67 @@ func (n *Node) StreamSong(ctx context.Context, id string) (map[string]string, er
 	return map[string]string{"url": "/api/partial/" + id}, nil
 }
 
-// servePartial serves a downloading song's bytes, waiting for bytes not yet written. A download that fails ends the response early, so the player stops instead of
-// playing a cut-off file.
+// servePartial serves a downloading song's bytes. Until the download has finished, the
+// file is sent whole from the start, as it grows, without ranges or a length: a player
+// that knows it can seek reads the end of an MP4 first, and those bytes come last. A
+// download that fails, or starts over after YouTube refused a link, breaks the response
+// off, so the player stops and waits for the saved copy instead of taking a cut-off file
+// as the whole song. Once finished, it is an ordinary file with ranges.
 func (n *Node) servePartial(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimPrefix(r.URL.Path, "/api/partial/")
 	n.songs.jm.Lock()
-	j := n.songs.jobs[id]
+	j := n.songs.streams[id]
 	n.songs.jm.Unlock()
+	gone := func() { writeErr(w, sol.Errorf("not_found", "This song is no longer downloading. Play it again.")) }
 	if !songID.MatchString(id) || j == nil {
-		writeErr(w, sol.Errorf("not_found", "This song is no longer downloading. Play it again."))
+		gone()
 		return
 	}
 	j.mu.Lock()
-	f, total, mime := j.file, j.size, j.mime
+	f, mime := j.file, j.mime
 	j.mu.Unlock()
-	if f == nil || total <= 0 {
-		writeErr(w, sol.Errorf("not_found", "This song is no longer downloading. Play it again."))
+	if f == nil {
+		gone()
 		return
 	}
-	// Until the download has finished, the file is served whole and without ranges. A
-	// player that knows it can seek reads the end of an MP4 first, and those bytes arrive
-	// last, so it would wait for the whole download; without ranges it plays from the start
-	// as bytes come. A seek past what has arrived plays the saved copy instead (app.js).
-	finished := false
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Cache-Control", "no-store")
 	select {
 	case <-j.done:
-		finished = true
-	default:
-	}
-	start, end := int64(0), total-1
-	if h := r.Header.Get("Range"); h != "" && finished {
-		a, b, ok := strings.Cut(strings.TrimPrefix(h, "bytes="), "-")
-		s, err1 := strconv.ParseInt(a, 10, 64)
-		if !strings.HasPrefix(h, "bytes=") || !ok || strings.Contains(b, ",") || err1 != nil || s < 0 || s >= total {
-			w.Header().Set("Content-Range", "bytes */"+strconv.FormatInt(total, 10))
-			http.Error(w, "range not satisfiable", http.StatusRequestedRangeNotSatisfiable)
+		if j.err != nil {
+			gone()
 			return
 		}
-		start = s
-		if b != "" {
-			e, err := strconv.ParseInt(b, 10, 64)
-			if err != nil || e < start {
-				http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
-				return
-			}
-			end = min(e, total-1)
+		st, err := f.Stat()
+		if err != nil {
+			gone()
+			return
 		}
+		serveSeeker(w, r, mime, st.Size(), io.NewSectionReader(f, 0, st.Size()))
+		return
+	default:
 	}
-	w.Header().Set("Content-Type", mime)
-	if finished {
-		w.Header().Set("Accept-Ranges", "bytes")
-	} else {
-		w.Header().Set("Accept-Ranges", "none")
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
-	if finished && r.Header.Get("Range") != "" {
-		w.Header().Set("Content-Range", "bytes "+strconv.FormatInt(start, 10)+"-"+strconv.FormatInt(end, 10)+"/"+strconv.FormatInt(total, 10))
-		w.WriteHeader(http.StatusPartialContent)
-	}
+	w.Header().Set("Accept-Ranges", "none")
 	if r.Method == http.MethodHead {
 		return
 	}
 	flusher, _ := w.(http.Flusher)
 	buf := make([]byte, 64<<10)
-	off, idle := start, time.Now()
-	for off <= end {
+	var off int64
+	idle := time.Now()
+	for {
 		j.mu.Lock()
 		same := j.file == f
 		j.mu.Unlock()
 		if !same {
-			return // the download failed, was dropped, or started over: never mix two files
+			panic(http.ErrAbortHandler)
 		}
 		st, err := f.Stat()
 		if err != nil {
-			return
+			panic(http.ErrAbortHandler)
 		}
 		if avail := st.Size(); avail > off {
-			k, err := f.ReadAt(buf[:min(int64(len(buf)), avail-off, end-off+1)], off)
+			k, err := f.ReadAt(buf[:min(int64(len(buf)), avail-off)], off)
 			if k > 0 {
 				if _, werr := w.Write(buf[:k]); werr != nil {
 					return
@@ -303,22 +264,25 @@ func (n *Node) servePartial(w http.ResponseWriter, r *http.Request) {
 				idle = time.Now()
 			}
 			if err != nil && err != io.EOF {
-				return
+				panic(http.ErrAbortHandler)
 			}
 			continue
 		}
 		select {
 		case <-j.done:
-			if st2, err := f.Stat(); err != nil || st2.Size() <= off {
-				return // finished short of the promised size: end here
+			if j.err != nil {
+				panic(http.ErrAbortHandler)
 			}
-			continue
+			if st2, err := f.Stat(); err == nil && st2.Size() > off {
+				continue
+			}
+			return // the whole song has been sent
 		case <-r.Context().Done():
 			return
 		case <-time.After(100 * time.Millisecond):
 		}
 		if time.Since(idle) > 90*time.Second {
-			return
+			panic(http.ErrAbortHandler)
 		}
 	}
 }

@@ -27,7 +27,8 @@ type songSession struct {
 	om      sync.Mutex
 	offered map[string]offer
 	jm      sync.Mutex
-	jobs    map[string]*songJob
+	jobs    map[string]*songJob // downloads running now
+	streams map[string]*songJob // recent downloads a player may still be reading
 }
 
 // offer is a result the host showed: until when it may be saved, and its labels, so a
