@@ -270,7 +270,7 @@ func TestPairedSol(t *testing.T) {
 	t.Log("verified SolDrive/Areēs/Music/Signal/Waves/03 Pulse.flac")
 	// Register only a thin external client on a joined sibling, with no host installation.
 	const phone = "Phone"
-	run(phone, "init", "--join", "--files-mode", "open", "--device", phone, "--files", filepath.Join(root, phone, "drive"), "--ui", freeAddr(t), "--listen", "127.0.0.1:0", "--transport", "clearnet")
+	run(phone, "init", "--join", "--device", phone, "--files", filepath.Join(root, phone, "drive"), "--ui", freeAddr(t), "--listen", "127.0.0.1:0", "--transport", "clearnet")
 	start(phone)
 	run(phone, "pair", run(listener, "invite", "--join"))
 	reg := cmd(phone, "app", "connect")

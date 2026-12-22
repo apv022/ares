@@ -104,7 +104,13 @@ def control(label, tap=True):
                 continue
             if any(re.fullmatch(label, node.get(k, "").strip(), re.I) for k in ("text", "content-desc")):
                 return node.get("bounds")
-    bounds = wait("accessible " + label, find)
+    try:
+        bounds = wait("accessible " + label, find)
+    except RuntimeError:
+        # Never record other apps or the Sol approval dialog.
+        if "io.solarae.ares/.MainActivity" in shell("dumpsys", "window", "windows").split("mCurrentFocus=")[-1].splitlines()[0]:
+            capture("failed-control")
+        raise
     print(label, bounds, flush=True)
     if tap:
         x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
@@ -122,7 +128,13 @@ def playback(state, minimum=0):
             if match and int(match[1]) == state and int(match[2]) >= minimum:
                 print(line.strip(), flush=True)
                 return (int(match[2]),)
-    return wait("playback state %s at >=%d ms" % (state, minimum), probe, 30)[0]
+    try:
+        return wait("playback state %s at >=%d ms" % (state, minimum), probe, 30)[0]
+    except RuntimeError:
+        for line in shell("dumpsys", "media_session").splitlines():
+            if "io.solarae.ares/" in line or "state=PlaybackState" in line:
+                print(line.strip()[:180])
+        raise
 
 
 def device(sol):
@@ -145,7 +157,7 @@ def device(sol):
     prefix = ["run-as", "app.sol", binary]
     suffix = ["--dir", files + "/sol"]
     shell("run-as", "app.sol", "mkdir", "-p", "files/SolDrive")
-    shell(*prefix, "init", *suffix, "--join", "--device", "Phone", "--files-mode", "open",
+    shell(*prefix, "init", *suffix, "--join", "--device", "Phone",
           "--transport", "clearnet", "--listen", "127.0.0.1:0", "--ui", "127.0.0.1:7777",
           "--files", files + "/SolDrive")
     shell("am", "start", "-W", "-n", "app.sol/.MainActivity")
