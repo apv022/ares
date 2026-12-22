@@ -117,7 +117,7 @@ def control(label, tap=True):
         bounds = wait("accessible " + label, find, 12 if label == "Seek.*" else 60)
     except RuntimeError:
         # Never record other apps or the Sol approval dialog.
-        if "io.solarae.ares/.MainActivity" in shell("dumpsys", "window", "windows").split("mCurrentFocus=")[-1].splitlines()[0]:
+        if "io.solarae.ares/.MainActivity" in shell("dumpsys", "window").split("mCurrentFocus=")[-1].splitlines()[0]:
             capture("failed-control")
         raise
     print(label, bounds, flush=True)
@@ -250,6 +250,11 @@ def device(sol, drive):
     if trace.read_text().splitlines() != ["search", "audio"]:
         raise RuntimeError("Duplicate retrieval")
     # Receive the exact link offline, in a separate package without network permission.
+    # This disposable Google APIs image includes a handler for music.youtube.com.
+    # Turn off its supported-links preference only on this fresh CI profile.
+    if shell("pm", "path", "com.google.android.apps.youtube.music"):
+        shell("pm", "set-app-links-allowed", "--user", "0", "--package",
+              "com.google.android.apps.youtube.music", "false")
     adb("install", str(work / "receiver.apk"))
     shell("cmd", "role", "add-role-holder", "android.app.role.BROWSER", "io.ares.testbrowser")
     shell("pm", "set-app-links-user-selection", "--user", "0", "--package",
@@ -269,9 +274,6 @@ def device(sol, drive):
         time.sleep(1)
         if "verified fixture intent" in shell("logcat", "-d", "-s", "AresHandoff:I"):
             break
-        focus = shell("dumpsys", "window", "windows")
-        if not any("ResolverActivity" in line or "android/" in line for line in focus.splitlines() if "mCurrentFocus=" in line):
-            continue
         capture("chooser-" + str(attempt))
         try:
             shell("uiautomator", "dump", "/data/local/tmp/chooser.xml")
@@ -298,13 +300,14 @@ def device(sol, drive):
         events = shell("logcat", "-d", "-s", "AresHandoff:I")
         if "verified fixture intent" in events:
             return True
-        focus = shell("dumpsys", "window", "windows")
+        focus = shell("dumpsys", "window")
         print([line.strip() for line in focus.splitlines() if "mCurrentFocus=" in line])
         return False
     wait("exact ACTION_VIEW and selected song URL", received, 15)
     control("Song handoff verified", False)
     capture("handoff")
     shell("input", "keyevent", "KEYCODE_BACK")
+    shell("am", "start", "-W", "-n", activity)
     control("Search music field")
     shell("input", "keyevent", "KEYCODE_ENTER")
     control("Top result", False)
