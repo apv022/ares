@@ -15,6 +15,7 @@ if [[ -n $pin ]]; then
   [[ $pin =~ ^[a-z2-7]{52}$ ]]
   sed -i "s|^var publisher = map\[string\]string{|var publisher = map[string]string{\n\t\"ares\": \"$pin\",|" "$work/sol/internal/daemon/latest.go"
 fi
-grep -q '"ares":' "$work/sol/internal/daemon/latest.go" || { echo "This Sol doesn't trust an Ares publisher yet."; exit 1; }
+# Only the publisher map counts: Sol also names Ares in other maps (its Android package).
+awk '/^var publisher = map/,/^}/' "$work/sol/internal/daemon/latest.go" | grep -q '"ares":' || { echo "This Sol doesn't trust an Ares publisher yet."; exit 1; }
 (cd "$work/sol" && GOWORK=off go build -o "$work/releasecheck" ./cmd/releasecheck)
 "$work/releasecheck" ares "$version" "$dir"

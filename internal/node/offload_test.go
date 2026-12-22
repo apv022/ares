@@ -20,6 +20,8 @@ type filesFake struct {
 	sol.API
 	old   bool
 	calls []sol.ActionCall
+	// paused has the first status answer be a job waiting for its device, for a moment.
+	paused bool
 }
 
 func (f *filesFake) CallAction(ctx context.Context, req sol.ActionCall) (sol.ActionResult, error) {
@@ -38,6 +40,16 @@ func (f *filesFake) CallAction(ctx context.Context, req sol.ActionCall) (sol.Act
 		out = sol.OffloadJob{ID: "job1", Kind: strings.TrimPrefix(req.Action, "files."), DeviceName: "Home server", State: sol.JobRunning, Rev: 1,
 			Files: len(in.Paths), Items: []sol.FileOffload{{Path: in.Paths[0], State: sol.OffloadCopying, Size: 100, Have: 50}}}
 	case "files.offload_status":
+		var in struct{ After uint64 }
+		_ = json.Unmarshal(req.Args, &in)
+		if f.paused && in.After < 2 {
+			out = sol.OffloadJob{ID: "job1", Kind: "offload", DeviceName: "Home server", State: sol.JobPaused, Rev: 2, Files: 2,
+				Message: "Home server is not connected; this goes on when it is"}
+			break
+		}
+		if f.paused {
+			time.Sleep(1500 * time.Millisecond)
+		}
 		out = sol.OffloadJob{ID: "job1", Kind: "offload", DeviceName: "Home server", State: sol.JobDone, Rev: 2, Files: 2, Done: 1, Kept: 1, Freed: 4096,
 			Items: []sol.FileOffload{{Path: "Ares/Music/Ares fixture/Edited.flac", State: sol.OffloadKept, Reason: sol.OffloadChanged, Message: "It changed since you asked."}}}
 	case "files.offload_cancel":
@@ -157,7 +169,7 @@ func TestOffloadInBrowser(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("SOL_FILES", root)
 	n := openTestNode(t)
-	n.sol = &filesFake{}
+	n.sol = &filesFake{paused: true}
 	n.place = "Laptop"
 	lib := filepath.Join(root, "Ares", "Music")
 	_ = os.MkdirAll(lib, 0o700)
@@ -210,6 +222,8 @@ func TestOffloadInBrowser(t *testing.T) {
 		_ = p.Screenshot(ctx, filepath.Join(dir, "offload-pick.png"))
 	}
 	run(`document.getElementById('off-start').click()`)
+	// A job waiting for its device reads as waiting, with Sol's reason, and no song as failed.
+	check(`/^Waiting for Home server/.test(document.getElementById('off-state').textContent) && /goes on when it is/.test(document.getElementById('off-msg').textContent) && document.getElementById('off-kept-head').hidden`)
 	check(`/Offloaded 1 of 2 songs, 0 MB freed|Offloaded 1 of 2 songs/.test(document.getElementById('off-state').textContent) && /It changed since you asked/.test(document.getElementById('off-kept').textContent) && document.getElementById('off-cancel').hidden`)
 	if dir := os.Getenv("ARES_SHOTS"); dir != "" {
 		_ = p.Screenshot(ctx, filepath.Join(dir, "offload-done.png"))

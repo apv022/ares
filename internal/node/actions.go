@@ -389,6 +389,8 @@ var Actions = []Action{
 		}),
 	act("ares.sync_status", "Say whether this device shares its library, likes, playlists, history and player with your other devices through Sol Drive, and when each device last changed something.", sol.EffectRead,
 		obj(nil, map[string]*sol.Schema{}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			// Looking at it is a good moment to pick up what the other devices changed.
+			_, _ = n.SyncLibrary(ctx)
 			out := n.SyncStatus(ctx)
 			out["anchor"] = n.AnchorInfo(ctx)
 			return out, nil

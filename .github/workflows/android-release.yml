@@ -134,7 +134,7 @@ jobs:
         env:
           CHANNEL_B64: ${{ secrets.ARES_CHANNEL_KEY_B64 }}
           VERSION: ${{ needs.build.outputs.version }}
-          SOL_REF: e80b2bff1ffb80618468fed7abb5b90b52260434
+          SOL_REF: c6a48ddc7ca9f6a3b8a30813c9ea63835e7586be
         run: |
           set -euo pipefail
           if [[ -z ${CHANNEL_B64:-} ]]; then echo "No ARES_CHANNEL_KEY_B64 secret: skipping the Sol update offer."; exit 0; fi
@@ -148,7 +148,7 @@ jobs:
           unset CHANNEL_B64
           scripts/sol-offer.sh "$RUNNER_TEMP/solbin" "$key" "$VERSION" build
           # Sol's own release check, once the pinned Sol trusts an Ares publisher.
-          if grep -q '"ares":' "$RUNNER_TEMP/sol/internal/daemon/latest.go"; then
+          if awk '/^var publisher = map/,/^}/' "$RUNNER_TEMP/sol/internal/daemon/latest.go" | grep -q '"ares":'; then
             stage=$(mktemp -d)
             cp build/ares.apk build/ares-*.tar.gz build/SHA256SUMS build/sol-channel.bin "$stage/"
             scripts/check-sol-offer.sh "$RUNNER_TEMP/sol" "$VERSION" "$stage"

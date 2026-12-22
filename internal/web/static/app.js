@@ -300,7 +300,9 @@
   function renderOffload(j) {
     $('off-pick').hidden = true; $('off-progress').hidden = false;
     const back = j.kind === 'bring_back';
-    const verb = back ? 'Downloading' : 'Offloading to ' + (j.device || 'your device');
+    // A paused job waits for a device and goes on by itself: never a failed song.
+    const verb = j.state === 'paused' ? 'Waiting for ' + (j.device || 'your device')
+      : back ? 'Downloading' : 'Offloading to ' + (j.device || 'your device');
     $('off-state').textContent = j.finished
       ? (back ? 'Downloaded ' : 'Offloaded ') + j.done + ' of ' + j.files + (j.files === 1 ? ' song' : ' songs') + (j.freed ? ', ' + mb(j.freed) + ' freed' : '') + '.'
       : verb + ': ' + j.done + ' of ' + j.files + (j.files === 1 ? ' song' : ' songs') + ' done' + (j.freed ? ', ' + mb(j.freed) + ' freed so far' : '') + '.';

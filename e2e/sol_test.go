@@ -140,7 +140,7 @@ func TestPairedSol(t *testing.T) {
 		defer res.Body.Close()
 		data, err := io.ReadAll(res.Body)
 		if err != nil || res.StatusCode != want {
-			t.Fatalf("%s: HTTP %d, want %d, read error %v", path, res.StatusCode, want, err)
+			t.Fatalf("%s: HTTP %d, want %d, read error %v: %.300s", path, res.StatusCode, want, err, data)
 		}
 		return data
 	}
