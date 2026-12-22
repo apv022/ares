@@ -345,7 +345,7 @@ func (n *Node) runDownloader(ctx context.Context, c Config, dir, link string, pr
 	args := append([]string{"--proxy", proxy}, downloaderArgs(c.KeepFormat, dir, link)...)
 	cmd := n.audioCommand(ctx, c.Downloader, args...)
 	cmd.Dir = dir
-	cmd.Env = importEnvironment(dir, proxy)
+	cmd.Env = n.importEnvironment(dir, proxy)
 	cmd.WaitDelay = 3 * time.Second
 	w := &downloadProgress{log: limitedWriter{max: 16 << 10}, notify: progress}
 	cmd.Stdout, cmd.Stderr = w, w
@@ -365,8 +365,8 @@ func (n *Node) runDownloader(ctx context.Context, c Config, dir, link string, pr
 	return res, w.log.String(), err
 }
 
-func importEnvironment(dir, proxy string) []string {
-	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "XDG_CONFIG_HOME=" + dir, "LANG=C.UTF-8", "http_proxy=" + proxy, "https_proxy=" + proxy, "HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy}
+func (n *Node) importEnvironment(dir, proxy string) []string {
+	return append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "XDG_CONFIG_HOME=" + dir, "LANG=C.UTF-8", "http_proxy=" + proxy, "https_proxy=" + proxy, "HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy}, n.helperEnv...)
 }
 
 // PreviewDownload returns a bounded, user-requested review of a pasted link; it saves nothing.
@@ -401,7 +401,7 @@ func (n *Node) PreviewDownload(ctx context.Context, link string) ([]SourceResult
 	}
 	defer closeProxy()
 	cmd := n.audioCommand(ctx, c.Downloader, "--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--fixup", "never", "--no-cache-dir", "--proxy", proxy, "--flat-playlist", "--skip-download", "--dump-single-json", "--playlist-end", strconv.Itoa(maxImportPreview), "--", u.String())
-	cmd.Dir, cmd.Env = dir, importEnvironment(dir, proxy)
+	cmd.Dir, cmd.Env = dir, n.importEnvironment(dir, proxy)
 	cmd.WaitDelay = 3 * time.Second
 	buf := limitedWriter{max: 2 << 20}
 	cmd.Stdout = &buf
@@ -425,6 +425,31 @@ func (n *Node) PreviewDownload(ctx context.Context, link string) ([]SourceResult
 func (n *Node) audioCommand(ctx context.Context, tool string, args ...string) *exec.Cmd {
 	if tool != "" && tool == n.bundled {
 		args = append([]string{"-I", "-S", "-B", "-m", "yt_dlp"}, args...)
+		if n.pythonHome != "" {
+			// Android's launcher takes the unpacked Python files' folder first.
+			args = append([]string{"--ares-home", n.pythonHome}, args...)
+		}
 	}
 	return exec.CommandContext(ctx, tool, args...)
+}
+
+// HelperVersion runs the bundled yt-dlp with --version: a self-check for builds that carry it.
+func (n *Node) HelperVersion(ctx context.Context) (string, error) {
+	if n.bundled == "" {
+		return "", sol.Errorf("not_configured", "this build carries no yt-dlp")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	dir, err := os.MkdirTemp(n.dir, ".helper-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	cmd := n.audioCommand(ctx, n.bundled, "--ignore-config", "--version")
+	cmd.Dir, cmd.Env = dir, append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "LANG=C.UTF-8"}, n.helperEnv...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("yt-dlp did not start: %v: %s", err, strings.TrimSpace(clip(string(out), 400)))
+	}
+	return strings.TrimSpace(string(out)), nil
 }

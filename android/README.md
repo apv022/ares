@@ -1,10 +1,16 @@
 # Ares for Android
 
-Configure Sol Mobile and choose **Connect to Sol**. Approve access to your
+Choose **Use this phone** to run Ares on the phone itself: search, yt-dlp and the
+library all run inside the app, with no computer online. In Settings, choose Sol's
+folder in the file picker and saved songs are copied to `Ares/Music` there, so Sol
+syncs them to your other devices. The interpreter is CPython 3.13 for Android and
+yt-dlp 2026.12.12 (see [licenses](licenses/README.md)); `android/python.sh` fetches
+them pinned by SHA-256 and compiles the small launcher. This makes the APK larger.
+
+Or configure Sol Mobile and choose **Connect to Sol**. Approve access to your
 own devices and select a reachable host running Ares. The APK uses a
 random authenticated loopback origin to carry WebView requests over the
-selected Sol connection. It contains no Ares host, artist key generation,
-Studio backend, downloader or library service. A failed connection returns
+selected Sol connection. A failed connection returns
 to host selection. Existing local profile data is left in app storage.
 Uninstalling can delete that data. Use a signed upgrade.
 

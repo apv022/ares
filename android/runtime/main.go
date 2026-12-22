@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"github.com/apv022/ares/internal/listener"
+	"github.com/apv022/ares/internal/phone"
 	"github.com/apv022/sol/sdk/go/sol"
 	"net/url"
 	"sync"
@@ -67,6 +68,48 @@ func aresStart(device, apiURL, appToken *C.char) *C.char {
 	// JNI expects modified UTF-8. Encode device names losslessly.
 	b, _ := json.Marshal(choices)
 	return C.CString(base64.StdEncoding.EncodeToString(b))
+}
+
+var local *phone.Running
+
+// aresStartLocal runs Ares on the phone itself (phone-only mode) and returns the app origin,
+// or nil when it cannot start.
+//
+//export aresStartLocal
+func aresStartLocal(dir, library, nativeDir, pythonHome *C.char) *C.char {
+	mu.Lock()
+	defer mu.Unlock()
+	if stop != nil {
+		stop()
+		stop = nil
+	}
+	if local != nil {
+		return C.CString(local.Origin)
+	}
+	r, err := phone.Start(phone.Options{Dir: C.GoString(dir), Library: C.GoString(library), NativeDir: C.GoString(nativeDir), PythonHome: C.GoString(pythonHome)})
+	if err != nil {
+		return nil
+	}
+	local = r
+	return C.CString(r.Origin)
+}
+
+// aresHelperVersion runs the bundled yt-dlp with --version in phone-only mode: a self-check
+// the app logs, so a build whose interpreter cannot start is caught.
+//
+//export aresHelperVersion
+func aresHelperVersion() *C.char {
+	mu.Lock()
+	r := local
+	mu.Unlock()
+	if r == nil {
+		return C.CString("not running")
+	}
+	v, err := r.Node().HelperVersion(context.Background())
+	if err != nil {
+		return C.CString("error: " + err.Error())
+	}
+	return C.CString(v)
 }
 
 //export aresFree

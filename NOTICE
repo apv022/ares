@@ -12,3 +12,7 @@ Selected static modules and Python sources are packaged without source
 patches. The packaged application exposes the terms with “ares notices”.
 The helper kit includes original sources, terms and rebuild scripts.
 See docs/payload.md. No PyInstaller binaries or JavaScript engines are bundled.
+
+The Android APK's phone-only mode carries the same yt-dlp release on CPython 3.13.16
+for Android (Chaquopy's MIT-licensed build), with OpenSSL and SQLite. See
+android/licenses/README.md; the APK includes those notices as assets/python/NOTICES.

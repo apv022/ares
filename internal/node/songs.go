@@ -46,7 +46,7 @@ func (n *Node) songTool(ctx context.Context, dir string, args ...string) ([]byte
 	}
 	cmd := n.audioCommand(ctx, n.bundled, append(base, args...)...)
 	buf := limitedWriter{max: 1 << 20}
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.WaitDelay = dir, importEnvironment(dir, proxy), &buf, 2*time.Second
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.WaitDelay = dir, n.importEnvironment(dir, proxy), &buf, 2*time.Second
 	err = cmd.Run()
 	if ctx.Err() != nil {
 		return nil, sol.Errorf("source_failed", "YouTube Music timed out. Try again.")

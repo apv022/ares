@@ -4,7 +4,7 @@
 |---|---|
 | Linux x86-64 glibc, OpenSSL 3, zlib, system CA roots, executable private storage | Source-built yt-dlp and private interpreter inside Ares. Tested on Debian 13. This build references glibc 2.38 symbols. |
 | Linux arm64, macOS amd64/arm64 and other targets | No bundled helper. Import audio files in Studio or explicitly configure a compatible local tool. |
-| Android | No downloader, transfers or Studio. |
+| Android | Phone-only mode runs yt-dlp 2026.12.12 on CPython 3.13.16 for Android (Chaquopy target build, MIT) through Ares's launcher. See android/licenses. Connecting to a host keeps working. |
 
 The sole Linux x86-64 desktop executable contains an independent process
 payload. At startup it checks and restores versioned private files by SHA-256.

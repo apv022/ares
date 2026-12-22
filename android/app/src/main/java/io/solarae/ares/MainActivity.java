@@ -22,12 +22,16 @@ public final class MainActivity extends Activity {
     private WebView view;
     private int generation;
     private android.content.SharedPreferences prefs;
+    private static final int DRIVE = 41;
     private static native String startAres(String dir, String api, String token);
+    private static native String startLocal(String dir, String library, String nativeDir, String pythonHome);
+    private static native String helperVersion();
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("sol", MODE_PRIVATE);
-        start(prefs.getString("host", ""));
+        if ("phone".equals(prefs.getString("mode", ""))) startPhone();
+        else start(prefs.getString("host", ""));
     }
 
     private void start(String host) {
@@ -56,6 +60,60 @@ public final class MainActivity extends Activity {
                 } else choose(reply, host);
             });
         }, "ares-start").start();
+    }
+
+    private java.io.File library() { return new java.io.File(getFilesDir(), "Music"); }
+
+    /** Phone-only mode: Ares and its yt-dlp run inside this app; no other device is needed. */
+    private void startPhone() {
+        int attempt = ++generation;
+        if (view != null) {
+            PlaybackService.end();
+            view.destroy();
+            view = null;
+        }
+        TextView status = new TextView(this);
+        status.setGravity(android.view.Gravity.CENTER);
+        status.setText("Starting Ares on this phone…");
+        mount(status);
+        new Thread(() -> {
+            String result = null;
+            try {
+                System.loadLibrary("ares");
+                java.io.File home = PythonFiles.prepare(this);
+                result = startLocal(new java.io.File(getFilesDir(), "node").getAbsolutePath(), library().getAbsolutePath(),
+                    getApplicationInfo().nativeLibraryDir, home == null ? "" : home.getAbsolutePath());
+            } catch (LinkageError ignored) {}
+            String reply = result;
+            runOnUiThread(() -> {
+                if (attempt != generation || isDestroyed() || isFinishing()) return;
+                if (reply != null && reply.startsWith("http://127.0.0.1:")) {
+                    prefs.edit().putString("mode", "phone").apply();
+                    showAres(reply);
+                    syncDrive();
+                    new Thread(() -> android.util.Log.i("Ares", "phone yt-dlp: " + helperVersion()), "ares-check").start();
+                } else {
+                    prefs.edit().remove("mode").apply();
+                    Toast.makeText(this, "Ares could not start on this phone.", Toast.LENGTH_LONG).show();
+                    choose(null, "");
+                }
+            });
+        }, "ares-phone").start();
+    }
+
+    private void syncDrive() {
+        final java.io.File lib = library();
+        new Thread(() -> DriveSync.run(getApplicationContext(), lib), "ares-drive").start();
+    }
+
+    private void chooseDrive() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(pick, DRIVE);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "This phone has no folder picker.", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void choose(String reply, String host) {
@@ -101,6 +159,26 @@ public final class MainActivity extends Activity {
             retry.setOnClickListener(v -> start(host));
             column.addView(retry);
         }
+        Button phone = new Button(this);
+        phone.setText("Use this phone");
+        phone.setAllCaps(false);
+        phone.setTextSize(16);
+        phone.setTextColor(0xff09090b);
+        phone.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        android.graphics.drawable.GradientDrawable phoneShape = new android.graphics.drawable.GradientDrawable();
+        phoneShape.setColor(0xff7deba4);
+        phoneShape.setCornerRadius(pad);
+        phone.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x40000000), phoneShape, null));
+        phone.setMinimumHeight(pad * 2);
+        phone.setOnClickListener(v -> startPhone());
+        column.addView(phone);
+        TextView phoneNote = new TextView(this);
+        phoneNote.setTextSize(14);
+        phoneNote.setTextColor(0xffa1a1aa);
+        phoneNote.setText("Search, save and play on this phone with its own yt-dlp. No computer needed. Or connect to Ares on a computer:");
+        phoneNote.setPadding(0, pad/2, 0, pad/2);
+        column.addView(phoneNote);
         Button connect = new Button(this);
         connect.setText("Connect to Sol");
         connect.setAllCaps(false);
@@ -157,7 +235,16 @@ public final class MainActivity extends Activity {
 
     /** Called by app.js on a WebView binder thread. */
     private final class MediaBridge {
-        @JavascriptInterface public void chooseHost() { runOnUiThread(() -> start("")); }
+        @JavascriptInterface public void chooseHost() { runOnUiThread(() -> { prefs.edit().remove("mode").apply(); start(""); }); }
+        /** Phone-only mode: the page offers the Sol folder setting and asks for a copy after saves. */
+        @JavascriptInterface public boolean phoneMode() { return "phone".equals(prefs.getString("mode", "")); }
+        @JavascriptInterface public void chooseDriveFolder() { runOnUiThread(MainActivity.this::chooseDrive); }
+        @JavascriptInterface public String driveFolder() {
+            String t = prefs.getString("drive", "");
+            if (t.isEmpty()) return "";
+            try { return DocumentsContractName.of(Uri.parse(t)); } catch (RuntimeException e) { return "Chosen folder"; }
+        }
+        @JavascriptInterface public void syncDrive() { MainActivity.this.syncDrive(); }
         @JavascriptInterface public void update(String json) {
             final PlaybackService.State s = new PlaybackService.State();
             try {
@@ -226,6 +313,19 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == DRIVE && result == RESULT_OK && data != null && data.getData() != null) {
+            Uri tree = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } catch (SecurityException e) {
+                Toast.makeText(this, "That folder can't be kept. Choose another.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            prefs.edit().putString("drive", tree.toString()).remove("drive_done").apply();
+            syncDrive();
+            if (view != null) view.evaluateJavascript("window.aresDriveChanged && window.aresDriveChanged()", null);
+            return;
+        }
         if (request == CONNECT && result == RESULT_OK && data != null) {
             String token = data.getStringExtra("token");
             String api = data.getStringExtra("api");

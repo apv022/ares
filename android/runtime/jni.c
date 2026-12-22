@@ -17,3 +17,27 @@ JNIEXPORT jstring JNICALL Java_io_solarae_ares_MainActivity_startAres(JNIEnv *en
     aresFree(url);
     return result;
 }
+
+JNIEXPORT jstring JNICALL Java_io_solarae_ares_MainActivity_startLocal(JNIEnv *env, jclass cls, jstring dir, jstring library, jstring native_dir, jstring home) {
+    const char *d = (*env)->GetStringUTFChars(env, dir, 0);
+    const char *l = (*env)->GetStringUTFChars(env, library, 0);
+    const char *n = (*env)->GetStringUTFChars(env, native_dir, 0);
+    const char *h = (*env)->GetStringUTFChars(env, home, 0);
+    char *url = d && l && n && h ? aresStartLocal((char *)d, (char *)l, (char *)n, (char *)h) : 0;
+    if (h) (*env)->ReleaseStringUTFChars(env, home, h);
+    if (n) (*env)->ReleaseStringUTFChars(env, native_dir, n);
+    if (l) (*env)->ReleaseStringUTFChars(env, library, l);
+    if (d) (*env)->ReleaseStringUTFChars(env, dir, d);
+    if (!url) return 0;
+    jstring result = (*env)->NewStringUTF(env, url);
+    aresFree(url);
+    return result;
+}
+
+JNIEXPORT jstring JNICALL Java_io_solarae_ares_MainActivity_helperVersion(JNIEnv *env, jclass cls) {
+    char *v = aresHelperVersion();
+    if (!v) return 0;
+    jstring result = (*env)->NewStringUTF(env, v);
+    aresFree(v);
+    return result;
+}

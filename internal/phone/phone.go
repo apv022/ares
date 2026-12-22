@@ -1,0 +1,91 @@
+// Package phone runs a whole Ares node inside the Android app, so a phone can search, fetch
+// with its own yt-dlp and play with no other device online. The app reaches it on a random
+// loopback port with a one-time login token, like the desktop's private UI.
+package phone
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/apv022/ares/internal/node"
+)
+
+// Options says where the phone keeps things.
+type Options struct {
+	// Dir is the node's private data (app storage).
+	Dir string
+	// Library is the folder saved music goes to (app storage; the app mirrors it to the
+	// Sol folder the owner picks).
+	Library string
+	// NativeDir is the app's native library directory, holding libpylaunch.so and the
+	// interpreter's shared libraries. PythonHome holds stdlib.zip, yt-dlp.zip and lib-dynload.
+	NativeDir  string
+	PythonHome string
+	Logf       func(string, ...any)
+}
+
+// Running is a started phone node.
+type Running struct {
+	Origin string // http://127.0.0.1:PORT/login?token=...
+	node   *node.Node
+	srv    *http.Server
+}
+
+// Start opens the node and serves its app on loopback.
+func Start(o Options) (*Running, error) {
+	if !filepath.IsAbs(o.Dir) || !filepath.IsAbs(o.Library) {
+		return nil, errors.New("phone: absolute folders required")
+	}
+	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(o.Library, 0o700); err != nil {
+		return nil, err
+	}
+	opts := node.Options{Dir: o.Dir, Logf: o.Logf}
+	launcher := filepath.Join(o.NativeDir, "libpylaunch.so")
+	if o.NativeDir != "" && o.PythonHome != "" {
+		if _, err := os.Stat(launcher); err == nil {
+			opts.Bundled, opts.PythonHome = launcher, o.PythonHome
+			opts.HelperEnv = []string{"LD_LIBRARY_PATH=" + o.NativeDir, "SSL_CERT_DIR=/system/etc/security/cacerts", "TMPDIR=" + filepath.Join(o.Dir, "tmp")}
+			_ = os.MkdirAll(filepath.Join(o.Dir, "tmp"), 0o700)
+		}
+	}
+	n, err := node.Open(opts)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := n.SetLocalPaths(&o.Library, nil); err != nil {
+		n.Stop()
+		return nil, err
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		n.Stop()
+		return nil, err
+	}
+	var b [24]byte
+	_, _ = rand.Read(b[:])
+	token := hex.EncodeToString(b[:])
+	srv := &http.Server{Handler: n.PrivateHandler(node.PrivateOptions{Token: token}), ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	return &Running{Origin: "http://" + ln.Addr().String() + "/login?token=" + token, node: n, srv: srv}, nil
+}
+
+// Stop closes the server and the node.
+func (r *Running) Stop() {
+	if r == nil {
+		return
+	}
+	_ = r.srv.Close()
+	r.node.Stop()
+}
+
+// Node is the running node (tests).
+func (r *Running) Node() *node.Node { return r.node }

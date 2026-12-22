@@ -35,6 +35,10 @@ import (
 // Options configures Open.
 type Options struct {
 	Bundled string
+	// PythonHome is where the Android build unpacks the interpreter's modules; with it,
+	// Bundled is the Android launcher. HelperEnv adds environment entries for the helper.
+	PythonHome string
+	HelperEnv  []string
 	// Dir is the node's private data directory (0700).
 	Dir string
 	// Sol is the Sol API when Ares runs as a Sol app; nil when standalone.
@@ -50,12 +54,15 @@ type Node struct {
 	songs   songSession
 	bundled string
 	mb      mbState
-	dir     string
-	sol     sol.API
-	logf    func(string, ...any)
-	now     func() time.Time
-	blobs   store.Blobs
-	cache   store.Disk // verified copies of other artists' media and artwork
+	// pythonHome and helperEnv run the bundled helper on Android.
+	pythonHome string
+	helperEnv  []string
+	dir        string
+	sol        sol.API
+	logf       func(string, ...any)
+	now        func() time.Time
+	blobs      store.Blobs
+	cache      store.Disk // verified copies of other artists' media and artwork
 
 	mu        sync.Mutex
 	cfg       Config
@@ -92,7 +99,7 @@ func Open(opts Options) (*Node, error) {
 		return nil, err
 	}
 	_ = os.Chmod(opts.Dir, 0o700)
-	n := &Node{bundled: opts.Bundled, dir: opts.Dir, sol: opts.Sol, logf: opts.Logf, now: opts.Now,
+	n := &Node{bundled: opts.Bundled, pythonHome: opts.PythonHome, helperEnv: opts.HelperEnv, dir: opts.Dir, sol: opts.Sol, logf: opts.Logf, now: opts.Now,
 		follows: map[string]*Follow{}, records: map[string]*cachedRecord{}, bad: map[string]time.Time{},
 		fetching: map[string]chan struct{}{}}
 	if n.logf == nil {

@@ -19,13 +19,24 @@ CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$clang/aarch64-linux-android23-clang
   go build -trimpath -buildmode=c-shared -o "$temp/lib/arm64-v8a/libares.so" ./android/runtime
 CGO_ENABLED=1 GOOS=android GOARCH=amd64 CC="$clang/x86_64-linux-android23-clang" \
   go build -trimpath -buildmode=c-shared -o "$temp/lib/x86_64/libares.so" ./android/runtime
+# Phone-only mode: yt-dlp with its interpreter (see android/python.sh). ARES_ANDROID_PYTHON=0
+# builds the listener-only app.
+assets=()
+if [[ ${ARES_ANDROID_PYTHON:-1} != 0 ]]; then
+  android/python.sh "$clang" "$temp/py"
+  cp "$temp"/py/lib/arm64-v8a/*.so "$temp/lib/arm64-v8a/"
+  cp "$temp"/py/lib/x86_64/*.so "$temp/lib/x86_64/"
+  assets=(-A "$temp/py/assets")
+fi
 "$tools/aapt2" compile --dir "$src/res" -o "$temp/res.zip"
 "$tools/aapt2" link -I "$jar" --manifest "$src/AndroidManifest.xml" --version-name "$version" --version-code "$code" \
-  -o "$temp/packed.apk" "$temp/res.zip"
+  "${assets[@]}" -o "$temp/packed.apk" "$temp/res.zip"
 javac --release 8 -classpath "$jar" -d "$temp/class" "$src"/java/io/solarae/ares/*.java
 "$tools/d8" --lib "$jar" --min-api 23 --output "$temp/dex" "$temp"/class/io/solarae/ares/*.class
 rm -f "$temp"/lib/*/*.h
 (cd "$temp/dex"; zip -q "$temp/packed.apk" classes.dex)
 (cd "$temp"; zip -q -0 packed.apk lib/{arm64-v8a,x86_64}/libares.so)
+# The interpreter's libraries compress well; Android unpacks them at install (extractNativeLibs).
+(cd "$temp"; shopt -s nullglob; py=(lib/*/libpython3.13.so lib/*/lib*_python.so lib/*/libpylaunch.so); (( ${#py[@]} )) && zip -q -9 packed.apk "${py[@]}" || true)
 mkdir -p "$(dirname "$out")"
 "$tools/zipalign" -P 16 -f 4 "$temp/packed.apk" "$out"

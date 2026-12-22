@@ -232,7 +232,8 @@ def device(sol, drive):
     trace = work / "requests"
     if trace.exists():
         raise RuntimeError("Ordinary search contacted external service")
-    control("Search YouTube Music")
+    control("More ways to find music")
+    control("Search YouTube Music directly")
     control("Fixture Singer", False)
     capture("songs")
     if trace.read_text().splitlines() != ["search"]:

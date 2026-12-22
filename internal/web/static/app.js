@@ -292,6 +292,7 @@
     if (e.resolving) return e.resolving;
     e.resolving = resolveChain = resolveChain.catch(() => {}).then(async () => {
       const ref = await act('ares.index_play', { id: e.idx });
+      syncDrive();
       await loadLibraryData();
       const item = lib.get(tkey(ref.artist, ref.track));
       if (!item) throw new Error('Saved, but not in the Library yet. Try again.');
@@ -1198,6 +1199,10 @@
     $('library-tabs').querySelector('[data-lib="' + b.dataset.shortcut + '"]').click();
   });
   $('choose-host').onclick = () => window.AresNative?.chooseHost();
+  // Phone-only mode: saved songs are copied to the folder picked here (normally Sol's).
+  $('phone-drive-pick').onclick = () => window.AresNative?.chooseDriveFolder?.();
+  window.aresDriveChanged = () => { if (window.AresNative?.driveFolder) $('phone-drive-name').textContent = window.AresNative.driveFolder() || 'No folder chosen'; };
+  const syncDrive = () => { try { window.AresNative?.syncDrive?.(); } catch (_) {} };
   // ---------- Home ----------
   async function renderHome() {
     const [hist, follows, lists] = await Promise.all([act('ares.history', { limit: 12 }), act('ares.follows'), act('ares.playlists')]);
@@ -1331,6 +1336,7 @@
         save.disabled = true;
         try {
           const saved = await act('ares.song_save', {id: song.id});
+          syncDrive();
           await loadLibraryData();
           if (seq !== songSerial) return;
           const item = savedTracks.find(it => it.artist === saved.artist && it.track === saved.track);
@@ -2406,7 +2412,11 @@
   async function loadSettings() {
     state = await api('/api/state');
     const c = state.config;
-    $('choose-host').hidden = !state.listener || !window.AresNative;
+    const phoneMode = !!(window.AresNative && typeof window.AresNative.phoneMode === 'function' && window.AresNative.phoneMode());
+    $('choose-host').hidden = !(state.listener || phoneMode) || !window.AresNative;
+    $('choose-host').textContent = phoneMode ? 'Use Ares on a computer instead' : 'Choose another Sol host';
+    $('phone-drive').hidden = !phoneMode;
+    if (phoneMode) $('phone-drive-name').textContent = window.AresNative.driveFolder() || 'No folder chosen';
     if (state.listener) {
       $('studio')?.remove();
       for (const b of document.querySelectorAll('[data-tab="studio"]')) b.remove();
