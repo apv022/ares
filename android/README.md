@@ -29,7 +29,7 @@ upgrades to release builds.
 
 ## One-time release setup
 
-First complete the [corresponding source review](../docs/payload.md). Both jobs require the repository variable `ARES_HELPER_SOURCE_READY` to equal `1`.
+First complete the [corresponding source review](../docs/payload.md). The build must verify the reviewed source inputs, offline rebuild and packaged helper. Signing requires the same verified artifacts. Set `ARES_HELPER_SOURCE_READY=0` to hold both jobs.
 
 In GitHub's `android-release` environment, restrict deployments to the selected
 branch `master`. The sign/publish job stays skipped until the repository Actions variable

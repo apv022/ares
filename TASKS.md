@@ -6,6 +6,7 @@
 - [ ] Live service availability, direct audio permission and Android external browser handoff remain unverified. No public index or background requests.
 
 ## Sol listener candidate
+- [x] Merged source kit rebuilt offline and matched the helper. Proposed release checks verify reviewed inputs, notices, compiled payload and transfer integrity. Production signing and publication remain unverified.
 
 - [x] Local race suite and vet, Chromium listener and operator tests, synthetic
   audio quality and video rejection, two simulated devices, real paired Sol

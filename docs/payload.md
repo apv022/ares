@@ -63,8 +63,18 @@ checks isolation and repair, then builds from a clean Git archive using
 `scripts/build-desktop-release.sh VERSION`. It compares the clean build's
 manifest to the tested payload. The same workflow must attest, checksum
 and attach the matching source kit alongside the four desktop archives.
-Do not set ARES_HELPER_SOURCE_READY until the artifacts and notices have been
-reviewed. Repeat this review on every pin change. No helper self-update.
+The build must pass scripts/audio/verify-source.sh. Review the upstream
+source licenses, runtime dependencies, build recipes and complete notices on
+every pin change before updating scripts/audio/reviewed.sha256. No helper
+self-update. The exact kit must regenerate itself and the tested helper
+offline on the same builder. CI checks those bytes inside the Linux x86-64
+executable. The sign job rechecks a digest covering all six unsigned inputs
+before accessing signing secrets. A missing or mismatched digest stops it.
+
+An explicit repository hold (ARES_HELPER_SOURCE_READY=0) stops both jobs.
+Unset or 1 permits the checks to run. Neither overrides failed checks.
+The independent ARES_ANDROID_RELEASE_ENABLED=1 switch, master-only signing
+environment and pinned certificate remain required.
 
 Extract the Linux amd64 package to an empty directory. Set ARES_TEST_BUNDLE
 to that directory and ARES_TEST_SOL to an absolute Sol executable. Run
