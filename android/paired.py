@@ -1,0 +1,200 @@
+"""Disposable Android CI only. Real Sol pairing and private original audio."""
+import http.client
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shlex
+import struct
+import subprocess as sp
+import sys
+import tempfile
+import time
+import wave
+import xml.etree.ElementTree as ET
+
+work = Path(sys.argv[1])
+out = Path("build/acceptance")
+out.mkdir(exist_ok=True, parents=True)
+
+
+def wait(label, probe, seconds=60):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            result = probe()
+            if result:
+                print("PASS", label, flush=True)
+                return result
+        except (sp.CalledProcessError, ET.ParseError):
+            pass
+        time.sleep(1)
+    raise RuntimeError(label)
+
+
+def seed(sol):
+    def action(name, **args):
+        return json.loads(sol("do", "ares." + name, "--args", json.dumps(args), "--json"))
+
+    wait("Sol host", lambda: sol("status", "--json"))
+    sol("app", "install", work / "host-app")
+    wait("managed Areēs", lambda: action("status"))
+    action("set", mode="creator")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as f:
+        f.setparams((1, 2, 8000, 0, "NONE", ""))
+        tone = b"".join(struct.pack("<h", int(600 * math.sin(i * math.tau * 220 / 8000)))
+                        for i in range(8000))
+        f.writeframes(tone * 180)
+    conn = http.client.HTTPConnection("127.0.0.1", 18952, timeout=30)
+    conn.request("POST", "/api/upload?name=Low%20Tide.wav", buf.getvalue(), {
+        "Host": "ares.localhost:18952", "Origin": "http://ares.localhost:18952",
+        "X-Ares": "1", "Content-Type": "application/octet-stream"})
+    response = conn.getresponse()
+    if response.status != 200:
+        raise RuntimeError(response.status)
+    draft = json.load(response)
+    row = action("library_import_local", track=draft["id"])
+    action("session_save", current=dict(artist=row["artist"], track=row["track"],
+                                       draft=draft["media"]["hash"]), speed=1, repeat="off")
+    action("set", mode="listener")
+    print("Private audio ready", flush=True)
+
+
+def main(tmp):
+    env = dict(os.environ, HOME=tmp, SOL_NOTIFY="off")
+    suffix = ["--dir", tmp + "/data"]
+
+    def sol(*args):
+        return sp.check_output([work / "sol", *args, *suffix], env=env, timeout=45,
+                               text=True, stderr=sp.DEVNULL).strip()
+
+    sol("init", "--name", "Studio", "--device", "Anchor", "--listen", "127.0.0.1:18951",
+        "--ui", "127.0.0.1:18952", "--transport", "clearnet", "--files", tmp + "/drive")
+    proc = sp.Popen([work / "sol", "run", *suffix], env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    try:
+        seed(sol)
+        if "--host-only" not in sys.argv:
+            device(sol)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=20)
+
+
+def adb(*args):
+    return sp.check_output(["adb", *args], text=True, timeout=45).strip()
+
+
+def shell(*args):
+    return adb("shell", shlex.join(args))
+
+
+def capture(name):
+    (out / (name + ".png")).write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+
+
+def control(label, tap=True):
+    def find():
+        shell("uiautomator", "dump", "/data/local/tmp/window.xml")
+        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/window.xml"))
+        for node in tree.iter("node"):
+            if node.get("enabled") != "true":
+                continue
+            if any(re.fullmatch(label, node.get(k, "").strip(), re.I) for k in ("text", "content-desc")):
+                return node.get("bounds")
+    bounds = wait("accessible " + label, find)
+    print(label, bounds, flush=True)
+    if tap:
+        x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
+        shell("input", "tap", str((x+r)//2), str((y+b)//2))
+
+
+def playback(state, minimum=0):
+    def probe():
+        dump = shell("dumpsys", "media_session")
+        block = re.search(r"io\.solarae\.ares/Ares[^\n]*\n(.*?)(?=\n *\S+/\S+ \(userId=|\Z)", dump, re.S)
+        if not block or "Low Tide" not in block[1]:
+            return
+        for line in block[1].splitlines():
+            match = re.search(r"state=PlaybackState.*?state=(?:[A-Z_]+\()?([23])\)?.*?position=(\d+)", line)
+            if match and int(match[1]) == state and int(match[2]) >= minimum:
+                print(line.strip(), flush=True)
+                return (int(match[2]),)
+    return wait("playback state %s at >=%d ms" % (state, minimum), probe, 30)[0]
+
+
+def device(sol):
+    if shell("getprop", "ro.kernel.qemu") != "1" or os.environ.get("GITHUB_ACTIONS") != "true":
+        raise RuntimeError("Disposable CI emulator required")
+    for command in ("wm size 1080x2340", "wm density 480", "settings put system font_scale 1.0",
+                    "settings put system screen_off_timeout 1800000", "input keyevent 82",
+                    "getprop ro.build.fingerprint", "wm size", "wm density", "settings get system font_scale"):
+        print(command, shell(*command.split()))
+    activity = "io.solarae.ares/.MainActivity"
+    shell("am", "start", "-W", "-n", activity)
+    control("Pair this phone in Sol.*", False)
+    control("Connect to Sol", False)
+    capture("clean")
+    adb("reverse", "tcp:18951", "tcp:18951")
+    adb("install", str(work / "mobile/build/sol.apk"))
+    shell("pm", "grant", "app.sol", "android.permission.POST_NOTIFICATIONS")
+    binary = shell("pm", "path", "app.sol").removeprefix("package:").replace("base.apk", "lib/x86_64/libsol.so")
+    files = "/data/user/0/app.sol/files"
+    prefix = ["run-as", "app.sol", binary]
+    suffix = ["--dir", files + "/sol"]
+    shell("run-as", "app.sol", "mkdir", "-p", "files/SolDrive")
+    shell(*prefix, "init", *suffix, "--join", "--device", "Phone", "--files-mode", "open",
+          "--transport", "clearnet", "--listen", "127.0.0.1:0", "--ui", "127.0.0.1:7777",
+          "--files", files + "/SolDrive")
+    shell("am", "start", "-W", "-n", "app.sol/.MainActivity")
+    wait("Sol Mobile daemon", lambda: shell(*prefix, "status", "--json", *suffix))
+    # Never include invitation arguments or device credentials in CI errors/artifacts.
+    pair = [*prefix, "pair", sol("invite", "--join"), *suffix]
+    try:
+        shell(*pair)
+    except sp.SubprocessError:
+        raise RuntimeError("Sol Mobile join failed") from None
+    time.sleep(5)
+    shell("am", "start", "-W", "-n", activity)
+    for label in ("Connect to Sol", "Continue", "Allow", "Anchor · .*"):
+        control(label)
+    control("Open player", False)
+    capture("paired")
+    control("Play")
+    playback(3)
+    control("Open player")
+    control("Pause", False)
+    capture("playing")
+    control("Seek.*")
+    position = playback(3, 60000)
+    if "isForeground=true" not in shell("dumpsys", "activity", "services", "io.solarae.ares"):
+        raise RuntimeError("Missing foreground service")
+    shell("input", "keyevent", "KEYCODE_HOME")
+    playback(3)
+    time.sleep(3)
+    shell("input", "keyevent", "KEYCODE_SLEEP")
+    wait("asleep", lambda: "mWakefulness=Asleep" in shell("dumpsys", "power"))
+    shell("cmd", "media_session", "dispatch", "pause")
+    paused = playback(2, position + 1000)
+    time.sleep(2)
+    if abs(playback(2) - paused) > 500:
+        raise RuntimeError("position advanced while paused")
+    shell("cmd", "media_session", "dispatch", "play")
+    playback(3)
+    time.sleep(4)
+    shell("cmd", "media_session", "dispatch", "pause")
+    playback(2, paused + 1000)
+    shell("cmd", "media_session", "dispatch", "play")
+    playback(3)
+    shell("input", "keyevent", "KEYCODE_WAKEUP")
+    time.sleep(1)
+    capture("wake")
+    shell("wm", "dismiss-keyguard")
+    shell("am", "start", "-W", "-n", activity)
+    control("Pause")
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    main(tmp)

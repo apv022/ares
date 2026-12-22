@@ -8,6 +8,8 @@
   with a local HTTP origin. See [phone measurements](docs/phone.md).
 - [x] Android API 35 emulator launch to Connect to Sol, disposable signature,
   1080 × 2340, density 480, font scale 1.0. Both native ABIs inspected.
+- [x] Pinned Sol Mobile test APK build and managed host private WAV setup verified locally.
+- [ ] KVM paired playback, named accessibility controls and sleep/resume in Android CI.
 - [ ] End-to-end Sol Mobile approval on device, WebView playback, TalkBack,
   media controls and insets on physical devices. No live Tor or public index.
 - [ ] Review [rebuilt helper source kit](docs/payload.md), verify signing
