@@ -152,10 +152,11 @@ func (n *Node) PlayIndexSong(ctx context.Context, id string) (map[string]string,
 		n.linkLocalRecording(l, id)
 		return result(l), nil
 	}
-	if err := n.waitSongs(ctx); err != nil {
+	release, err := n.takeSlot(ctx, nil)
+	if err != nil {
 		return nil, err
 	}
-	defer n.songs.Unlock()
+	defer release()
 	vid := s.Video
 	if vid == "" {
 		ctx2, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -199,7 +200,7 @@ func (n *Node) PlayIndexSong(ctx context.Context, id string) (map[string]string,
 }
 
 // downloadVideo saves one YouTube recording into the library. With an index song, its labels
-// replace the video's. The caller holds n.songs.
+// replace the video's. The caller holds a download place (see takeSlot).
 func (n *Node) downloadVideo(ctx context.Context, vid string, s *IndexSong) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
@@ -218,6 +219,10 @@ func (n *Node) downloadVideo(ctx context.Context, vid string, s *IndexSong) (str
 	if s != nil {
 		relabel(dir, s)
 	}
+	if err := n.waitSongs(ctx); err != nil {
+		return "", err
+	}
+	defer n.songs.Unlock()
 	return n.importDownloaded(ctx, dir, "youtube:"+vid)
 }
 

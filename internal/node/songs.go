@@ -27,6 +27,7 @@ type songSession struct {
 	om         sync.Mutex
 	offered    map[string]offer
 	jm         sync.Mutex
+	slots      chan struct{}       // download places (see takeSlot)
 	jobs       map[string]*songJob // downloads running now
 	streams    map[string]*songJob // recent downloads a player may still be reading
 	rm         sync.Mutex
@@ -216,10 +217,16 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 // same song already running (started to play it while it downloads) is joined, not
 // repeated; the download goes on if the caller stops waiting.
 func (n *Node) saveSong(ctx context.Context, id string) (map[string]string, error) {
+	return n.saveSongAs(ctx, id, false)
+}
+
+// saveSongAs saves a song; ahead marks one fetched ahead for Up next, which a song someone
+// picks puts off (see songJobFor).
+func (n *Node) saveSongAs(ctx context.Context, id string, ahead bool) (map[string]string, error) {
 	if !songID.MatchString(id) {
 		return nil, sol.Errorf("bad_request", "Not a Songs result.")
 	}
-	j := n.songJobFor(id)
+	j := n.songJobFor(id, ahead)
 	select {
 	case <-j.done:
 		return j.res, j.err
@@ -230,11 +237,26 @@ func (n *Node) saveSong(ctx context.Context, id string) (map[string]string, erro
 
 // downloadSong is one song's download and import, run by its job. watch, if set, is
 // called with the folder yt-dlp writes into as each try starts, and its stop when it ends.
-func (n *Node) downloadSong(ctx context.Context, id string, watch func(dir string) (stop func())) (map[string]string, error) {
+// ahead reports whether the song is only fetched ahead for Up next.
+//
+// Up to two songs download at once, so the song you tap starts while the one you left
+// finishes; a song fetched ahead waits until nothing else is downloading. Checking the
+// library and importing take the songs lock, briefly, one song at a time.
+func (n *Node) downloadSong(ctx context.Context, id string, ahead func() bool, watch func(dir string) (stop func())) (map[string]string, error) {
+	release, err := n.takeSlot(ctx, ahead)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	if err := n.waitSongs(ctx); err != nil {
 		return nil, err
 	}
-	defer n.songs.Unlock()
+	locked := true
+	defer func() {
+		if locked {
+			n.songs.Unlock()
+		}
+	}()
 	n.songs.om.Lock()
 	offered := n.songs.offered[id]
 	n.songs.om.Unlock()
@@ -269,6 +291,8 @@ func (n *Node) downloadSong(ctx context.Context, id string, watch func(dir strin
 	}
 	// A phone on a slow connection needs a while for a long song, and a refused link is
 	// tried again (see ytDownload).
+	n.songs.Unlock()
+	locked = false
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	dir, err := os.MkdirTemp(n.dir, ".song-")
@@ -287,6 +311,10 @@ func (n *Node) downloadSong(ctx context.Context, id string, watch func(dir strin
 	if offered.cover != "" {
 		n.useAlbumCover(ctx, dir, offered.cover)
 	}
+	if err := n.waitSongs(ctx); err != nil {
+		return nil, err
+	}
+	locked = true
 	track, err := n.importDownloaded(ctx, dir, source)
 	if err != nil {
 		return nil, err
@@ -525,6 +553,36 @@ func cleanVideoTitle(title, artist string) string {
 		}
 	}
 	return title
+}
+
+// takeSlot waits for one of the two download places. A song fetched ahead takes one only
+// while nothing else downloads (checked again as it waits, since it may become a song
+// someone is waiting for). The returned func gives the place back.
+func (n *Node) takeSlot(ctx context.Context, ahead func() bool) (func(), error) {
+	n.songs.jm.Lock()
+	if n.songs.slots == nil {
+		n.songs.slots = make(chan struct{}, 2)
+	}
+	slots := n.songs.slots
+	n.songs.jm.Unlock()
+	deadline := time.Now().Add(5 * time.Minute)
+	for {
+		if ahead == nil || !ahead() || len(slots) == 0 {
+			select {
+			case slots <- struct{}{}:
+				return func() { <-slots }, nil
+			default:
+			}
+		}
+		if time.Now().After(deadline) {
+			return nil, sol.Errorf("busy", "Another song is still downloading. Try again in a moment.")
+		}
+		select {
+		case <-ctx.Done():
+			return nil, sol.Errorf("busy", "Another song is still downloading. Try again in a moment.")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // waitSongs takes the download lock, waiting for a download already running (the next

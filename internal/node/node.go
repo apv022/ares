@@ -89,7 +89,9 @@ type Node struct {
 	libOnce  sync.Once
 	syncOnce sync.Once
 	// ytmURL replaces YouTube Music's API address (tests point it at a fake or nowhere).
-	ytmURL    string
+	ytmURL string
+	// thumbFake stands in for fetching YouTube pictures in tests (no network there).
+	thumbFake func(raw string) ([]byte, error)
 	sync      *librarySync
 	lib       *libraryFolder
 	torrents  *torrentState

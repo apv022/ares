@@ -497,6 +497,9 @@
           "id"
         ],
         "properties": {
+          "ahead": {
+            "type": "boolean"
+          },
           "authorized": {
             "type": "boolean"
           },

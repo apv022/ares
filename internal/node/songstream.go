@@ -26,6 +26,9 @@ import (
 // songJob is one song's download, shared by everyone waiting for that song.
 type songJob struct {
 	id    string
+	ctx   context.Context
+	stop  context.CancelFunc
+	ahead bool          // fetched ahead for Up next, not asked for by someone waiting (under songs.jm)
 	done  chan struct{} // closed when the download and import have ended
 	ready chan struct{} // closed when the file is being written and its size is known
 	res   map[string]string
@@ -42,20 +45,43 @@ const keepStreams = 30 * time.Minute
 
 // songJobFor returns the running download for a song, starting one if none is running.
 // A finished download is never reused: a new request checks the library again.
-func (n *Node) songJobFor(id string) *songJob {
+//
+// A song someone is waiting for goes first: it puts off downloads fetched ahead for Up
+// next (they are stopped, and fetched again when their turn comes), so tapping a song
+// never waits behind the song after the one playing. A song fetched ahead that is then
+// played becomes one someone is waiting for.
+func (n *Node) songJobFor(id string, ahead bool) *songJob {
 	n.songs.jm.Lock()
 	defer n.songs.jm.Unlock()
 	if n.songs.jobs == nil {
 		n.songs.jobs, n.songs.streams = map[string]*songJob{}, map[string]*songJob{}
 	}
 	n.pruneStreamsLocked()
+	if !ahead {
+		for other, j := range n.songs.jobs {
+			if other != id && j.ahead {
+				j.stop()
+			}
+		}
+	}
 	if j := n.songs.jobs[id]; j != nil {
+		if !ahead {
+			j.ahead = false
+		}
 		return j
 	}
-	j := &songJob{id: id, done: make(chan struct{}), ready: make(chan struct{})}
+	ctx, stop := context.WithCancel(context.Background())
+	j := &songJob{id: id, ctx: ctx, stop: stop, ahead: ahead, done: make(chan struct{}), ready: make(chan struct{})}
 	n.songs.jobs[id] = j
 	go n.runSongJob(j)
 	return j
+}
+
+// isAhead reports whether the job is still only fetched ahead.
+func (n *Node) isAhead(j *songJob) bool {
+	n.songs.jm.Lock()
+	defer n.songs.jm.Unlock()
+	return j.ahead
 }
 
 // pruneStreamsLocked closes the files of streams whose download failed at once, and of
@@ -96,7 +122,8 @@ func (j *songJob) close() {
 }
 
 func (n *Node) runSongJob(j *songJob) {
-	res, err := n.downloadSong(context.Background(), j.id, func(dir string) func() {
+	defer j.stop()
+	res, err := n.downloadSong(j.ctx, j.id, func() bool { return n.isAhead(j) }, func(dir string) func() {
 		// A new try (after YouTube refused a link) starts from an empty folder: forget the
 		// file of the try before, so a stream never mixes two downloads.
 		j.close()
@@ -107,6 +134,9 @@ func (n *Node) runSongJob(j *songJob) {
 		go j.watch(dir, stop)
 		return func() { close(stop) }
 	})
+	if err != nil && j.ctx.Err() != nil {
+		err = sol.Errorf("busy", "Put off for the song you picked; it downloads when its turn comes.")
+	}
 	j.mu.Lock()
 	j.res, j.err, j.ended = res, err, n.now()
 	if err != nil && j.file != nil {
@@ -165,7 +195,7 @@ func (n *Node) StreamSong(ctx context.Context, id string) (map[string]string, er
 	if !songID.MatchString(id) {
 		return nil, sol.Errorf("bad_request", "Not a Songs result.")
 	}
-	j := n.songJobFor(id)
+	j := n.songJobFor(id, false)
 	wait := time.NewTimer(25 * time.Second)
 	defer wait.Stop()
 	select {

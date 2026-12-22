@@ -721,3 +721,15 @@ dialog.np.moving::backdrop { background: transparent; }
   .np-sheet .np-panel { flex: 1; min-height: 0; height: auto; max-height: none; padding: 0 16px max(16px, env(safe-area-inset-bottom)); overflow: auto; }
 }
 .np-line:empty { display: none; }
+
+/* Pictures fade in as they load. */
+.art img { opacity: 0; transition: opacity .35s ease-out; }
+.art img.in { opacity: 1; }
+/* Screen changes: a short cross-fade; the player and tabs stay put; a tapped cover grows. */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .2s; }
+.view:not([hidden]) { animation: view-in .22s ease-out; }
+@keyframes view-in { from { opacity: .35; } to { opacity: 1; } }
+::view-transition-group(cover) { animation-duration: .34s; animation-timing-function: cubic-bezier(.2,.9,.25,1.04); }
+.player { view-transition-name: player; }
+.bottom-nav { view-transition-name: tabs; }
+@media (prefers-reduced-motion: reduce) { .art img { opacity: 1; } }

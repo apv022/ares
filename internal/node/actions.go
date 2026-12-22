@@ -354,10 +354,11 @@ var Actions = []Action{
 			return n.songRadio(ctx, in.Video, in.Title, in.Artist)
 		}),
 	act("ares.song_save", "Save a recent Songs result, with its cover art and tags, in the private host library.", sol.EffectWrite,
-		obj([]string{"id"}, map[string]*sol.Schema{"id": str(), "authorized": boolean()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str(), "authorized": boolean(), "ahead": boolean()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct {
 				ID         string
 				Authorized bool // accepted from older clients; no longer required
+				Ahead      bool // fetched ahead for Up next: a song someone picks goes first
 			}
 			if err := decode(c, &in); err != nil {
 				return nil, err
@@ -365,7 +366,7 @@ var Actions = []Action{
 			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
 				return nil, sol.Errorf("forbidden", "Only the listener can approve saving audio.")
 			}
-			return n.saveSong(ctx, in.ID)
+			return n.saveSongAs(ctx, in.ID, in.Ahead)
 		}),
 	act("ares.song_report", "Show what happened on a song's latest download: yt-dlp version, JavaScript runtime, player clients tried and each result. Links and tokens are left out.", sol.EffectRead,
 		obj(nil, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {

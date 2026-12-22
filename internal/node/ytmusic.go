@@ -623,6 +623,9 @@ func (n *Node) YTThumb(ctx context.Context, raw string) ([]byte, error) {
 	if err != nil || u.Scheme != "https" || !ytThumbHosts[u.Hostname()] || u.Port() != "" || len(raw) > 600 {
 		return nil, errors.New("not a YouTube Music picture")
 	}
+	if n.thumbFake != nil {
+		return n.thumbFake(raw)
+	}
 	sum := sha256.Sum256([]byte(raw))
 	cache := n.path(filepath.Join("thumbs", hex.EncodeToString(sum[:16])+".jpg"))
 	if b, err := os.ReadFile(cache); err == nil {

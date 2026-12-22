@@ -26,7 +26,7 @@
     const t = $('toast'); t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ''; }, 3500);
   }
-  const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
+  const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { console.warn(e); toast(e.message, true); } };
 
   const fmt = (s) => { if (!isFinite(s) || s < 0) s = 0; s = Math.floor(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
   const credits = (cs) => (cs || []).map((c) => c.name + ' (' + c.role + ')').join(', ');
@@ -100,12 +100,29 @@
     const hx = media.hash.replace('sha256:', '');
     return artist === me && !state?.listener ? '/api/draft/' + encodeURIComponent(hx) : '/api/art/' + encodeURIComponent(artist) + '/' + encodeURIComponent(hx);
   }
+  // songArt is a song's cover wherever it is listed: its saved copy's, else (a song not
+  // played yet, from search, an album or radio) the YouTube Music picture it was listed with.
+  function songArt(e) {
+    if (!e) return '';
+    const own = artURL(e.artist, e.artwork);
+    if (own) return own;
+    const it = libItem(e);
+    const saved = it && (it.track_record && it.track_record.artwork || it.artwork);
+    if (saved) return artURL(it.artist, saved);
+    if (e.thumb) return ytImg(e.thumb);
+    // A YouTube song listed without a picture (radio found through yt-dlp): its video's.
+    const id = e.yt || videoOf(e);
+    return id ? ytImg('https://i.ytimg.com/vi/' + id + '/hqdefault.jpg') : '';
+  }
   function artBox(url, cls) {
     const box = el('span', 'art ' + (cls || ''));
     const ph = el('span', 'art-ph'); ph.append(svg('i-note', 20)); box.append(ph);
     if (url) {
-      const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.decoding = 'async'; img.src = url;
-      img.onerror = () => img.remove(); box.append(img);
+      // Pictures fade in as they arrive instead of popping in.
+      const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+      img.onload = () => img.classList.add('in');
+      img.onerror = () => img.remove();
+      img.src = url; box.append(img);
     }
     return box;
   }
@@ -257,7 +274,7 @@
     const main = el('button', 'trow-main'); main.type = 'button';
     main.setAttribute('aria-label', 'Play ' + e.title + ' by ' + e.name);
     if (opts.number) main.append(el('span', 'trow-num', String(opts.number)));
-    const art = artBox(opts.noArt ? '' : artURL(e.artist, e.artwork), 'sm');
+    const art = artBox(opts.noArt ? '' : songArt(e), 'sm');
     const ov = el('span', 'art-play'); ov.append(svg('i-play', 18)); art.append(ov);
     if (!opts.number || !opts.noArt) main.append(art);
     const txt = el('span', 'txt');
@@ -293,7 +310,7 @@
     const c = el('div', 'card-tile');
     const b = el('button', 'tile-main'); b.type = 'button';
     b.setAttribute('aria-label', opts.label || ('Play ' + e.title + ' by ' + e.name));
-    const art = artBox(opts.art !== undefined ? opts.art : artURL(e.artist, e.artwork), 'tile' + (opts.round ? ' round' : ''));
+    const art = artBox(opts.art !== undefined ? opts.art : songArt(e), 'tile' + (opts.round ? ' round' : ''));
     if (!opts.round) { const ov = el('span', 'art-play big'); ov.append(svg('i-play', 22)); art.append(ov); }
     b.append(art, el('span', 't1', opts.title || e.title), el('span', 't2', opts.sub !== undefined ? opts.sub : e.name));
     b.addEventListener('click', guard(opts.onClick || (() => playNow(e, opts.from))));
@@ -321,13 +338,17 @@
   // An index song finds and saves its audio (yt-dlp on the host) the first time it plays.
   // Lookups run one at a time; the next song in Up next is looked up while this one plays.
   let resolveChain = Promise.resolve(), loadSerial = 0, failStreak = 0, lastFailure = '';
-  function resolveEntry(e) {
+  // resolveEntry saves a song not saved yet and returns its saved entry. ahead marks a song
+  // fetched before its turn (the next in Up next): those wait their turn one after another,
+  // and the host puts them off for a song someone picks. A song being played never waits
+  // behind them.
+  function resolveEntry(e, ahead) {
     if (!e || !e.pending) return Promise.resolve(e);
     if (e.resolving) return e.resolving;
-    e.resolving = resolveChain = resolveChain.catch(() => {}).then(async () => {
+    const work = async () => {
       let ref;
       if (e.yt) {
-        const hint = { id: e.yt };
+        const hint = ahead ? { id: e.yt, ahead: true } : { id: e.yt };
         try { ref = await act('ares.song_save', hint); }
         catch (err) {
           // After a restart the host no longer remembers which results it offered: look the
@@ -342,23 +363,26 @@
       const item = lib.get(tkey(ref.artist, ref.track));
       if (!item) throw new Error('Saved, but not in the Library yet. Try again.');
       return Object.assign(entryFromLib(item), { idx: e.idx, yt: e.yt, thumb: e.thumb, ytArtist: e.ytArtist, ytAlbum: e.ytAlbum, artistId: e.artistId, albumId: e.albumId, auto: e.auto, reason: e.reason, songRadio: e.songRadio });
-    });
+    };
+    e.resolving = ahead ? (resolveChain = resolveChain.catch(() => {}).then(work)) : work();
     e.resolving.catch(() => { e.resolving = null; });
     return e.resolving;
   }
   function prefetchNext() {
     const n = P.queue[0];
     if (!n || !n.pending || n.resolving) return;
-    resolveEntry(n).then((r) => { const i = P.queue.indexOf(n); if (i >= 0) { P.queue[i] = r; if (P.unshuffled) { const j = P.unshuffled.indexOf(n); if (j >= 0) P.unshuffled[j] = r; } renderQueues(); } }).catch(() => {});
+    resolveEntry(n, true).then((r) => { const i = P.queue.indexOf(n); if (i >= 0) { P.queue[i] = r; if (P.unshuffled) { const j = P.unshuffled.indexOf(n); if (j >= 0) P.unshuffled[j] = r; } renderQueues(); } }).catch(() => {});
   }
   function load(e, autoplay, position = 0) {
     const serial = ++loadSerial;
     if (e && e.pending) {
       flushListen(P.current);
       P.current = e; P.started = false;
-      audio.pause();
+      // Stop the song before: nothing of it plays (Play while finding would resume it) and
+      // its position isn't shown, saved or sent to the lock screen as this song's.
+      audio.pause(); audio.removeAttribute('src'); audio.load(); pendingSeek = 0;
       $('player').hidden = false;
-      renderNow(); renderQueues(); markPlaying();
+      renderNow(); renderQueues(); markPlaying(); tick(); mediaMeta(); nativeLoadArt(e); nativeUpdate();
       $('now-sub').textContent = 'Finding ' + e.title + '…';
       const saved = resolveEntry(e);
       const fail = (err) => {
@@ -584,7 +608,8 @@
   }
   function togglePlay() {
     if (!P.current) { if (P.queue.length) next(); return; }
-    if (P.current.pending) { failStreak = 0; load(P.current, true); return; }
+    // A song still being found starts again; one already playing from its download pauses.
+    if (P.current.pending && !audio.getAttribute('src')) { failStreak = 0; load(P.current, true); return; }
     if (audio.paused) audio.play().then(() => { P.started = true; }).catch(e => toast(e.message, true)); else audio.pause();
   }
 
@@ -627,9 +652,16 @@
     const secs = Math.round(listenMs / 1000);
     listenMs = 0;
     if (!e || secs < 1 || !P.historyEnabled || isPrivate()) return;
-    const body = JSON.stringify(Object.assign(refOf(e), { seconds: Math.min(secs, 21600) }));
-    fetch('/api/action/ares.play_log', { method: 'POST', credentials: 'same-origin', keepalive: !!keepalive,
-      headers: { 'X-Ares': '1', 'Content-Type': 'application/json' }, body }).catch(() => {});
+    const send = (ref) => {
+      const body = JSON.stringify(Object.assign(ref, { seconds: Math.min(secs, 21600) }));
+      fetch('/api/action/ares.play_log', { method: 'POST', credentials: 'same-origin', keepalive: !!keepalive,
+        headers: { 'X-Ares': '1', 'Content-Type': 'application/json' }, body }).catch(() => {});
+    };
+    // A song heard from its download before it was saved is logged once it is saved.
+    // (Logging it by its missing saved copy threw, and the tap that changed songs was lost.)
+    const ref = refOf(e);
+    if (ref) send(ref);
+    else if (e.resolving) e.resolving.then((r) => { const rr = refOf(r); if (rr) send(rr); }, () => {});
   }
   window.addEventListener('pagehide', () => flushListen(P.current, true));
 
@@ -780,7 +812,7 @@
   }
   function nativeLoadArt(e) {
     if (!nativeBridge || !e) return;
-    const k = tkey(e.artist, e.track), url = artURL(e.artist, e.artwork);
+    const k = tkey(e.artist, e.track), url = songArt(e);
     if (nativeArt.key === k) return;
     nativeArt = { key: k, data: '' };
     if (!url) return;
@@ -933,7 +965,7 @@
     for (const b of [$('p-like'), $('np-like')]) { b.dataset.like = tkey(e.artist, e.track); b.dataset.title = e.title; b.disabled = !likable(e); }
     refreshLikes();
     // A song still being fetched shows its YouTube cover until the saved copy has one.
-    const url = (!e.artwork && e.thumb ? ytImg(e.thumb) : '') || artURL(e.artist, e.artwork);
+    const url = songArt(e);
     for (const [id, cls] of [['p-cover', 'sm'], ['np-art', 'xl']]) {
       const holder = $(id);
       const box = artBox(url, cls);
@@ -983,10 +1015,10 @@
   // Device and keyboard media controls, where the browser or WebView supports them.
   function mediaMeta() {
     if (!('mediaSession' in navigator) || !P.current) return;
-    const e = P.current, url = artURL(e.artist, e.artwork);
+    const e = P.current, url = songArt(e);
     try {
       navigator.mediaSession.metadata = new MediaMetadata({ title: e.title, artist: e.name, album: P.from || 'Ares',
-        artwork: url ? [{ src: new URL(url, location.href).href, sizes: '480x480', type: e.artwork.type || 'image/png' }] : [] });
+        artwork: url ? [{ src: new URL(url, location.href).href, sizes: '480x480' }] : [] });
     } catch (_) {}
   }
   function positionState() {
@@ -1376,7 +1408,7 @@
       txt.addEventListener('click', () => row.querySelector('[data-act="Play now"]').click());
       const grip = el('span', 'grip'); grip.setAttribute('aria-hidden', 'true'); grip.title = 'Drag to reorder';
       grip.addEventListener('pointerdown', (ev) => dragRow(ev, row, box, i, root));
-      row.append(grip, artBox(artURL(t.artist, t.artwork), 'xs'), txt);
+      row.append(grip, artBox(songArt(t), 'xs'), txt);
       const change = root.querySelector('.q-change');
       const control = (icon, label, fn, disabled) => {
         const b = iconButton(icon, label + ': ' + t.title, fn); b.dataset.act = label; b.disabled = !!disabled; row.append(b); return b;
@@ -1520,7 +1552,35 @@
     else if (tab.startsWith('yt-album/')) await openYTAlbum(tab.slice(9), true);
     else show(['home', 'search', 'following', 'library', 'studio'].includes(tab) ? tab : 'home', true);
   }));
+  // Screen changes cross-fade where the browser supports view transitions; a cover tapped in
+  // a list grows into the page it opens (see coverTransition). The player and the tabs stay.
+  let viewMorph = null, painted = false;
+  // Only after the first screen has painted (a transition started while loading can stall).
+  addEventListener('load', () => requestAnimationFrame(() => requestAnimationFrame(() => { painted = true; })));
   function show(tab, keepHash) {
+    const morph = viewMorph; viewMorph = null;
+    // Only a cover growing into its page uses a view transition (which holds taps until it
+    // ends); other screen changes fade in with CSS and never hold a tap.
+    if (morph && document.startViewTransition && painted && !stillMotion() && !document.hidden) {
+      const from = morph && morph.from;
+      if (from) from.style.viewTransitionName = 'cover';
+      try {
+        const t = document.startViewTransition(() => {
+          if (from) from.style.viewTransitionName = '';
+          showNow(tab, keepHash);
+          if (morph) morph.build();
+        });
+        // A transition holds the page still until it ends: never let one hang.
+        const guardT = setTimeout(() => { try { t.skipTransition(); } catch (_) {} }, 900);
+        t.finished.finally(() => { clearTimeout(guardT); });
+        t.finished.finally(() => { for (const x of document.querySelectorAll('.vt-cover')) { x.style.viewTransitionName = ''; x.classList.remove('vt-cover'); } }).catch(() => {});
+        return;
+      } catch (_) { if (from) from.style.viewTransitionName = ''; }
+    }
+    showNow(tab, keepHash);
+    if (morph) morph.build();
+  }
+  function showNow(tab, keepHash) {
     if (tab === 'studio' && !(state && ['creator', 'both'].includes(state.config.mode))) { tab = 'home'; keepHash = false; }
     if (tab !== 'artist') tabBefore = tab;
     tabNow = tab;
@@ -1537,6 +1597,12 @@
     $('main').scrollTop = 0; scrollTo(0, 0);
   }
   for (const nav of [$('tabs'), $('bottom-nav')]) nav.addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) show(b.dataset.tab); });
+  // The cover of the row or tile last tapped, for its page to grow out of.
+  let tapped = { art: null, at: 0 };
+  document.addEventListener('click', (e) => {
+    const art = e.target.closest('.tile-main, .trow-main, .top-card')?.querySelector('.art');
+    if (art) tapped = { art, at: Date.now() };
+  }, true);
   document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) show(b.dataset.go); });
   $('start-hosting').addEventListener('click', guard(async () => {
     if ($('tabs').querySelector('[data-tab="studio"]').hidden) {
@@ -1604,7 +1670,7 @@
       const entries = p.tracks.map(r => byKey.get(tkey(r.artist, r.track))).filter(Boolean).map(entryFromLib);
       const first = entries[0];
       return card(first || { artist: '', title: p.name, name: '' }, { title: p.name, sub: entries.length + ' playable of ' + p.tracks.length,
-        art: first ? artURL(first.artist, first.artwork) : '', label: 'Play playlist ' + p.name, onClick: () => playCollection(entries, p.name) });
+        art: first ? songArt(first) : '', label: 'Play playlist ' + p.name, onClick: () => playCollection(entries, p.name) });
     });
     if (pls.length) box.append(shelf('Your playlists', pls));
     if ($('home-stats')) box.append($('home-stats'));
@@ -1731,8 +1797,9 @@
   }
   const coverURL = (albumId) => albumId && !(state && state.config && state.config.no_covers) ? '/api/cover/' + encodeURIComponent(albumId) : '';
   function entryArt(e, cls) {
-    if (e.thumb && (e.pending || !e.artwork)) return idxArt(e.album || e.title, cls, ytImg(e.thumb));
-    return e.pending ? idxArt(e.album || e.title, cls, coverURL(e.albumId)) : artBox(artURL(e.artist, e.artwork), cls);
+    // An index song not saved yet has its album's cover; anything else, the song's own.
+    if (e.pending && !e.yt && !e.thumb && e.albumId && !libItem(e)) return idxArt(e.album || e.title, cls, coverURL(e.albumId));
+    return e.pending ? idxArt(e.album || e.title, cls, songArt(e)) : artBox(songArt(e), cls);
   }
   // A search row: artwork, title, what it is, and a menu, like a music app.
   function resultRow({ art, title, sub, onTap, menu, label, key, like, song }) {
@@ -2009,7 +2076,24 @@
   // YouTube Music artist and album pages.
   function ytPageStart(hash, fromHistory) {
     const box = $('artist');
-    box.replaceChildren(el('div', 'skeleton-row'), el('div', 'skeleton-row'));
+    const art = !fromHistory && Date.now() - tapped.at < 1500 && tapped.art && tapped.art.isConnected ? tapped.art : null;
+    const img = art && art.querySelector('img');
+    const album = /album/.test(hash);
+    const build = () => {
+      box.replaceChildren();
+      if (img) {
+        // A shell of the page with the tapped cover where the page's cover will be, so the
+        // cover can grow into place while the rest loads.
+        const hero = el('header', 'artist-hero shell' + (album ? ' album' : ''));
+        const cover = artBox(img.src, 'hero' + (album ? '' : ' round'));
+        cover.classList.add('vt-cover'); cover.style.viewTransitionName = 'cover';
+        hero.append(cover, el('div', 'hero-txt'));
+        box.append(backButton(), hero);
+      }
+      box.append(el('div', 'skeleton-row'), el('div', 'skeleton-row'));
+    };
+    if (img) viewMorph = { from: art, build };
+    else build();
     show('artist', true);
     if (fromHistory) history.replaceState({ depth: navDepth() }, '', hash); else navTo(hash);
     return box;
@@ -2620,7 +2704,7 @@
       const row = el('div', 'playlist-row');
       const entries = p.tracks.flatMap(ref => { const t = byTrack.get(tkey(ref.artist, ref.track)); return t ? [entryFromLib(t)] : []; });
       const first = entries[0];
-      row.append(artBox(first ? artURL(first.artist, first.artwork) : '', 'md'));
+      row.append(artBox(first ? songArt(first) : '', 'md'));
       const txt = el('div', 'txt');
       txt.append(el('strong', null, p.name), el('div', 't2', entries.length + ($('host-only').checked ? ' on host of ' : ' playable of ') + p.tracks.length + ' tracks'));
       const acts = el('div', 'row-actions');

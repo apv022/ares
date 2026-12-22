@@ -3,6 +3,8 @@ package node
 import (
 	"context"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -20,6 +22,10 @@ func TestFingerTapPlaysSongRowsInBrowser(t *testing.T) {
 	defer cancel()
 	n, done := indexFixture(t)
 	defer done()
+	pic := filepath.Join(t.TempDir(), "pic.jpg")
+	writeTestJPEG(t, pic, 120, 120)
+	picture, _ := os.ReadFile(pic)
+	n.thumbFake = func(string) ([]byte, error) { return picture, nil }
 	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Listener: true, Token: "test"}))
 	defer srv.Close()
 	b, err := browsertest.Launch(ctx, exe)
@@ -85,10 +91,21 @@ func TestFingerTapPlaysSongRowsInBrowser(t *testing.T) {
 	check(`document.getElementById('np-from').textContent==='Radio · Hotline Bling'`)
 	tap(row("Gods Plan") + `.querySelector('.art')`)
 	check(`!document.querySelector('#audio').paused && document.querySelector('#now-title')?.textContent.includes('Gods Plan')`)
+	// Every song listed shows a cover (its saved copy's or its YouTube picture), never the
+	// placeholder alone: search rows, the queue with radio's picks, the mini player.
+	hasCover := func(sel string) string {
+		return `[...document.querySelectorAll('` + sel + `')].every(a=>a.querySelector('img[src]'))`
+	}
+	check(hasCover(`#results .trow.result .art`) + ` && document.querySelectorAll('#results .trow.result .art').length>0`)
+	check(`document.querySelector('#p-cover img[src]')`)
+	run(`document.getElementById('p-expand').click(); document.getElementById('np-queue').click()`)
+	check(`[...document.querySelectorAll('#np-panel .qrow .t1')].some(x=>x.textContent==='Passionfruit') && ` + hasCover(`#np-panel .qrow .art, #np-panel .q-now .art`))
+	run(`document.getElementById('now-playing').close()`)
 	// In the Library, a finger tap on a saved song plays it too, and its heart matches.
 	run(`document.querySelector('#bottom-nav [data-tab=library]').click()`)
 	lrow := `[...document.querySelectorAll('#library-list .trow')].find(r=>r.textContent.includes('Hotline Bling'))`
 	check(lrow + ` && ` + lrow + `.querySelector('.like').getAttribute('aria-pressed')==='true'`)
+	check(hasCover(`#library-list .trow .art`))
 	tap(lrow + `.querySelector('.t1')`)
 	check(`!document.querySelector('#audio').paused && document.querySelector('#now-title')?.textContent.includes('Hotline Bling') && ` + lrow + `.classList.contains('playing')`)
 	// The mini player follows a finger up into the full player, and the full player follows

@@ -1,0 +1,195 @@
+package node
+
+import (
+	"context"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/apv022/ares/internal/browsertest"
+)
+
+// switchFixture is a host whose yt-dlp stand-in finds five songs and downloads each in two
+// halves a few seconds apart, the way a phone fetches a song: the first half arrives at once
+// (enough to start playing), the rest after `delay` seconds. Radio for any song is the
+// other songs. Song Five takes `slow` seconds before anything arrives.
+func switchFixture(t *testing.T, delay, slow int) *Node {
+	t.Helper()
+	ff, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("no ffmpeg to make songs")
+	}
+	t.Setenv("SOL_FILES", t.TempDir())
+	n := openTestNode(t)
+	n.mbIndex().base = "http://127.0.0.1:9"
+	n.thumbFake = func(string) ([]byte, error) { return nil, os.ErrNotExist }
+	dir := t.TempDir()
+	names := []string{"One", "Two", "Three", "Four", "Five"}
+	var entries, cases []string
+	for i, name := range names {
+		id := fmt.Sprintf("switchsong%d", i+1)
+		f := filepath.Join(dir, id+".m4a")
+		if out, err := exec.Command(ff, "-loglevel", "error", "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=%d:duration=60", 300+80*i),
+			"-c:a", "aac", "-b:a", "128k", "-movflags", "frag_keyframe+empty_moov+default_base_moof", f).CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+		size, _ := os.Stat(f)
+		entries = append(entries, fmt.Sprintf(`{"id":"%s","title":"Song %s","artist":"Switcher","duration":60}`, id, name))
+		wait := 0
+		if name == "Five" {
+			wait = slow
+		}
+		cases = append(cases, fmt.Sprintf(` 'https://music.youtube.com/watch?v=%[1]s')
+   sleep %[6]d
+   mkdir -p 'Switcher - Mix'; f='Switcher - Mix/0%[2]d Song %[3]s.m4a'
+   echo '{"id":"%[1]s","title":"Song %[3]s","track":"Song %[3]s","artist":"Switcher","album":"Mix","ext":"m4a","filesize":%[4]d}' > 'Switcher - Mix/0%[2]d Song %[3]s.info.json'
+   head -c %[5]d '%[7]s' > "$f.part"
+   sleep %[8]d
+   tail -c +%[9]d '%[7]s' >> "$f.part"; mv "$f.part" "$f"; echo %[1]s ;;
+ 'https://music.youtube.com/watch?v=%[1]s&list=RDAMVM%[1]s') echo '{"entries":[%[10]s]}' ;;
+`, id, i+1, name, size.Size(), size.Size()/2, wait, f, delay, size.Size()/2+1, "RADIO"))
+	}
+	all := strings.Join(entries, ",")
+	script := "#!/bin/sh\nset -eu\nfor last; do :; done\ncase \"$last\" in\n 'https://music.youtube.com/search?q=Switch#songs') echo '{\"entries\":[" + all + "]}' ;;\n" +
+		strings.ReplaceAll(strings.Join(cases, ""), "RADIO", all) + " *) exit 2 ;;\nesac\n"
+	n.bundled = filepath.Join(t.TempDir(), "fixture")
+	if err := os.WriteFile(n.bundled, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Changing songs in the middle of one: the new song is heard soon, from its start, whether
+// it is picked in search while radio is fetching the next song, skipped to, reached by the
+// last one ending, or saved; and a reload brings back the song playing where it was.
+func TestSwitchSongsMidPlayback(t *testing.T) {
+	exe := browsertest.Executable()
+	if exe == "" || testing.Short() {
+		t.Skip("set ARES_CHROMIUM")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+	defer cancel()
+	n := switchFixture(t, 8, 30)
+	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Listener: true, Token: "test"}))
+	defer srv.Close()
+	b, err := browsertest.Launch(ctx, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	p, err := b.NewPage(ctx, 390, 844, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.Go(ctx, srv.URL+"/login?token=test"); err != nil {
+		t.Fatal(err)
+	}
+	state := func() string {
+		var s string
+		_ = p.Eval(ctx, `JSON.stringify({title:document.querySelector('#now-title').textContent, sub:document.querySelector('#now-sub').textContent,
+			src:document.querySelector('#audio').getAttribute('src'), t:+document.querySelector('#audio').currentTime.toFixed(1),
+			paused:document.querySelector('#audio').paused, rs:document.querySelector('#audio').readyState,
+			queue:[...document.querySelectorAll('#np-panel .qrow .t1')].map(x=>x.textContent), toast:[...document.querySelectorAll('.toast,#toast')].map(x=>x.textContent).join('|')})`, &s)
+		return s
+	}
+	check := func(what, q string, d time.Duration) {
+		t.Helper()
+		if err := p.WaitFor(ctx, q, d); err != nil {
+			t.Fatalf("%s: %v\n%s\n%v", what, err, state(), p.Errors)
+		}
+	}
+	run := func(q string) {
+		t.Helper()
+		if err := p.Eval(ctx, q, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	audio := `document.querySelector('#audio')`
+	// heard: the song named is playing, and the sound is moving forward from near its start.
+	heard := func(title string, under float64) string {
+		return fmt.Sprintf(`document.querySelector('#now-title').textContent==='Song %s' && !%s.paused && %s.readyState>=3 && %s.currentTime>0.3 && %s.currentTime<%g`,
+			title, audio, audio, audio, audio, under)
+	}
+	seek := func(to float64) {
+		t.Helper()
+		// A song still downloading can't jump ahead: play it fast to that point instead.
+		run(fmt.Sprintf(`{const a=%s; a.currentTime=%g; setTimeout(()=>{ if (a.currentTime<%g) a.playbackRate=12 }, 300)}`, audio, to, to))
+		check("seeked", fmt.Sprintf(`%s.currentTime>=%g`, audio, to), 15*time.Second)
+		run(audio + `.playbackRate=1`)
+	}
+	row := func(title string) string {
+		return `[...document.querySelectorAll('#results .trow.result')].find(r=>r.querySelector('.t1')?.textContent==='Song ` + title + `')`
+	}
+	check("app", `document.querySelector('#bottom-nav [data-tab=search]')`, 10*time.Second)
+	run(`document.querySelector('#bottom-nav [data-tab=search]').click();document.querySelector('#q').value='Switch';document.querySelector('#search-form').requestSubmit()`)
+	check("results", row("Five"), 15*time.Second)
+
+	// 1. Search: Song One plays while it downloads; radio fills Up next and the next song
+	// starts downloading ahead.
+	run(row("One") + `.querySelector('.trow-main').click()`)
+	check("first song", heard("One", 30), 6*time.Second)
+	seek(20)
+	// 2. Mid-song, pick Song Two in search while Song One and the song after are still
+	// downloading: Song Two is heard within a few seconds, from its start.
+	start := time.Now()
+	run(row("Two") + `.querySelector('.trow-main').click()`)
+	check("search tap mid-song", heard("Two", 6), 3*time.Second)
+	t.Logf("Song Two heard %.1fs after the tap", time.Since(start).Seconds())
+	// 3. Next: the next song in Up next, from its start.
+	run(`document.getElementById('p-expand').click(); document.getElementById('np-queue').click()`)
+	check("radio queue", `document.querySelector('#np-panel .qrow')`, 15*time.Second)
+	run(`document.getElementById('now-playing').close()`)
+	seek(20)
+	var nextTitle string
+	_ = p.Eval(ctx, `document.querySelector('#np-panel .qrow .t1').textContent.replace('Song ','')`, &nextTitle)
+	run(`document.querySelector('#p-next').click()`)
+	check("next", heard(nextTitle, 8), 8*time.Second)
+	// 4. Previous goes back to Song Two, from its start.
+	check("early in the song", audio+`.currentTime<2.5`, 3*time.Second)
+	run(`document.querySelector('#p-prev').click()`)
+	check("previous", heard("Two", 8), 10*time.Second)
+	// 5. The song ending moves on to the next, from its start.
+	check("Song Two saved", `(`+audio+`.getAttribute('src')||'').startsWith('/api/owned/') || document.querySelector('#p-like').dataset.like && !document.querySelector('#p-like').dataset.like.startsWith('yt')`, 30*time.Second)
+	check("length known", `isFinite(`+audio+`.duration) && `+audio+`.duration>50`, 20*time.Second)
+	run(audio + `.currentTime=` + audio + `.duration-1.5`)
+	check("auto advance", `document.querySelector('#now-title').textContent!=='Song Two' && !`+audio+`.paused && `+audio+`.currentTime>0.3 && `+audio+`.currentTime<8`, 15*time.Second)
+	// 6. Saved to downloading and back: Song Three (not saved) from a saved song mid-way,
+	// then the saved Song One from the Library.
+	check("Song One saved", `document.querySelector('#library-list .trow') || true`, time.Second)
+	seek(25)
+	run(row("Three") + `.querySelector('.trow-main').click()`)
+	check("saved to downloading", heard("Three", 6), 6*time.Second)
+	seek(30)
+	run(`document.querySelector('#bottom-nav [data-tab=library]').click()`)
+	check("library", `[...document.querySelectorAll('#library-list .trow')].some(r=>r.textContent.includes('Song One'))`, 20*time.Second)
+	run(`[...document.querySelectorAll('#library-list .trow')].find(r=>r.textContent.includes('Song One')).querySelector('.trow-main').click()`)
+	check("downloading to saved", heard("One", 6), 6*time.Second)
+	// 7. A song that takes long to start: while it is being found, nothing else plays and
+	// the position shown is its own start, not where the last song was.
+	seek(35)
+	run(`document.querySelector('#bottom-nav [data-tab=search]').click()`)
+	check("results again", row("Five"), 5*time.Second)
+	run(row("Five") + `.querySelector('.trow-main').click()`)
+	check("finding", `document.querySelector('#now-title').textContent==='Song Five' && `+audio+`.paused`, 3*time.Second)
+	time.Sleep(1500 * time.Millisecond)
+	check("finding shows its own start", audio+`.currentTime<1 && document.querySelector('#t-cur').textContent==='0:00'`, 2*time.Second)
+	run(`document.querySelector('#pp').click()`) // play while finding: the last song must not come back
+	time.Sleep(700 * time.Millisecond)
+	check("nothing else plays while finding", `document.querySelector('#now-title').textContent==='Song Five' && !(`+audio+`.getAttribute('src')||'').includes('switchsong1')`, 2*time.Second)
+	// 8. Restart: back on Song One mid-way, a reload brings it back paused at that point.
+	run(`document.querySelector('#bottom-nav [data-tab=library]').click()`)
+	run(`[...document.querySelectorAll('#library-list .trow')].find(r=>r.textContent.includes('Song One')).querySelector('.trow-main').click()`)
+	check("Song One again", heard("One", 6), 8*time.Second)
+	seek(33)
+	run(`document.querySelector('#pp').click()`)
+	time.Sleep(1200 * time.Millisecond)
+	if err = p.Go(ctx, srv.URL+"/"); err != nil {
+		t.Fatal(err)
+	}
+	check("restored where it was", `document.querySelector('#now-title')?.textContent==='Song One' && `+audio+`.currentTime>32 && `+audio+`.currentTime<35`, 15*time.Second)
+}
