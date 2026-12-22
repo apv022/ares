@@ -130,6 +130,17 @@ func TestIndexSearchPlayAndPagesInBrowser(t *testing.T) {
 		shot("album")
 		run(`window.aresBack()`)
 		check(`location.hash==='#idx-artist/` + mbRadiohead + `'`)
+		if size.name == "phone" {
+			// With the mini player showing, the last thing on the search page
+			// must scroll clear of the player bar so it can be tapped.
+			run(`location.hash='#search'`)
+			check(`!document.querySelector('#search').hidden && !document.querySelector('#player').hidden`)
+			run(`scrollTo(0, document.documentElement.scrollHeight); document.querySelectorAll('main, #search').forEach(e=>e.scrollTop=e.scrollHeight)`)
+			var got string
+			_ = p.Eval(ctx, `(()=>{const s=document.querySelector('#search-extras summary').getBoundingClientRect(), b=document.querySelector('#player').getBoundingClientRect(); return s.top+'..'+s.bottom+' player '+b.top+' scroller '+document.scrollingElement.scrollHeight+'/'+innerHeight})()`, &got)
+			t.Log("extras", got)
+			check(`(()=>{const s=document.querySelector('#search-extras summary').getBoundingClientRect(), b=document.querySelector('#player').getBoundingClientRect(); return s.bottom>0 && s.bottom<=b.top})()`)
+		}
 		_ = p
 	}
 }

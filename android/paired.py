@@ -99,6 +99,26 @@ def capture(name):
     (out / (name + ".png")).write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
 
 
+def reveal(label, tries=12):
+    """Scroll up until label is on screen and above the mini player."""
+    for _ in range(tries):
+        time.sleep(0.7)
+        shell("uiautomator", "dump", "/data/local/tmp/window.xml")
+        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/window.xml"))
+        target = limit = None
+        for node in tree.iter("node"):
+            text = (node.get("text") or node.get("content-desc") or "").strip()
+            box = list(map(int, re.findall(r"-?\d+", node.get("bounds", "0 0 0 0"))))
+            if text == "Player" and box[3] > box[1]:
+                limit = box[1]
+            if re.fullmatch(label, text, re.I) and box[2] > box[0] and box[3] > box[1]:
+                target = box
+        if target and (limit is None or target[3] <= limit):
+            return
+        shell("input", "swipe", "540", "1500", "540", "700", "400")
+    print("reveal gave up on", label, flush=True)
+
+
 def control(label, tap=True):
     def find():
         shell("uiautomator", "dump", "/data/local/tmp/window.xml")
@@ -241,14 +261,12 @@ def device(sol, drive):
     if trace.exists():
         raise RuntimeError("Ordinary search contacted external service")
     # The keyboard closes after a search. The extras sit under the results,
-    # so scroll down before opening them.
-    for _ in range(4):
-        shell("input", "swipe", "540", "1600", "540", "500", "300")
-        time.sleep(0.5)
+    # which can keep growing while index results arrive, so scroll until the
+    # control is clear of the mini player before tapping it.
+    reveal("More ways to find music")
     control("More ways to find music")
     time.sleep(0.5)
-    shell("input", "swipe", "540", "1600", "540", "800", "300")
-    time.sleep(0.5)
+    reveal("Search YouTube Music directly")
     control("Search YouTube Music directly")
     control("Fixture Singer", False)
     capture("songs")
