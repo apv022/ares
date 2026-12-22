@@ -301,7 +301,7 @@
           // After a restart the host no longer remembers which results it offered: look the
           // song up again, then save it.
           if (!/search again/i.test(err.message || '')) throw err;
-          await act('ares.songs', { query: (e.name && e.name !== 'YouTube Music' ? e.name + ' ' : '') + e.title }).catch(() => []);
+          await act('ares.songs', { query: (e.name ? e.name + ' ' : '') + e.title }).catch(() => []);
           ref = await act('ares.song_save', hint);
         }
       } else ref = await act('ares.index_play', { id: e.idx });
@@ -545,7 +545,7 @@
     if (e.yt || videoOf(e) || e.idx || e.draftHash || e.title) {
       try {
         const seen = new Set([e, ...P.played.slice(-80), ...P.queue].flatMap(x => [x.yt || videoOf(x), songKey(x.title, x.name)]).filter(Boolean));
-        const list = await act('ares.song_radio', { video: e.yt || videoOf(e) || '', title: e.title || '', artist: e.name && e.name !== 'YouTube Music' ? e.name : '' });
+        const list = await act('ares.song_radio', { video: e.yt || videoOf(e) || '', title: e.title || '', artist: e.name || '' });
         if (P.current !== e || P.queue.length > 2) return;
         const add = (list || []).filter(y => !seen.has(y.id) && !seen.has(songKey(y.title, y.artist))).slice(0, Math.min(10, 100 - P.queue.length))
           .map(y => Object.assign(ytEntry(y), radio ? { auto: 'radio' } : { reason: 'Autoplay', auto: 'autoplay' }));
@@ -801,7 +801,8 @@
     $('np-from').textContent = P.from || 'Ares';
     for (const b of [$('p-like'), $('np-like')]) { b.dataset.like = tkey(e.artist, e.track); b.dataset.title = e.title; b.disabled = !likable(e); }
     refreshLikes();
-    const url = artURL(e.artist, e.artwork);
+    // A song still being fetched shows its YouTube cover until the saved copy has one.
+    const url = (!e.artwork && e.thumb ? ytImg(e.thumb) : '') || artURL(e.artist, e.artwork);
     for (const [id, cls] of [['p-cover', 'sm'], ['np-art', 'xl']]) {
       const holder = $(id);
       const box = artBox(url, cls);
@@ -1410,8 +1411,8 @@
   }
   // A YouTube Music result that the index doesn't know: saved through yt-dlp when played.
   function ytEntry(song) {
-    return { artist: 'yt', track: 'yt:' + song.id, yt: song.id, pending: true, title: song.title, name: song.artist || 'YouTube Music',
-      album: song.album || '', artwork: null, durationMs: song.duration_ms || 0, credits: [], from: 'YouTube Music',
+    return { artist: 'yt', track: 'yt:' + song.id, yt: song.id, pending: true, title: song.title, name: song.artist || '',
+      album: song.album || '', artwork: null, durationMs: song.duration_ms || 0, credits: [], from: 'Search',
       thumb: song.thumb || '', ytArtist: song.artist_id || '', ytAlbum: song.album_id || '' };
   }
   const ytImg = (u) => u ? '/api/ytimg?u=' + encodeURIComponent(u) : '';
@@ -1461,8 +1462,8 @@
     document.body.append(a); a.click(); a.remove();
   }
   function songRow(e, list, i, from) {
-    const sub = e.miss ? 'Not matched on YouTube: ' + e.miss : [e.yt ? '' : 'Song', e.name, e.durationMs ? fmt(e.durationMs / 1000) : ''].filter(Boolean).join(' · ');
-    const row = resultRow({ art: entryArt(e, 'sm'), title: e.title, sub, key: tkey(e.artist, e.track), label: 'Play ' + e.title + ' by ' + e.name,
+    const sub = e.miss ? 'Not matched on YouTube: ' + e.miss : [e.name, e.durationMs ? fmt(e.durationMs / 1000) : ''].filter(Boolean).join(' · ');
+    const row = resultRow({ art: entryArt(e, 'sm'), title: e.title, sub, key: tkey(e.artist, e.track), label: 'Play ' + e.title + (e.name ? ' by ' + e.name : ''),
       like: likable(e) ? likeButton(e) : null,
       onTap: () => playCollection(list.slice(i), from || 'Search'),
       menu: () => [
@@ -1560,7 +1561,7 @@
       return;
     }
     if (!songs.length && !artists.length && !albums.length && !peerArtists.length) {
-      const why = [r.indexError, r.ytError ? 'YouTube Music: ' + r.ytError : ''].filter(Boolean).join(' ');
+      const why = [r.indexError, r.ytError ? 'YouTube: ' + r.ytError : ''].filter(Boolean).join(' ');
       box.append(el('p', 'empty-note', r.loading ? 'Searching…' : why ? 'Search didn’t work this time. ' + why : 'Nothing found for “' + q + '”. Check the spelling or try the artist’s name.'));
       return;
     }
@@ -1606,7 +1607,7 @@
       }
       if (albums.length) box.append(shelf('Albums', albums.map(a => albumTile(a))));
     } else if (searchFilter === 'songs') {
-      if (!songs.length) box.append(el('p', 'empty-note', r.loading ? 'Searching…' : (ix.songs_error || r.ytError) ? 'The song lookup didn’t work this time. ' + [ix.songs_error, r.ytError ? 'YouTube Music: ' + r.ytError : ''].filter(Boolean).join(' ') : 'No songs match.'));
+      if (!songs.length) box.append(el('p', 'empty-note', r.loading ? 'Searching…' : (ix.songs_error || r.ytError) ? 'The song lookup didn’t work this time. ' + [ix.songs_error, r.ytError ? 'YouTube: ' + r.ytError : ''].filter(Boolean).join(' ') : 'No songs match.'));
       songs.forEach((e, i) => box.append(songRow(e, songs, i)));
     } else if (searchFilter === 'artists') {
       if (!artists.length && !peerArtists.length) box.append(el('p', 'empty-note', 'No artists match.'));
@@ -1717,7 +1718,7 @@
     for (const [k, title] of [['Album', 'Albums'], ['EP', 'EPs'], ['Single', 'Singles']]) {
       if (groups[k].length) box.append(shelf(title, groups[k].map(al => albumTile(al, false))));
     }
-    if (!songs.length && !(v.albums || []).length) box.append(el('p', 'empty-note', 'YouTube Music lists nothing for this artist.'));
+    if (!songs.length && !(v.albums || []).length) box.append(el('p', 'empty-note', 'Nothing is listed for this artist yet.'));
   }
   async function openYTAlbum(id, fromHistory) {
     const hash = '#yt-album/' + id, box = ytPageStart(hash, fromHistory);
@@ -1749,7 +1750,7 @@
       row.querySelector('.art').replaceWith(el('span', 'trow-num', String(i + 1)));
       list.append(row);
     });
-    if (!songs.length) list.append(el('p', 'empty-note', 'YouTube Music lists no tracks for this release.'));
+    if (!songs.length) list.append(el('p', 'empty-note', 'No tracks are listed for this release.'));
     box.append(list);
   }
   async function openIndexAlbum(id, fromHistory) {

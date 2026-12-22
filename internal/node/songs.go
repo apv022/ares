@@ -78,7 +78,7 @@ var songID = regexp.MustCompile("^[A-Za-z0-9_-]{11}$")
 
 func (n *Node) songTool(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	if n.bundled == "" {
-		return nil, sol.Errorf("not_configured", "YouTube Music needs a Linux x86-64 host with the bundled audio helper.")
+		return nil, sol.Errorf("not_configured", "Playing songs needs a Linux x86-64 host with the bundled audio helper.")
 	}
 	proxy, closeProxy, err := netx.OpenImportProxy(ctx, record.NewTrackID(), false)
 	if err != nil {
@@ -97,13 +97,13 @@ func (n *Node) songTool(ctx context.Context, dir string, args ...string) ([]byte
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = dir, n.importEnvironment(dir, proxy), &buf, &errs, 2*time.Second
 	err = cmd.Run()
 	if ctx.Err() != nil {
-		return nil, sol.Errorf("source_failed", "YouTube Music timed out. Try again.")
+		return nil, sol.Errorf("source_failed", "YouTube timed out. Try again.")
 	}
 	if err != nil || buf.Len() >= buf.max {
 		if why := ytError(errs.Bytes()); why != "" {
-			return nil, sol.Errorf("source_failed", "YouTube Music said: "+why)
+			return nil, sol.Errorf("source_failed", "YouTube said: "+why)
 		}
-		return nil, sol.Errorf("source_failed", "YouTube Music unavailable or no supported audio. Open in YouTube.")
+		return nil, sol.Errorf("source_failed", "This song isn’t available to download from YouTube. Try Open in YouTube.")
 	}
 	return buf.Bytes(), nil
 }

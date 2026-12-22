@@ -92,11 +92,11 @@ func (n *Node) ytmCall(ctx context.Context, endpoint string, body map[string]any
 		time.Sleep(time.Duration(attempt+1) * 400 * time.Millisecond)
 	}
 	if err != nil {
-		return nil, errors.New("YouTube Music is not answering")
+		return nil, errors.New("YouTube is not answering")
 	}
 	var m map[string]any
 	if json.Unmarshal(out, &m) != nil {
-		return nil, errors.New("YouTube Music sent a reply Ares could not read")
+		return nil, errors.New("YouTube sent a reply Ares could not read")
 	}
 	return m, nil
 }
@@ -385,7 +385,7 @@ func (n *Node) YTMAlbum(ctx context.Context, id string) (*YTAlbumPage, error) {
 		page.Songs = append(page.Songs, s)
 	}
 	if page.Album.Title == "" && len(page.Songs) == 0 {
-		return nil, errors.New("YouTube Music has no such album")
+		return nil, errors.New("YouTube has no such album")
 	}
 	return page, nil
 }
@@ -452,7 +452,7 @@ func (n *Node) YTMArtist(ctx context.Context, id string) (*YTArtistPage, error) 
 		}
 	}
 	if page.Artist.Name == "" {
-		return nil, errors.New("YouTube Music has no such artist")
+		return nil, errors.New("YouTube has no such artist")
 	}
 	return page, nil
 }
