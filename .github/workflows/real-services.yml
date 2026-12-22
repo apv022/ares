@@ -27,6 +27,10 @@ jobs:
           # Ares runs its bundled Python as "python -I -S -B -m yt_dlp ...": drop those five.
           printf '#!/bin/sh\nshift 5\nexec %s "$@"\n' "$RUNNER_TEMP/venv/bin/yt-dlp" > "$RUNNER_TEMP/ytdlp"
           chmod +x "$RUNNER_TEMP/ytdlp"
+      - name: What one YouTube Music search result holds
+        run: |
+          "$RUNNER_TEMP/venv/bin/yt-dlp" --flat-playlist --dump-single-json --playlist-end 2 'https://music.youtube.com/search?q=drake#songs' \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps(d["entries"][0], indent=1)[:4000])'
       - name: Ask the live services
         env:
           ARES_REAL_SERVICES: '1'
