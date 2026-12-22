@@ -1,6 +1,7 @@
 package node
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/subtle"
 	"encoding/json"
@@ -215,6 +216,25 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 		n.ServePlay(w, r, a, t)
 	})
 	mux.HandleFunc("/api/cover/", n.serveAlbumCover)
+	mux.HandleFunc("/api/share.zip", func(w http.ResponseWriter, r *http.Request) {
+		if opt.Listener || opt.Sol && sol.CallerOf(r).IsAgent() {
+			writeErr(w, sol.Errorf("forbidden", "export the share page from your own Studio"))
+			return
+		}
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		if _, err := n.ExportShare(r.Context(), zw); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if err := zw.Close(); err != nil {
+			writeErr(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", `attachment; filename="ares-share-page.zip"`)
+		_, _ = w.Write(buf.Bytes())
+	})
 	mux.HandleFunc("/api/art/", func(w http.ResponseWriter, r *http.Request) {
 		a, h, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/art/"), "/")
 		n.ServeArt(w, r, a, "sha256:"+h)
@@ -243,6 +263,19 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 				return
 			}
 			out, err := n.SetLocalPaths(in.LibraryDir, in.Downloader)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, out)
+		})
+		mux.HandleFunc("/api/admin/share_export", func(w http.ResponseWriter, r *http.Request) {
+			var in struct{ Path string }
+			if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil {
+				writeErr(w, sol.Errorf("bad_request", "bad body"))
+				return
+			}
+			out, err := n.ExportShareTo(r.Context(), in.Path)
 			if err != nil {
 				writeErr(w, err)
 				return

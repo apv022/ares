@@ -81,6 +81,7 @@ Settings:
            [--keep-format any|lossless] [--torrent-rpc URL] [--torrent-user U] [--torrent-pass P]
   ares index list | add URL [--name N] | remove URL|all | defaults
   ares keys show | export --out FILE | import FILE [--force]
+  ares share --out DIR|FILE.zip           a static web page of your published tracks (no Sol needed to listen)
 
 Index operator:
   ares node info | rules [--name N] [--policy open|allowlist] [--allow K] [--unallow K] [--deny K] [--undeny K]
@@ -515,6 +516,17 @@ func (c *CLI) Run(args []string) error {
 			return call("ares.index_defaults", nil)
 		}
 		return usageErr{"index takes list, add, remove or defaults"}
+	case "share":
+		p := f.str("out")
+		if p == "" {
+			return usageErr{"--out DIR (or FILE.zip) is required"}
+		}
+		abs, _ := filepath.Abs(p)
+		out, err := ad.post("/api/admin/share_export", map[string]any{"path": abs})
+		if err != nil {
+			return err
+		}
+		return c.printRaw(out)
 	case "keys":
 		if err := needArgs(pos, 1, "show, export or import"); err != nil {
 			return err

@@ -97,6 +97,12 @@ Peer catalogs, torrents and following artists by hand still work; they sit under
 - **Index mode:** run your own Discover index. You choose your peers, your listing policy (open or allowlist) and your deny list. Indexes exchange only signed, opt-in records and never store or proxy audio.
 - **Design:** Home, Search, Library, Following and Studio in a sidebar on desktops and a bottom bar on phones, on Sol's UI kit, with a customizable accent under Settings → Appearance. The mark is a hollow circle over an inverted V, drawn as a small SVG.
 
+## Share a track with anyone
+
+Studio can export a share page: a folder with `index.html`, your published tracks and their covers. It has no scripts and needs no Ares, no Sol and no account, so anyone with a normal browser can open the link and press play. Download it from Studio ("Download a share page") or run `ares share --out ares-share.zip`. Only tracks marked Published in Studio go in, so keep it to music you made or have the right to share.
+
+Ares doesn't host the page. Unzip it on any static host, such as GitHub Pages, Codeberg Pages, Netlify or Cloudflare Pages, or your own web server, and send people that address.
+
 ## Try a disposable demo
 
 Run `./scripts/demo.sh` from a source checkout with Go installed to start two fixture artist hosts, two independent indexes and the private player on loopback. No real accounts, Tor, credentials or your Ares data are used. Run `./scripts/demo.sh --check` for an automated discovery and seek smoke test. Add `-rich -addr 127.0.0.1:8090 -token devtoken` for five made-up artists with generated tones and covers and a lived-in listener (follows, saves, likes, a playlist, history and a saved session), as used for the screenshots and browser test.
