@@ -238,6 +238,13 @@ Index listener: `GET /ares/v1/index`, `/ares/v1/index/search?q=`, `/ares/v1/inde
 
 `fixtures/audio` holds four short tones generated for this repository and `fixtures/art/cover.png` a generated cover, all CC0 (see `fixtures/audio/README.md`). `scripts/make-fixtures.sh` regenerates the audio.
 
+## Design credit
+
+The listening experience (the player, its gestures and its motion) is inspired by
+[SimpMusic](https://github.com/maxrave-dev/SimpMusic), an open source YouTube Music client.
+Ares contains none of SimpMusic's code or artwork; its own interface is written from scratch
+for the web. SimpMusic's authors have no part in Ares and do not endorse it.
+
 ## License
 
 Original Ares code is licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) and [component terms](docs/payload.md).

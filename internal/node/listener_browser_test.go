@@ -179,7 +179,7 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 			return err
 		}
 		// The cover shows in the player and tints it.
-		return wait("document.querySelector('#p-cover img') && document.querySelector('#p-cover img').naturalWidth > 0 && document.documentElement.style.getPropertyValue('--cover') !== ''")
+		return wait("document.querySelector('#p-cover img') && document.querySelector('#p-cover img').naturalWidth > 0 && document.documentElement.style.getPropertyValue('--cover-r') !== ''")
 	})
 	step("like from the player", func() error {
 		if err := click("#p-like"); err != nil {

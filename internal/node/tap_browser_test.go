@@ -91,4 +91,27 @@ func TestFingerTapPlaysSongRowsInBrowser(t *testing.T) {
 	check(lrow + ` && ` + lrow + `.querySelector('.like').getAttribute('aria-pressed')==='true'`)
 	tap(lrow + `.querySelector('.t1')`)
 	check(`!document.querySelector('#audio').paused && document.querySelector('#now-title')?.textContent.includes('Hotline Bling') && ` + lrow + `.classList.contains('playing')`)
+	// The mini player follows a finger up into the full player, and the full player follows
+	// a finger down and closes.
+	var mini struct{ X, Y float64 }
+	if err := p.Eval(ctx, `(()=>{const r=document.querySelector('#player .p-meta').getBoundingClientRect(); return {X:r.left+r.width/2, Y:r.top+r.height/2}})()`, &mini); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Touch(ctx, mini.X, mini.Y, mini.X, 120); err != nil {
+		t.Fatal(err)
+	}
+	check(`document.getElementById('now-playing').open && !document.getElementById('now-playing').classList.contains('moving')`)
+	if err := p.Touch(ctx, 195, 300, 195, 760); err != nil {
+		t.Fatal(err)
+	}
+	check(`!document.getElementById('now-playing').open`)
+	// A short pull springs back and stays open.
+	run(`document.getElementById('p-expand').click()`)
+	check(`document.getElementById('now-playing').open`)
+	time.Sleep(400 * time.Millisecond)
+	if err := p.Touch(ctx, 195, 300, 195, 360); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	check(`document.getElementById('now-playing').open && getComputedStyle(document.getElementById('now-playing')).transform==='none'`)
 }

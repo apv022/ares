@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -394,4 +395,63 @@ func (p *Page) Key(ctx context.Context, key, code string, keyCode int) error {
 // (for example, to stand in for a native bridge an app injects).
 func (p *Page) InitScript(ctx context.Context, src string) error {
 	return p.send(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": src}, nil)
+}
+
+// Record saves the page's screencast frames as JPEGs (frame-00001.jpg, ...) in dir while do
+// runs, plus frames.txt with each frame's time in seconds, for turning gestures and
+// animations into a short video. do must not call WaitFor or Drain, which would take the
+// frames; Eval, Touch, Tap and sleeping are fine.
+func (p *Page) Record(ctx context.Context, dir string, do func() error) (int, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return 0, err
+	}
+	if err := p.send(ctx, "Page.startScreencast", map[string]any{"format": "jpeg", "quality": 85, "everyNthFrame": 1}, nil); err != nil {
+		return 0, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- do() }()
+	var times []string
+	n := 0
+	var doErr error
+	finished := false
+	var stopAt time.Time
+	for {
+		if finished && time.Now().After(stopAt) {
+			break
+		}
+		select {
+		case doErr = <-done:
+			finished, stopAt = true, time.Now().Add(700*time.Millisecond)
+			done = nil
+		case ev := <-p.b.events:
+			if ev.Session != p.session || ev.Method != "Page.screencastFrame" {
+				p.note(ev)
+				continue
+			}
+			var f struct {
+				Data      string
+				SessionID int
+				Metadata  struct{ Timestamp float64 }
+			}
+			_ = json.Unmarshal(ev.Params, &f)
+			go func(id int) { _ = p.send(ctx, "Page.screencastFrameAck", map[string]any{"sessionId": id}, nil) }(f.SessionID)
+			img, err := base64.StdEncoding.DecodeString(f.Data)
+			if err != nil {
+				continue
+			}
+			n++
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("frame-%05d.jpg", n)), img, 0o644); err != nil {
+				return n, err
+			}
+			times = append(times, fmt.Sprintf("%.4f", f.Metadata.Timestamp))
+		case <-time.After(100 * time.Millisecond):
+		case <-ctx.Done():
+			return n, ctx.Err()
+		}
+	}
+	_ = p.send(ctx, "Page.stopScreencast", nil, nil)
+	if err := os.WriteFile(filepath.Join(dir, "frames.txt"), []byte(strings.Join(times, "\n")+"\n"), 0o644); err != nil {
+		return n, err
+	}
+	return n, doErr
 }

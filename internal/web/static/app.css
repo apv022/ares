@@ -1,4 +1,7 @@
 [hidden] { display: none !important; }
+@property --cover-r { syntax: "<number>"; inherits: true; initial-value: 60; }
+@property --cover-g { syntax: "<number>"; inherits: true; initial-value: 60; }
+@property --cover-b { syntax: "<number>"; inherits: true; initial-value: 80; }
 /* Ares on Sol's UI kit. Kit tokens with a dark canvas; the accent is set under Settings → Appearance,
    and the player takes its colour from the cover (--cover, set by app.js). */
 :root, :root[data-theme="dark"] {
@@ -16,8 +19,11 @@
   --label: #f5f5f7;
   --label-2: rgba(235, 235, 245, .7);
   --label-3: rgba(235, 235, 245, .42);
-  --cover: 60 60 80;
-  --cover-deep: 22 22 34;
+  /* The cover colour is three registered numbers, so a new song's colour blends in. */
+  --cover-r: 60; --cover-g: 60; --cover-b: 80;
+  --cover: var(--cover-r) var(--cover-g) var(--cover-b);
+  --cover-deep: calc(var(--cover-r) * .42) calc(var(--cover-g) * .42) calc(var(--cover-b) * .42);
+  transition: --cover-r .9s ease, --cover-g .9s ease, --cover-b .9s ease;
   --rail-w: 232px;
   --side-w: 360px;
   --bar-h: 88px;
@@ -687,3 +693,10 @@ input[type="search"], .openlink input, .lib-controls select { border-radius: 999
 .trow.loading .trow-num::after { visibility: visible; content: ""; position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--label-3); border-top-color: var(--tint-text); animation: row-spin .8s linear infinite; }
 @keyframes row-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .trow-main:active, .tile-main:active { transform: none; } }
+
+/* Full player as a sheet that follows the finger (see verticalDrag in app.js). */
+dialog.np { touch-action: none; will-change: transform; }
+dialog.np .np-panel { touch-action: pan-y; }
+dialog.np.drag[open] { animation: none; }
+dialog.np.moving::backdrop { background: transparent; }
+@media (max-width: 760px) { .player { touch-action: none; } }

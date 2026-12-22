@@ -974,11 +974,10 @@
   }
   function setCover(rgb) {
     const root = document.documentElement.style;
-    if (!rgb) { root.removeProperty('--cover'); root.removeProperty('--cover-deep'); return; }
+    if (!rgb) { for (const c of ['r', 'g', 'b']) root.removeProperty('--cover-' + c); return; }
+    // --cover and --cover-deep follow from these in app.css, and blend as they change.
     const [r, g, b] = rgb;
-    const k = 0.42;
-    root.setProperty('--cover', r + ' ' + g + ' ' + b);
-    root.setProperty('--cover-deep', Math.round(r * k) + ' ' + Math.round(g * k) + ' ' + Math.round(b * k));
+    root.setProperty('--cover-r', String(r)); root.setProperty('--cover-g', String(g)); root.setProperty('--cover-b', String(b));
   }
 
   // Device and keyboard media controls, where the browser or WebView supports them.
@@ -1044,10 +1043,15 @@
     const end = (e) => {
       if (e.pointerId !== id) return;
       id = null;
+      if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) && P.repeat !== 'one') {
+        // The cover carries on the way the finger threw it, and the next one comes in
+        // from the other side.
+        const dir = dx < 0 ? -1 : 1;
+        slide(mover, dir, () => { if (dir < 0) { if (!next()) toast('Nothing up next'); } else prev(); });
+        return;
+      }
       mover.style.transition = ''; mover.style.transform = ''; mover.style.opacity = '';
-      if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy)) {
-        if (dx < 0) { if (!next()) toast('Nothing up next'); } else prev();
-      } else if (onDown && dy > 80 && dy > Math.abs(dx)) onDown();
+      if (onDown && dy > 80 && dy > Math.abs(dx)) onDown();
       // A tap acts on the click that follows, not on pointerup: anything opened at pointerup
       // sits under the finger when that click lands (the full player's seek bar did).
       else if (onTap && Math.abs(dx) < 8 && Math.abs(dy) < 8 && Date.now() - t0 < 500 && e.type === 'pointerup') tapPending = true;
@@ -1058,9 +1062,93 @@
     target.addEventListener('pointercancel', end);
   }
   const mobile = () => matchMedia('(max-width: 760px)').matches;
+  const stillMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Springy settle: a touch of overshoot, like a sheet coming to rest.
+  const SPRING = 'cubic-bezier(.2,.9,.25,1.06)';
+  function slide(el, dir, then) {
+    if (stillMotion()) { el.style.transition = el.style.transform = el.style.opacity = ''; then(); return; }
+    el.style.transition = 'transform .16s ease-in, opacity .16s ease-in';
+    el.style.transform = 'translateX(' + (dir * 110) + '%)'; el.style.opacity = '0';
+    setTimeout(() => {
+      then();
+      el.style.transition = 'none';
+      el.style.transform = 'translateX(' + (-dir * 40) + 'px)'; el.style.opacity = '0';
+      void el.offsetWidth;
+      el.style.transition = 'transform .34s ' + SPRING + ', opacity .24s ease-out';
+      el.style.transform = ''; el.style.opacity = '';
+    }, 160);
+  }
   swipe($('p-left'), { onTap: (e) => { if (mobile() && !e.target.closest('.like, #now-sub')) openPlayer(); }, move: $('p-left') });
-  swipe($('np-stage'), { onDown: () => $('now-playing').close() });
-  swipe($('np-head'), { onDown: () => $('now-playing').close() });
+  swipe($('np-stage'), {});
+
+  // The full player as a sheet: it follows a finger down and closes, or springs back; on a
+  // phone the mini player follows a finger up into it. Taps on controls, the seek bar and
+  // scrolling lists inside keep working as they were.
+  const npSheet = $('now-playing');
+  function sheetAt(y, ms) {
+    npSheet.style.transition = ms ? 'transform ' + ms + 'ms ' + SPRING : 'none';
+    npSheet.style.transform = y ? 'translateY(' + y + 'px)' : '';
+    npSheet.classList.toggle('moving', !!y || !!ms);
+  }
+  function closePlayer() {
+    if (!npSheet.open) return;
+    if (stillMotion()) { npSheet.close(); return; }
+    npSheet.classList.add('drag');
+    sheetAt(innerHeight, 260);
+    setTimeout(() => npSheet.close(), 260);
+  }
+  // drag: follows one pointer on el; onMove(dy) while dragging vertically, onEnd(dy, v) when
+  // lifted (v in px/ms, + is down). Horizontal drags are left to swipe().
+  function verticalDrag(el, { ok, onStart, onMove, onEnd }) {
+    let id = null, y0 = 0, x0 = 0, dy = 0, going = false, lastY = 0, lastT = 0, v = 0;
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button || !ok(e)) return;
+      id = e.pointerId; y0 = lastY = e.clientY; x0 = e.clientX; lastT = e.timeStamp; dy = 0; v = 0; going = false;
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== id) return;
+      const ddy = e.clientY - y0, ddx = e.clientX - x0;
+      if (!going) {
+        if (Math.abs(ddy) < 10 || Math.abs(ddy) < Math.abs(ddx)) return;
+        if (onStart && onStart(ddy) === false) { id = null; return; }
+        going = true;
+        try { el.setPointerCapture(id); } catch (_) {}
+      }
+      const dt = Math.max(1, e.timeStamp - lastT);
+      v = 0.8 * ((e.clientY - lastY) / dt) + 0.2 * v; lastY = e.clientY; lastT = e.timeStamp;
+      dy = ddy; onMove(dy);
+    });
+    const up = (e) => {
+      if (e.pointerId !== id) return;
+      id = null;
+      if (going) { going = false; onEnd(dy, v); }
+      setTimeout(() => { dy = 0; }, 80); // only the click this drag ends in is swallowed
+    };
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    // A drag must not also count as a tap on whatever it started over.
+    el.addEventListener('click', (e) => { if (Math.abs(dy) > 10 && e.isTrusted) { e.stopPropagation(); e.preventDefault(); dy = 0; } }, true);
+  }
+  verticalDrag(npSheet, {
+    ok: (e) => !e.target.closest('input, .np-panel, .np-controls, .np-tools, .np-meta button, #np-more'),
+    onStart: (ddy) => ddy > 0,
+    onMove: (dy) => sheetAt(Math.max(0, dy), 0),
+    onEnd: (dy, v) => { if (dy > innerHeight * 0.22 || v > 0.6) closePlayer(); else { sheetAt(0, 320); setTimeout(() => npSheet.classList.remove('moving'), 320); } },
+  });
+  verticalDrag($('player'), {
+    ok: (e) => mobile() && !!P.current && !e.target.closest('input, #pp, #mini-next, .like, #now-sub'),
+    onStart: (ddy) => {
+      if (ddy > 0) return false;
+      npSheet.classList.add('drag'); sheetAt(innerHeight, 0);
+      openPlayer();
+    },
+    onMove: (dy) => sheetAt(Math.max(0, innerHeight + dy), 0),
+    onEnd: (dy, v) => {
+      // .drag stays until the player closes: taking it off would replay the opening animation.
+      if (-dy > innerHeight * 0.18 || v < -0.5) { sheetAt(0, 340); setTimeout(() => npSheet.classList.remove('moving'), 340); }
+      else { sheetAt(innerHeight, 260); setTimeout(() => npSheet.close(), 260); }
+    },
+  });
   $('p-cover').addEventListener('click', () => { if (!np.open) openPlayer(); });
 
   // Full player.
@@ -1084,8 +1172,8 @@
     if (name === 'lyrics') box.append(lyricsPanel());
     renderQueues(); refreshLyrics();
   }
-  $('np-close').addEventListener('click', () => np.close());
-  np.addEventListener('close', () => { showNpPanel(''); });
+  $('np-close').addEventListener('click', () => closePlayer());
+  np.addEventListener('close', () => { showNpPanel(''); np.classList.remove('drag', 'moving'); np.style.transform = np.style.transition = ''; });
   $('np-queue').addEventListener('click', () => showNpPanel(npPanel === 'queue' ? '' : 'queue'));
   $('np-lyrics').addEventListener('click', () => showNpPanel(npPanel === 'lyrics' ? '' : 'lyrics'));
   $('np-radio').addEventListener('click', guard(async () => { if (P.current) await startRadio(P.current); }));
