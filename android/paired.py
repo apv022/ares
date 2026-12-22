@@ -48,6 +48,10 @@ def seed(sol):
         tone = b"".join(struct.pack("<h", int(600 * math.sin(i * math.tau * 220 / 8000)))
                         for i in range(8000))
         f.writeframes(tone * 180)
+    # A second, distinct original recording for authorized import.
+    with wave.open(str(work / "original.wav"), "wb") as f:
+        f.setparams((1, 2, 8000, 0, "NONE", ""))
+        f.writeframes(tone * 90)
     conn = http.client.HTTPConnection("127.0.0.1", 18952, timeout=30)
     conn.request("POST", "/api/upload?name=Low%20Tide.wav", buf.getvalue(), {
         "Host": "ares.localhost:18952", "Origin": "http://ares.localhost:18952",
@@ -77,7 +81,7 @@ def main(tmp):
     try:
         seed(sol)
         if "--host-only" not in sys.argv:
-            device(sol)
+            device(sol, Path(tmp) / "drive")
     finally:
         proc.terminate()
         proc.wait(timeout=20)
@@ -102,6 +106,8 @@ def control(label, tap=True):
         for node in tree.iter("node"):
             if node.get("enabled") != "true":
                 continue
+            if label == "Search music field" and node.get("class") == "android.widget.EditText":
+                return node.get("bounds")
             if label == "Seek.*" and node.get("class") == "android.widget.SeekBar":
                 print("SeekBar", node.get("text", "")[:40], node.get("content-desc", "")[:40])
                 return node.get("bounds")
@@ -120,11 +126,11 @@ def control(label, tap=True):
         shell("input", "tap", str((x+r)//2), str((y+b)//2))
 
 
-def playback(state, minimum=0):
+def playback(state, minimum=0, title="Low Tide"):
     def probe():
         dump = shell("dumpsys", "media_session")
         block = re.search(r"io\.solarae\.ares/Ares[^\n]*\n(.*?)(?=\n *\S+/\S+ \(userId=|\Z)", dump, re.S)
-        if not block or "Low Tide" not in block[1]:
+        if not block or title not in block[1]:
             return
         for line in block[1].splitlines():
             match = re.search(r"state=PlaybackState.*?state=(?:[A-Z_]+\()?([23])\)?.*?position=(\d+)", line)
@@ -140,7 +146,7 @@ def playback(state, minimum=0):
         raise
 
 
-def device(sol):
+def device(sol, drive):
     if shell("getprop", "ro.kernel.qemu") != "1" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise RuntimeError("Disposable CI emulator required")
     for command in ("wm size 1080x2340", "wm density 480", "settings put system font_scale 1.0",
@@ -217,6 +223,46 @@ def device(sol):
     shell("am", "start", "-W", "-n", activity)
     control("Pause")
     playback(2)
+    control("Close player")
+    control("Search")
+    control("Search music field")
+    shell("input", "text", "Harbor")
+    shell("input", "keyevent", "KEYCODE_ENTER")
+    time.sleep(1)
+    trace = work / "requests"
+    if trace.exists():
+        raise RuntimeError("Ordinary search contacted external service")
+    control("Search YouTube Music")
+    control("Fixture Singer", False)
+    capture("songs")
+    if trace.read_text().splitlines() != ["search"]:
+        raise RuntimeError("Expected one host query and no audio")
+    control(".*permission to save.*")
+    control("Save and play Harbor|Save & play")
+    playback(3, title="Harbor")
+    copies = list((drive / "Areēs" / "Music").rglob("*.wav"))
+    if len(copies) != 1 or copies[0].read_bytes() != (work / "original.wav").read_bytes():
+        raise RuntimeError("Expected one byte-identical SolDrive recording")
+    print("PASS verified private SolDrive audio")
+    capture("imported")
+    control("Save and play Harbor|Save & play")
+    time.sleep(2)
+    if trace.read_text().splitlines() != ["search", "audio"]:
+        raise RuntimeError("Duplicate retrieval")
+    # Receive the exact link offline, in a separate package without network permission.
+    adb("install", str(work / "receiver.apk"))
+    shell("cmd", "role", "add-role-holder", "android.app.role.BROWSER", "io.ares.testbrowser")
+    control("Open Harbor in YouTube|Open in YouTube")
+    control("Song handoff verified", False)
+    capture("handoff")
+    shell("input", "keyevent", "KEYCODE_BACK")
+    control("Search music field")
+    shell("input", "keyevent", "KEYCODE_ENTER")
+    control("Play Harbor by .*", False)
+    capture("local-first")
+    if trace.read_text().splitlines() != ["search", "audio"]:
+        raise RuntimeError("Ordinary library replay contacted external service")
+    print("PASS one host-only query, one authorized audio request, local replay")
 
 
 with tempfile.TemporaryDirectory() as tmp:

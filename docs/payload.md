@@ -70,3 +70,19 @@ Extract the Linux amd64 package to an empty directory. Set ARES_TEST_BUNDLE
 to that directory and ARES_TEST_SOL to an absolute Sol executable. Run
 `go test -count=1 -v ./e2e -run TestPairedSol` in the checkout. FFmpeg
 generates a test recording outside the host's empty PATH.
+
+## Songs support by host
+
+Only the staged Linux x86-64 distribution has built-in Songs search and
+permitted audio saving. An external CLI override on another desktop can
+support Studio links, but does not enable Songs. An Android arm64-v8a or
+x86_64 listener can request Songs from that supported host. The phone
+neither runs the helper nor stores an independent library. The macOS and
+Linux arm64 packages are cross-builds without an interpreter. No Windows
+package is produced by the release workflow.
+
+The accelerated PR job builds the real APK and a disposable test host with
+a deterministic substitute for the helper in a separate directory. The
+receiver APK is an offline test browser with no network permission. Neither
+fixture is built into release packages. The independent desktop job builds
+the real helper and compares its manifest and notices to the source kit.

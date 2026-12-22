@@ -14,6 +14,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - run: test "$(git rev-parse HEAD)" = "$EXPECTED" && git rev-parse HEAD
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -22,11 +26,11 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: android/setup-ci-sdk.sh 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
-      - run: android/build.sh 0.1.0 build/ares-unsigned.apk
+      - run: android/build.sh 0.1.13 build/ares-unsigned.apk
       - run: |
           BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/zipalign" -c -P 16 4 build/ares-unsigned.apk
-          "$BT/aapt2" dump badging build/ares-unsigned.apk | grep -E "^package: name='io.solarae.ares'.*versionName='0.1.0'"
+          "$BT/aapt2" dump badging build/ares-unsigned.apk | grep -E "^package: name='io.solarae.ares'.*versionName='0.1.13'"
           unzip -l build/ares-unsigned.apk | grep 'lib/arm64-v8a/libares.so'
           unzip -l build/ares-unsigned.apk | grep 'lib/x86_64/libares.so'
       - name: Build isolated Sol test peers from go.mod
@@ -49,7 +53,7 @@ jobs:
           sudo chown "$USER" /dev/kvm
           {
             uname -a
-            echo "$GITHUB_SHA"
+            git rev-parse HEAD
             go list -m github.com/apv022/sol
             "$ANDROID_HOME/emulator/emulator" -accel-check
           } | tee build/acceptance/runner.log
@@ -88,7 +92,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-review-${{ github.sha }}
+          name: android-review-${{ github.event.pull_request.head.sha || github.sha }}
           retention-days: 14
           path: |
             build/acceptance/
@@ -100,9 +104,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - run: test "$(git rev-parse HEAD)" = "$EXPECTED" && git rev-parse HEAD
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - run: scripts/stage-audio-helper.sh
       - run: ARES_REQUIRE_PAYLOAD=1 make check
       - run: scripts/test-install.sh
+      - name: Check bundled Songs support and matching source
+        run: |
+          set -euo pipefail
+          env -i PATH='' cmd/ares/audio/runtime/python -I -S -B -c '
+          from yt_dlp.extractor.youtube._search import YoutubeMusicSearchURLIE as Songs
+          assert Songs.suitable("https://music.youtube.com/search?q=Harbor#songs")
+          print(Songs.IE_NAME)'
+          scripts/build-desktop-release.sh 0.1.13
+          tar xOf build/ares-helper-sources.tar.gz ./SHA256SUMS | cmp - cmd/ares/audio/runtime/SHA256SUMS
+          tar xOf build/ares-helper-sources.tar.gz ./NOTICES | cmp - cmd/ares/audio/runtime/NOTICES
+          sha256sum build/ares-*.tar.gz
