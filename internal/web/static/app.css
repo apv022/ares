@@ -700,3 +700,24 @@ dialog.np .np-panel { touch-action: pan-y; }
 dialog.np.drag[open] { animation: none; }
 dialog.np.moving::backdrop { background: transparent; }
 @media (max-width: 760px) { .player { touch-action: none; } }
+
+/* The line being sung, above the seek bar. */
+.np-line { min-height: 1.4em; margin: 0; text-align: center; font-weight: 650; font-size: 15px; line-height: 1.4; color: rgb(255 255 255 / .88);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-line.in { animation: line-in .35s ease-out; }
+@keyframes line-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.np-sheet { display: none; }
+@media (max-width: 760px) {
+  /* Up next and Lyrics: a sheet over the player that follows a finger. */
+  .np-sheet { display: flex; flex-direction: column; position: absolute; left: 0; right: 0; bottom: 0; top: 56px; z-index: 3;
+    border-radius: 18px 18px 0 0; background: rgb(var(--cover-deep) / .97); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+    box-shadow: 0 -12px 40px rgb(0 0 0 / .45); will-change: transform; }
+  .np-sheet[hidden] { display: none; }
+  .np-grab { flex: none; touch-action: none; padding: 8px 16px 6px; display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: grab; }
+  .np-handle { width: 40px; height: 5px; border-radius: 3px; background: rgb(255 255 255 / .35); }
+  .np-sheet-tabs { display: flex; gap: 6px; }
+  .np-sheet-tab { min-height: 36px; padding: 0 16px; border-radius: 18px; background: none; color: rgb(255 255 255 / .75); font-weight: 650; }
+  .np-sheet-tab[aria-pressed="true"] { background: rgb(255 255 255 / .14); color: #fff; }
+  .np-sheet .np-panel { flex: 1; min-height: 0; height: auto; max-height: none; padding: 0 16px max(16px, env(safe-area-inset-bottom)); overflow: auto; }
+}
+.np-line:empty { display: none; }

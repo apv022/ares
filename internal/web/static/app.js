@@ -1130,7 +1130,7 @@
     el.addEventListener('click', (e) => { if (Math.abs(dy) > 10 && e.isTrusted) { e.stopPropagation(); e.preventDefault(); dy = 0; } }, true);
   }
   verticalDrag(npSheet, {
-    ok: (e) => !e.target.closest('input, .np-panel, .np-controls, .np-tools, .np-meta button, #np-more'),
+    ok: (e) => !e.target.closest('input, .np-panel, .np-sheet, .np-controls, .np-tools, .np-meta button, #np-more'),
     onStart: (ddy) => ddy > 0,
     onMove: (dy) => sheetAt(Math.max(0, dy), 0),
     onEnd: (dy, v) => { if (dy > innerHeight * 0.22 || v > 0.6) closePlayer(); else { sheetAt(0, 320); setTimeout(() => npSheet.classList.remove('moving'), 320); } },
@@ -1159,15 +1159,68 @@
     if (!np.open) { npOpenedAt = Date.now(); np.showModal(); }
     showNpPanel(panel || '');
   }
+  // On a phone, Up next and Lyrics open in a sheet over the player that follows a finger
+  // and settles at half or full height (or closes); on a wider screen they take the cover's
+  // place as before. The same #np-panel holds them either way.
+  const npSheetBox = el('section', 'np-sheet'); npSheetBox.hidden = true;
+  const npGrab = el('div', 'np-grab'); npGrab.append(el('span', 'np-handle'));
+  const npSheetTabs = el('div', 'np-sheet-tabs');
+  for (const [name, label] of [['queue', 'Up next'], ['lyrics', 'Lyrics']]) {
+    const b = el('button', 'np-sheet-tab', label); b.type = 'button'; b.dataset.panel = name;
+    b.addEventListener('click', () => showNpPanel(name));
+    npSheetTabs.append(b);
+  }
+  npGrab.append(npSheetTabs); npSheetBox.append(npGrab);
+  np.querySelector('.np-inner').append(npSheetBox);
+  let sheetY = 0;
+  const sheetH = () => npSheetBox.getBoundingClientRect().height || innerHeight * 0.9;
+  function sheetTo(y, ms) {
+    sheetY = y;
+    npSheetBox.style.transition = ms && !stillMotion() ? 'transform ' + ms + 'ms ' + SPRING : 'none';
+    npSheetBox.style.transform = 'translateY(' + y + 'px)';
+  }
+  verticalDrag(npGrab, {
+    ok: () => true,
+    onStart: () => { npSheetBox.dataset.from = String(sheetY); },
+    onMove: (dy) => sheetTo(Math.max(0, Number(npSheetBox.dataset.from) + dy), 0),
+    onEnd: (dy, v) => {
+      const h = sheetH(), aim = sheetY + v * 140;
+      const snaps = [0, h * 0.45, h];
+      const to = snaps.reduce((a, b) => Math.abs(b - aim) < Math.abs(a - aim) ? b : a);
+      if (to === h) showNpPanel(''); else sheetTo(to, 320);
+    },
+  });
   function showNpPanel(name) {
+    const was = npPanel;
     npPanel = name;
-    $('np-panel').hidden = !name;
-    $('np-art').hidden = !!name;
+    const box = $('np-panel');
     $('np-queue').setAttribute('aria-pressed', String(name === 'queue'));
     $('np-lyrics').setAttribute('aria-pressed', String(name === 'lyrics'));
-    np.classList.toggle('with-panel', !!name);
-    const box = $('np-panel');
-    box.replaceChildren();
+    for (const t of npSheetTabs.children) t.setAttribute('aria-pressed', String(t.dataset.panel === name));
+    const phone = mobile();
+    if (phone && box.parentElement !== npSheetBox) npSheetBox.append(box);
+    if (!phone && box.parentElement === npSheetBox) $('np-stage').append(box);
+    if (phone) {
+      $('np-art').hidden = false; np.classList.remove('with-panel');
+      if (name) {
+        box.hidden = false;
+        if (npSheetBox.hidden) {
+          npSheetBox.hidden = false;
+          const h = sheetH();
+          sheetTo(h, 0); void npSheetBox.offsetWidth;
+          sheetTo(name === 'lyrics' ? 0 : h * 0.45, 340);
+        }
+      } else if (!npSheetBox.hidden) {
+        const h = sheetH();
+        if (was && np.open && !stillMotion()) { sheetTo(h, 240); setTimeout(() => { if (!npPanel) { npSheetBox.hidden = true; box.hidden = true; box.replaceChildren(); } }, 240); }
+        else { npSheetBox.hidden = true; box.hidden = true; }
+      }
+    } else {
+      box.hidden = !name;
+      $('np-art').hidden = !!name;
+      np.classList.toggle('with-panel', !!name);
+    }
+    if (name || !phone) box.replaceChildren();
     if (name === 'queue') box.append(queuePanel());
     if (name === 'lyrics') box.append(lyricsPanel());
     renderQueues(); refreshLyrics();
@@ -1378,12 +1431,22 @@
 
   // Lyrics, when the artist embedded them in the signed file.
   const lyricsCache = new Map();
-  let lyricLines = [], lyricIndex = -1;
+  let lyricLines = [], lyricIndex = -1, lyricFor = '';
+  // The line being sung, above the full player's seek bar; it fades from one line to the next.
+  function setLyricLine(text) {
+    const line = $('np-line');
+    if (line.textContent === text) return;
+    line.classList.remove('in'); void line.offsetWidth;
+    line.textContent = text;
+    if (text) line.classList.add('in');
+  }
   function lyricsPanel() { const p = el('div', 'lyrics-panel'); p.setAttribute('aria-live', 'polite'); return p; }
   async function refreshLyrics() {
     const panels = document.querySelectorAll('.lyrics-panel');
-    if (!panels.length || !P.current) return;
+    // The full player shows the current line above the seek bar, so it loads lyrics too.
+    if ((!panels.length && !$('now-playing').open) || !P.current) return;
     const e = P.current, k = tkey(e.artist, e.track);
+    if (lyricFor !== k) { lyricFor = k; lyricLines = []; lyricIndex = -1; setLyricLine(''); }
     for (const p of panels) p.replaceChildren(el('p', 'hint', 'Looking for lyrics…'));
     let res = lyricsCache.get(k);
     if (!res) {
@@ -1416,6 +1479,8 @@
     for (let j = 0; j < lyricLines.length; j++) if (lyricLines[j].ms <= ms + 150) i = j;
     if (i === lyricIndex) return;
     lyricIndex = i;
+    // With timed lyrics the line keeps its place (a note between lines), so nothing jumps.
+    setLyricLine(i >= 0 ? (lyricLines[i].text || '♪') : '♪');
     for (const p of document.querySelectorAll('.lyrics-panel')) {
       for (const b of p.querySelectorAll('.lyric')) b.classList.toggle('on', Number(b.dataset.i) === i);
       const on = p.querySelector('.lyric.on');

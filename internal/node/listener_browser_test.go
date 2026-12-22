@@ -313,7 +313,15 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		if err := wait("document.querySelectorAll('#np-panel .lyric').length === 2"); err != nil {
 			return err
 		}
-		return wait("document.querySelector('#np-panel .lyric.on')")
+		if err := wait("document.querySelector('#np-panel .lyric.on')"); err != nil {
+			return err
+		}
+		// On a phone the lyrics open in a sheet over the player, and the line being sung
+		// also shows above the seek bar.
+		if err := wait("document.querySelector('.np-sheet:not([hidden]) #np-panel') && document.getElementById('np-line').textContent === document.querySelector('#np-panel .lyric.on').textContent"); err != nil {
+			return fmt.Errorf("%v: line %q", err, str("document.getElementById('np-line').textContent"))
+		}
+		return nil
 	})
 	step("sleep timer stops at the end of the track", func() error {
 		if err := click("#np-sleep"); err != nil {
