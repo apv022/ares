@@ -272,6 +272,7 @@ def device(sol, drive):
     capture("songs")
     if trace.read_text().splitlines() != ["search"]:
         raise RuntimeError("Expected one host query and no audio")
+    reveal("Save and play Harbor|Save & play")
     control("Save and play Harbor|Save & play")
     playback(3, title="Harbor")
     copies = list((drive / "Ares" / "Music").rglob("*.wav"))
@@ -279,6 +280,7 @@ def device(sol, drive):
         raise RuntimeError("Expected one byte-identical SolDrive recording")
     print("PASS verified private SolDrive audio")
     capture("imported")
+    reveal("Save and play Harbor|Save & play")
     control("Save and play Harbor|Save & play")
     time.sleep(2)
     if trace.read_text().splitlines() != ["search", "audio"]:
@@ -300,6 +302,7 @@ def device(sol, drive):
     print(shell("cmd", "package", "query-activities", "--brief", "-a", "android.intent.action.VIEW", "-d", target))
     if "io.ares.testbrowser/" not in handler and "ResolverActivity" not in handler:
         raise RuntimeError("Unexpected online handler")
+    reveal("Open Harbor in YouTube|Open in YouTube")
     control("Open Harbor in YouTube|Open in YouTube")
     # On AOSP the resolver can appear even after setting the browser role.
     # Choose the fixture like a user. Never select an installed network browser.
