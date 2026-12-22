@@ -433,6 +433,36 @@ func (n *Node) audioCommand(ctx context.Context, tool string, args ...string) *e
 	return exec.CommandContext(ctx, tool, args...)
 }
 
+// HelperTLSCheck has the bundled Python fetch one HTTPS page with certificate checks on,
+// the way yt-dlp does: a self-check that the phone's trusted roots reach the interpreter.
+// It returns "ok" or a short reason.
+func (n *Node) HelperTLSCheck(ctx context.Context, url string) string {
+	if n.bundled == "" {
+		return "this build carries no yt-dlp"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+	dir, err := os.MkdirTemp(n.dir, ".helper-")
+	if err != nil {
+		return err.Error()
+	}
+	defer os.RemoveAll(dir)
+	code := "import sys,ssl,urllib.request\n" +
+		"try:\n urllib.request.urlopen(sys.argv[1],timeout=20,context=ssl.create_default_context()).read(1); print('ok')\n" +
+		"except Exception as e:\n print(type(e).__name__+': '+str(e)[:300])"
+	args := []string{"-I", "-S", "-B", "-c", code, url}
+	if n.pythonHome != "" {
+		args = append([]string{"--ares-home", n.pythonHome}, args...)
+	}
+	cmd := exec.CommandContext(ctx, n.bundled, args...)
+	cmd.Dir, cmd.Env = dir, append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "LANG=C.UTF-8"}, n.helperEnv...)
+	out, err := cmd.CombinedOutput()
+	if err != nil && len(out) == 0 {
+		return "did not run: " + err.Error()
+	}
+	return strings.TrimSpace(clip(string(out), 400))
+}
+
 // HelperVersion runs the bundled yt-dlp with --version: a self-check for builds that carry it.
 func (n *Node) HelperVersion(ctx context.Context) (string, error) {
 	if n.bundled == "" {

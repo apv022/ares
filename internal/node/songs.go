@@ -100,6 +100,9 @@ func (n *Node) songTool(ctx context.Context, dir string, args ...string) ([]byte
 		return nil, sol.Errorf("source_failed", "YouTube timed out. Try again.")
 	}
 	if err != nil || buf.Len() >= buf.max {
+		if why := plainNetError(errs.Bytes()); why != "" {
+			return nil, sol.Errorf("source_failed", why)
+		}
 		if why := ytError(errs.Bytes()); why != "" {
 			return nil, sol.Errorf("source_failed", "YouTube said: "+why)
 		}
@@ -345,6 +348,20 @@ func (n *Node) waitSongs(ctx context.Context) error {
 
 // ytError is yt-dlp's last ERROR line in plain words, short and without the video id
 // prefix, so a failed song says why ("Video unavailable", "Sign in to confirm...").
+// plainNetError turns the connection failures people can act on into one sentence, in
+// place of Python's error text.
+func plainNetError(stderr []byte) string {
+	s := string(stderr)
+	switch {
+	case strings.Contains(s, "CERTIFICATE_VERIFY_FAILED") || strings.Contains(s, "certificate verify failed"):
+		return "This device couldn’t verify YouTube’s security certificate, so Ares didn’t connect. Update Ares, and check that the date and time are right."
+	case strings.Contains(s, "Temporary failure in name resolution") || strings.Contains(s, "No address associated with hostname") ||
+		strings.Contains(s, "Network is unreachable") || strings.Contains(s, "nodename nor servname"):
+		return "This device couldn’t reach YouTube. Check the internet connection and try again."
+	}
+	return ""
+}
+
 func ytError(stderr []byte) string {
 	var last string
 	for _, line := range strings.Split(string(stderr), "\n") {

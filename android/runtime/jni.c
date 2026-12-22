@@ -41,3 +41,11 @@ JNIEXPORT jstring JNICALL Java_io_solarae_ares_MainActivity_helperVersion(JNIEnv
     aresFree(v);
     return result;
 }
+
+JNIEXPORT jstring JNICALL Java_io_solarae_ares_MainActivity_helperTLS(JNIEnv *env, jclass cls) {
+    char *v = aresHelperTLS();
+    if (!v) return 0;
+    jstring result = (*env)->NewStringUTF(env, v);
+    aresFree(v);
+    return result;
+}

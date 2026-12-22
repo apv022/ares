@@ -26,6 +26,7 @@ public final class MainActivity extends Activity {
     private static native String startAres(String dir, String api, String token);
     private static native String startLocal(String dir, String library, String nativeDir, String pythonHome);
     private static native String helperVersion();
+    private static native String helperTLS();
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -92,7 +93,10 @@ public final class MainActivity extends Activity {
                     showAres(reply);
                     syncDrive();
                     askDriveOnce();
-                    new Thread(() -> android.util.Log.i("Ares", "phone yt-dlp: " + helperVersion()), "ares-check").start();
+                    new Thread(() -> {
+                        android.util.Log.i("Ares", "phone yt-dlp: " + helperVersion());
+                        android.util.Log.i("Ares", "phone tls: " + helperTLS());
+                    }, "ares-check").start();
                 } else {
                     prefs.edit().remove("mode").apply();
                     Toast.makeText(this, "Ares could not start on this phone.", Toast.LENGTH_LONG).show();

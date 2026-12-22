@@ -212,6 +212,19 @@ func TestYTErrorIsShortAndPlain(t *testing.T) {
 	}
 }
 
+func TestConnectionErrorsArePlain(t *testing.T) {
+	cert := "ERROR: [youtube] abcdefghijk: Unable to download API page: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1032) (caused by CertificateVerifyError(...))"
+	if got := plainNetError([]byte(cert)); !strings.Contains(got, "security certificate") || strings.Contains(got, "_ssl") {
+		t.Fatal(got)
+	}
+	if got := plainNetError([]byte("ERROR: Unable to download webpage: <urlopen error [Errno 7] No address associated with hostname>")); !strings.Contains(got, "internet connection") {
+		t.Fatal(got)
+	}
+	if got := plainNetError([]byte("ERROR: [youtube] abcdefghijk: Video unavailable")); got != "" {
+		t.Fatal(got)
+	}
+}
+
 // A song YouTube won't give up ends in a plain reason: Ares skips it, and stops once the
 // next one fails the same way, instead of searching forever.
 func TestFailingSongsStopWithAReason(t *testing.T) {

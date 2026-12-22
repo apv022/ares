@@ -112,6 +112,20 @@ func aresHelperVersion() *C.char {
 	return C.CString(v)
 }
 
+// aresHelperTLS has the bundled Python open one HTTPS page with certificate checks on, so
+// CI catches a phone build whose interpreter cannot verify certificates.
+//
+//export aresHelperTLS
+func aresHelperTLS() *C.char {
+	mu.Lock()
+	r := local
+	mu.Unlock()
+	if r == nil {
+		return C.CString("not running")
+	}
+	return C.CString(r.Node().HelperTLSCheck(context.Background(), "https://www.youtube.com/generate_204"))
+}
+
 //export aresFree
 func aresFree(p *C.char) { C.free(unsafe.Pointer(p)) }
 

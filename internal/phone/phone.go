@@ -56,7 +56,14 @@ func Start(o Options) (*Running, error) {
 	if o.NativeDir != "" && o.PythonHome != "" {
 		if _, err := os.Stat(launcher); err == nil {
 			opts.Bundled, opts.PythonHome = launcher, o.PythonHome
-			opts.HelperEnv = []string{"LD_LIBRARY_PATH=" + o.NativeDir, "SSL_CERT_DIR=/system/etc/security/cacerts", "TMPDIR=" + filepath.Join(o.Dir, "tmp")}
+			opts.HelperEnv = []string{"LD_LIBRARY_PATH=" + o.NativeDir, "TMPDIR=" + filepath.Join(o.Dir, "tmp")}
+			// yt-dlp checks YouTube's certificate against the phone's own trusted roots.
+			if bundle, count, err := buildCABundle(o.Dir); err == nil {
+				opts.HelperEnv = append(opts.HelperEnv, "SSL_CERT_FILE="+bundle)
+				logf(o, "phone: %d trusted certificates for yt-dlp", count)
+			} else {
+				logf(o, "phone: %v", err)
+			}
 			_ = os.MkdirAll(filepath.Join(o.Dir, "tmp"), 0o700)
 		}
 	}
@@ -82,6 +89,12 @@ func Start(o Options) (*Running, error) {
 	srv := &http.Server{Handler: n.PrivateHandler(node.PrivateOptions{Token: token}), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	return &Running{Origin: "http://" + ln.Addr().String() + "/login?token=" + token, node: n, srv: srv}, nil
+}
+
+func logf(o Options, format string, args ...any) {
+	if o.Logf != nil {
+		o.Logf(format, args...)
+	}
 }
 
 // Stop closes the server and the node.

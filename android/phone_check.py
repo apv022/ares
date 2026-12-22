@@ -65,6 +65,17 @@ def main():
     print("yt-dlp on the device:", v, flush=True)
     if not re.fullmatch(r"20\d\d\.\d\d\.\d\d", v):
         raise RuntimeError("bundled yt-dlp did not run on the device: " + v)
+    # The interpreter must verify a real site's certificate against the phone's roots
+    # (Dec 22, 2026: a build that pointed OpenSSL at Android's old-hash folder failed every
+    # download with CERTIFICATE_VERIFY_FAILED while these checks passed).
+    def tls():
+        log = adb("logcat", "-d", "-s", "Ares:I")
+        m = re.search(r"phone tls: (.*)", log)
+        return m and m.group(1).strip()
+    t = wait("phone HTTPS check", tls, 120)
+    print("HTTPS from the bundled Python:", t, flush=True)
+    if t != "ok":
+        raise RuntimeError("bundled Python could not open https://www.youtube.com with certificate checks: " + t)
     # With Sol installed, Ares asks once whether to keep music in Sol Drive.
     def asked():
         b = find_label("Not now")()
