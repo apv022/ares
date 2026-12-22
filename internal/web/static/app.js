@@ -348,7 +348,7 @@
           e.failed = reason;
           if (!P.queue.length || failStreak >= 3 || (failStreak >= 2 && same)) {
             renderNow(); renderQueues();
-            $('now-sub').textContent = 'Couldn’t play: ' + reason;
+            $('now-sub').textContent = 'Couldn’t play: ' + reason + (e.yt ? ' Tap for details.' : '');
             toast((failStreak > 1 ? 'Stopped: ' + failStreak + ' songs in a row wouldn’t play. ' : 'Couldn’t play ' + e.title + '. ') + reason, true);
             return;
           }
@@ -1047,7 +1047,23 @@
     ({ label: (v === 1 ? 'Normal (1×)' : v + '×') + (P.speed === v ? '  ✓' : ''), fn: () => setSpeed(v) }))));
   $('np-more').addEventListener('click', () => { if (P.current) openMenu($('np-more'), P.current.title, trackMenuItems(P.current)); });
   $('np-artist').addEventListener('click', guard(async () => { if (P.current) { np.close(); await goArtist(P.current); } }));
-  $('now-sub').addEventListener('click', guard(async (e) => { e.stopPropagation(); if (P.current) await goArtist(P.current); }));
+  $('now-sub').addEventListener('click', guard(async (e) => {
+    e.stopPropagation();
+    if (P.current && P.current.failed && P.current.yt) return showSongReport(P.current.yt);
+    if (P.current) await goArtist(P.current);
+  }));
+  // Download details: what yt-dlp tried for a song and how each try ended, to screenshot
+  // or copy when a song won't play. The host leaves out links and tokens.
+  async function showSongReport(id) {
+    const r = await act('ares.song_report', { id: id || '' });
+    $('dl-report-text').textContent = r.text;
+    $('dl-report').showModal();
+  }
+  $('dl-report-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('dl-report-text').textContent); toast('Copied'); }
+    catch (_) { toast('Select the text and copy it', true); }
+  });
+  $('s-dl-report').addEventListener('click', guard(() => showSongReport('')));
   for (const id of ['pp', 'np-pp']) $(id).addEventListener('click', togglePlay);
   for (const id of ['p-next', 'np-next', 'mini-next']) $(id).addEventListener('click', (e) => { e.stopPropagation(); next(); });
   for (const id of ['p-prev', 'np-prev']) $(id).addEventListener('click', prev);

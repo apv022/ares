@@ -367,6 +367,14 @@ var Actions = []Action{
 			}
 			return n.saveSong(ctx, in.ID)
 		}),
+	act("ares.song_report", "Show what happened on a song's latest download: yt-dlp version, JavaScript runtime, player clients tried and each result. Links and tokens are left out.", sol.EffectRead,
+		obj(nil, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.SongReport(ctx, in.ID)
+		}),
 	act("ares.has_songs", "Say which of the given audio hashes this device's library holds, each checked against its file now (the Anchor answers this for your other devices).", sol.EffectRead,
 		obj([]string{"hashes"}, map[string]*sol.Schema{"hashes": {Type: "array", Items: str()}}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct{ Hashes []string }

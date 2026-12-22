@@ -673,3 +673,5 @@ input[type="search"], .openlink input, .lib-controls select { border-radius: 999
   .top-card .row-actions button { min-height: 36px; padding: 0 16px; }
 }
 .top-card .top-txt .t2 { margin-top: 6px; }
+
+.dl-report { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.4; background: var(--surface-2); padding: 12px; border-radius: 10px; max-height: 60vh; overflow: auto; user-select: text; -webkit-user-select: text; }

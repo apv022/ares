@@ -27,6 +27,7 @@ public final class MainActivity extends Activity {
     private static native String startLocal(String dir, String library, String nativeDir, String pythonHome);
     private static native String helperVersion();
     private static native String helperTLS();
+    private static native String helperJS();
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -96,6 +97,7 @@ public final class MainActivity extends Activity {
                     new Thread(() -> {
                         android.util.Log.i("Ares", "phone yt-dlp: " + helperVersion());
                         android.util.Log.i("Ares", "phone tls: " + helperTLS());
+                        android.util.Log.i("Ares", "phone js: " + helperJS());
                     }, "ares-check").start();
                 } else {
                     prefs.edit().remove("mode").apply();

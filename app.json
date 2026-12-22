@@ -508,6 +508,19 @@
       "effect": "write"
     },
     {
+      "name": "ares.song_report",
+      "description": "Show what happened on a song's latest download: yt-dlp version, JavaScript runtime, player clients tried and each result. Links and tokens are left out.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
       "name": "ares.has_songs",
       "description": "Say which of the given audio hashes this device's library holds, each checked against its file now (the Anchor answers this for your other devices).",
       "input": {

@@ -126,6 +126,20 @@ func aresHelperTLS() *C.char {
 	return C.CString(r.Node().HelperTLSCheck(context.Background(), "https://www.youtube.com/generate_204"))
 }
 
+// aresHelperJS checks that the bundled QuickJS runs and yt-dlp finds it with its YouTube
+// challenge solver.
+//
+//export aresHelperJS
+func aresHelperJS() *C.char {
+	mu.Lock()
+	r := local
+	mu.Unlock()
+	if r == nil {
+		return C.CString("not running")
+	}
+	return C.CString(r.Node().HelperJSCheck(context.Background()))
+}
+
 //export aresFree
 func aresFree(p *C.char) { C.free(unsafe.Pointer(p)) }
 

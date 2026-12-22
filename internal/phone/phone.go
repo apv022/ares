@@ -56,6 +56,9 @@ func Start(o Options) (*Running, error) {
 	if o.NativeDir != "" && o.PythonHome != "" {
 		if _, err := os.Stat(launcher); err == nil {
 			opts.Bundled, opts.PythonHome = launcher, o.PythonHome
+			if qjs := filepath.Join(o.NativeDir, "libqjs.so"); fileExists(qjs) {
+				opts.JSRuntime = qjs
+			}
 			opts.HelperEnv = []string{"LD_LIBRARY_PATH=" + o.NativeDir, "TMPDIR=" + filepath.Join(o.Dir, "tmp")}
 			// yt-dlp checks YouTube's certificate against the phone's own trusted roots.
 			if bundle, count, err := buildCABundle(o.Dir); err == nil {
@@ -89,6 +92,11 @@ func Start(o Options) (*Running, error) {
 	srv := &http.Server{Handler: n.PrivateHandler(node.PrivateOptions{Token: token}), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	return &Running{Origin: "http://" + ln.Addr().String() + "/login?token=" + token, node: n, srv: srv}, nil
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.Mode().IsRegular()
 }
 
 func logf(o Options, format string, args ...any) {

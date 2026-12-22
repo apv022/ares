@@ -92,6 +92,17 @@ def main():
     print("HTTPS from the bundled Python:", t, flush=True)
     if t != "ok":
         raise RuntimeError("bundled Python could not open https://www.youtube.com with certificate checks: " + t)
+    # YouTube's audio links need its JavaScript challenges solved: QuickJS must run inside
+    # the app, and yt-dlp must find it and its solver (Dec 22, 2026: without them every
+    # download on a phone failed with HTTP 403).
+    def js():
+        log = adb("logcat", "-d", "-s", "Ares:I")
+        m = re.search(r"phone js: (.*)", log)
+        return m and m.group(1).strip()
+    j = wait("phone JavaScript check", js, 120)
+    print("JavaScript for YouTube:", j, flush=True)
+    if not re.match(r"ok quickjs-ng-\d", j):
+        raise RuntimeError("bundled QuickJS or yt-dlp's solver did not work on the device: " + j)
     # With Sol installed, Ares asks once whether to keep music in Sol Drive.
     def asked():
         b = find_label("Not now")()

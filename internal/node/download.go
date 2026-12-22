@@ -463,6 +463,49 @@ func (n *Node) HelperTLSCheck(ctx context.Context, url string) string {
 	return strings.TrimSpace(clip(string(out), 400))
 }
 
+// HelperJSCheck checks the JavaScript side of YouTube downloads on a build that bundles
+// QuickJS: that QuickJS runs a script, that yt-dlp's challenge solver scripts load, and
+// that yt-dlp finds QuickJS. It returns "ok" and what was found, or a short reason.
+func (n *Node) HelperJSCheck(ctx context.Context) string {
+	if n.bundled == "" {
+		return "this build carries no yt-dlp"
+	}
+	if n.jsRuntime == "" {
+		return "no JavaScript runtime in this build"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+	dir, err := os.MkdirTemp(n.dir, ".helper-")
+	if err != nil {
+		return err.Error()
+	}
+	defer os.RemoveAll(dir)
+	code := "import sys,subprocess,pathlib\n" +
+		"p=pathlib.Path(sys.argv[2])/'t.js'; p.write_text('console.log(6*7)')\n" +
+		"out=subprocess.run([sys.argv[1],'--script',str(p)],capture_output=True,text=True,timeout=20).stdout.strip()\n" +
+		"assert out=='42', 'QuickJS printed '+repr(out)\n" +
+		"import yt_dlp_ejs, yt_dlp_ejs.yt.solver as s\n" +
+		"assert len(s.core())>1000 and len(s.lib())>1000, 'solver scripts missing'\n" +
+		"from yt_dlp import YoutubeDL\n" +
+		"y=YoutubeDL({'quiet':True,'js_runtimes':{'quickjs':{'path':sys.argv[1]}}})\n" +
+		"info=y._js_runtimes['quickjs'].info\n" +
+		"assert info and info.supported, 'yt-dlp did not accept QuickJS'\n" +
+		"print('ok', info.name+'-'+info.version, 'solver', yt_dlp_ejs.version)"
+	args := []string{"-I", "-S", "-B", "-c", code, n.jsRuntime, dir}
+	if n.pythonHome != "" {
+		args = append([]string{"--ares-home", n.pythonHome}, args...)
+	}
+	cmd := exec.CommandContext(ctx, n.bundled, args...)
+	cmd.Dir, cmd.Env = dir, append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "LANG=C.UTF-8", "TMPDIR=" + dir}, n.helperEnv...)
+	out, err := cmd.CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		lines := strings.Split(text, "\n")
+		return "failed: " + clip(strings.TrimSpace(lines[len(lines)-1]), 300)
+	}
+	return clip(text, 300)
+}
+
 // HelperVersion runs the bundled yt-dlp with --version: a self-check for builds that carry it.
 func (n *Node) HelperVersion(ctx context.Context) (string, error) {
 	if n.bundled == "" {

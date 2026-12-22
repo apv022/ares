@@ -4,7 +4,7 @@ name: Real services
 on:
   push:
     branches: [master]
-    paths: ['internal/node/**', '.github/workflows/real-services.yml']
+    paths: ['internal/node/**', 'android/python.sh', '.github/workflows/real-services.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,6 +27,26 @@ jobs:
           # Ares runs its bundled Python as "python -I -S -B -m yt_dlp ...": drop those five.
           printf '#!/bin/sh\nshift 5\nexec %s "$@"\n' "$RUNNER_TEMP/venv/bin/yt-dlp" > "$RUNNER_TEMP/ytdlp"
           chmod +x "$RUNNER_TEMP/ytdlp"
+      - name: QuickJS solves YouTube's JavaScript challenges (the runtime the phone bundles)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o qjs.tgz https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.18.0.tar.gz
+          echo '28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd  qjs.tgz' | sha256sum -c -
+          tar xzf qjs.tgz && q=quickjs-0.18.0
+          gcc -O2 -D_GNU_SOURCE -o qjs $q/qjs.c $q/gen/repl.c $q/gen/standalone.c $q/quickjs.c $q/libregexp.c $q/libunicode.c $q/dtoa.c $q/quickjs-libc.c -lm -lpthread -ldl
+          mkdir -p "$RUNNER_TEMP/bin" && cp qjs "$RUNNER_TEMP/bin/qjs" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/venv/bin/pip" install -q 'yt-dlp-ejs==0.9.0' pytest
+          # yt-dlp's own solver test, against YouTube's player scripts, with QuickJS only.
+          "$RUNNER_TEMP/venv/bin/pip" download -q --no-deps --no-binary :all: 'yt-dlp==2026.12.12' -d src
+          tar xzf src/yt_dlp-2026.12.12.tar.gz
+          cd yt_dlp-2026.12.12
+          PATH="$RUNNER_TEMP/bin:$PATH" "$RUNNER_TEMP/venv/bin/python" -m pytest -q test/test_jsc/test_ejs_integration.py -k QuickJS -p no:cacheprovider 2>&1 | tail -25
+      - name: One real song through yt-dlp with QuickJS (YouTube may refuse test machines)
+        run: |
+          "$RUNNER_TEMP/venv/bin/yt-dlp" -v --ignore-config --no-cache-dir --no-js-runtimes --js-runtimes "quickjs:$RUNNER_TEMP/bin/qjs" \
+            -f 'bestaudio[ext!=webm]' --simulate --print '%(format_id)s %(ext)s %(filesize)s' 'https://music.youtube.com/watch?v=xpVfcZ0ZcFM' 2>&1 \
+            | grep -E 'JS runtimes|player API JSON|jsc|challenge|ERROR|WARNING|^[0-9]+ ' | sed -E 's#https?://[^ ]+#(link)#g' | head -40 || true
       - name: What one YouTube Music search result holds
         run: |
           "$RUNNER_TEMP/venv/bin/yt-dlp" --flat-playlist --dump-single-json --playlist-end 2 'https://music.youtube.com/search?q=drake#songs' \

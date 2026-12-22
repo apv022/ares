@@ -23,12 +23,15 @@ import (
 // can be saved while the next search runs; om guards offered.
 type songSession struct {
 	sync.Mutex
-	search  sync.Mutex
-	om      sync.Mutex
-	offered map[string]offer
-	jm      sync.Mutex
-	jobs    map[string]*songJob // downloads running now
-	streams map[string]*songJob // recent downloads a player may still be reading
+	search     sync.Mutex
+	om         sync.Mutex
+	offered    map[string]offer
+	jm         sync.Mutex
+	jobs       map[string]*songJob // downloads running now
+	streams    map[string]*songJob // recent downloads a player may still be reading
+	rm         sync.Mutex
+	reports    map[string]*downloadReport // download details, by video id
+	lastReport string
 }
 
 // offer is a result the host showed: until when it may be saved, and its labels, so a
@@ -80,6 +83,13 @@ func (n *Node) ytmSongs(list []YTSong) []song {
 var songID = regexp.MustCompile("^[A-Za-z0-9_-]{11}$")
 
 func (n *Node) songTool(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return n.songToolTrace(ctx, dir, nil, args...)
+}
+
+// songToolTrace runs the bundled yt-dlp. With trace set, yt-dlp runs verbose and the lines
+// worth showing a person (versions, JavaScript runtime, player clients, formats, warnings,
+// errors) go into it with links and tokens removed (see dltrace.go).
+func (n *Node) songToolTrace(ctx context.Context, dir string, trace *dlTrace, args ...string) ([]byte, error) {
 	if n.bundled == "" {
 		return nil, sol.Errorf("not_configured", "Playing songs needs a Linux x86-64 host with the bundled audio helper.")
 	}
@@ -89,24 +99,46 @@ func (n *Node) songTool(ctx context.Context, dir string, args ...string) ([]byte
 	}
 	defer closeProxy()
 	base := []string{
-		"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--no-cache-dir", "--no-warnings",
+		"--ignore-config", "--no-plugin-dirs", "--no-cache-dir",
 		// Phones drop connections now and then: retry a few times before giving up.
 		"--fixup", "never", "--proxy", proxy, "--retries", "3", "--extractor-retries", "2", "--fragment-retries", "3",
 		"--retry-sleep", "1", "--socket-timeout", "15",
 	}
+	// YouTube's audio links sit behind JavaScript challenges. With QuickJS bundled (the
+	// phone), yt-dlp solves them and can use its usual player clients; without a runtime it
+	// is limited to one client whose links YouTube now often refuses.
+	if n.jsRuntime != "" {
+		base = append(base, "--no-js-runtimes", "--js-runtimes", "quickjs:"+n.jsRuntime)
+	} else {
+		base = append(base, "--no-js-runtimes")
+	}
+	if trace != nil {
+		base = append(base, "--verbose")
+	} else {
+		base = append(base, "--no-warnings")
+	}
 	cmd := n.audioCommand(ctx, n.bundled, append(base, args...)...)
 	buf := limitedWriter{max: 4 << 20}
-	errs := limitedWriter{max: 16 << 10}
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = dir, n.importEnvironment(dir, proxy), &buf, &errs, 2*time.Second
+	var errs io.Writer = &limitedWriter{max: 16 << 10}
+	if trace != nil {
+		errs = trace
+	}
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = dir, n.importEnvironment(dir, proxy), &buf, errs, 2*time.Second
 	err = cmd.Run()
+	var stderr []byte
+	if trace != nil {
+		stderr = trace.errorLines()
+	} else {
+		stderr = errs.(*limitedWriter).Bytes()
+	}
 	if ctx.Err() != nil {
 		return nil, sol.Errorf("source_failed", "YouTube timed out. Try again.")
 	}
 	if err != nil || buf.Len() >= buf.max {
-		if why := plainNetError(errs.Bytes()); why != "" {
+		if why := plainNetError(stderr); why != "" {
 			return nil, sol.Errorf("source_failed", why)
 		}
-		if why := ytError(errs.Bytes()); why != "" {
+		if why := ytError(stderr); why != "" {
 			return nil, sol.Errorf("source_failed", "YouTube said: "+why)
 		}
 		return nil, sol.Errorf("source_failed", "This song isn’t available to download from YouTube. Try Open in YouTube.")
@@ -291,7 +323,14 @@ var fixtureMediaURL string
 // that need none are used: visionos (yt-dlp's default then), then ios_producer; neither
 // asks for a proof-of-origin token in yt-dlp 2026.12.12.
 func (n *Node) ytDownload(ctx context.Context, dir, id string, watch func(dir string) (stop func())) ([]byte, error) {
-	attempts := [][]string{nil, nil, {"--extractor-args", "youtube:player_client=ios_producer"}}
+	// The last try uses other clients that need no proof-of-origin token: tv_downgraded
+	// (with the JavaScript runtime) and ios_producer.
+	last := "youtube:player_client=ios_producer"
+	if n.jsRuntime != "" {
+		last = "youtube:player_client=tv_downgraded,ios_producer"
+	}
+	attempts := [][]string{nil, nil, {"--extractor-args", last}}
+	report := n.newDownloadReport(id)
 	var err error
 	for i, extra := range attempts {
 		if i > 0 {
@@ -311,8 +350,10 @@ func (n *Node) ytDownload(ctx context.Context, dir, id string, watch func(dir st
 		if watch != nil {
 			stop = watch(dir)
 		}
-		data, err = n.songTool(ctx, dir, args...)
+		trace := report.try(i+1, extra)
+		data, err = n.songToolTrace(ctx, dir, trace, args...)
 		stop()
+		report.result(trace, err)
 		if err == nil || ctx.Err() != nil || !refusedLink(err) {
 			return data, err
 		}

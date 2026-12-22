@@ -49,3 +49,11 @@ JNIEXPORT jstring JNICALL Java_io_solarae_ares_MainActivity_helperTLS(JNIEnv *en
     aresFree(v);
     return result;
 }
+
+JNIEXPORT jstring JNICALL Java_io_solarae_ares_MainActivity_helperJS(JNIEnv *env, jclass cls) {
+    char *v = aresHelperJS();
+    if (!v) return 0;
+    jstring result = (*env)->NewStringUTF(env, v);
+    aresFree(v);
+    return result;
+}

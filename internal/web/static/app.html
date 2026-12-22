@@ -351,6 +351,7 @@
     <button id="choose-host" class="tinted" hidden>Choose another Sol host</button>
     <details id="s-advanced"><summary>Advanced</summary>
     <p class="hint">Most people never need these.</p>
+    <button id="s-dl-report" class="plain" type="button">Latest download details</button>
     <section id="host-settings"><h3>What this computer does</h3>
     <div class="segmented" id="mode">
       <button data-mode="listener">Listener</button><button data-mode="creator">Creator</button><button data-mode="index">Index</button><button data-mode="both">Both</button>
@@ -397,6 +398,14 @@
     </details>
     <p class="hint mono" id="s-artist"></p>
     </details>
+  </div>
+</dialog>
+<dialog id="dl-report" class="sheet" aria-labelledby="dl-report-title">
+  <form method="dialog" class="sheet-head"><h2 id="dl-report-title">Download details</h2><button class="plain">Done</button></form>
+  <div class="sheet-body">
+    <p class="hint">What Ares tried for this song. Links and passwords are left out, so it's safe to share.</p>
+    <pre id="dl-report-text" class="dl-report"></pre>
+    <button id="dl-report-copy" class="tinted" type="button">Copy</button>
   </div>
 </dialog>
 <dialog id="quality-dialog" aria-label="Audio details"><form method="dialog"><h2>Audio details</h2><p id="quality-text"></p><button>Done</button></form></dialog>
