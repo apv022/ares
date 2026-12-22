@@ -346,21 +346,32 @@ def device(sol, drive):
     shell("input", "keyevent", "KEYCODE_BACK")
     shell("am", "start", "-W", "-n", activity)
     control("Search music field")
+    # The page may come back with the field empty after the hand-off; type the
+    # query again from a clear field.
+    shell("input", "keyevent", "KEYCODE_MOVE_END")
+    for _ in range(3):
+        shell("input", "keyevent", *(["KEYCODE_DEL"] * 10))
+    shell("input", "text", "Harbor")
     shell("input", "keyevent", "KEYCODE_ENTER")
-    # Mobile hides the desktop Top result card. Verify the first actual
-    # track button, independently of the title in the input and mini-player.
+    # Search lists index songs and the library together; find the saved copy
+    # by its artist, independently of the title in the input and mini-player.
     def first_track():
         shell("uiautomator", "dump", "/data/local/tmp/first.xml")
         tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/first.xml"))
         for node in tree.iter("node"):
-            label = node.get("text", "") + " " + node.get("content-desc", "")
-            if re.search("Play .* by ", label, re.I):
-                if not re.search("Play Harbor by ", label, re.I):
-                    raise RuntimeError("Wrong first track")
+            label = (node.get("text", "") + " " + node.get("content-desc", "")).strip()
+            box = list(map(int, re.findall(r"-?\d+", node.get("bounds", "0 0 0 0"))))
+            if re.search("Play Harbor by Fixture Singer", label, re.I) and box[3] > box[1]:
                 return node.get("bounds")
     time.sleep(1)
     capture("local-first")
-    bounds = wait("first mobile track is Harbor", first_track, 20)
+    reveal("Play Harbor by Fixture Singer.*")
+    try:
+        bounds = wait("saved Harbor in mobile search", first_track, 20)
+    except RuntimeError:
+        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/first.xml"))
+        print("On screen:", [((n.get("text") or n.get("content-desc") or "").strip() + " " + n.get("bounds", "")) for n in tree.iter("node") if (n.get("text") or n.get("content-desc") or "").strip()][:80], flush=True)
+        raise
     rows = json.loads(sol("do", "ares.search", "--args", '{"query":"Harbor"}', "--json"))
     first = rows["library"][0]
     if first["title"] != "Harbor" or not first.get("local_file") or not first["available"]:

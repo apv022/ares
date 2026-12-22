@@ -3,9 +3,10 @@
 Choose one authorized Ares host in Sol. Use the same host from your laptop and
 phone for one library, playback history and playlists. A laptop running Sol is
 enough. An always-on Anchor keeps that library available while the laptop sleeps.
-Open the selected host in Sol Apps on desktop. On Android approve Sol Mobile,
-then choose that host. If it goes offline, reconnect or explicitly choose another.
-There is no phone library fallback or automatic migration.
+Open the selected host in Sol Apps on desktop. On Android, choose **Use this phone**
+to run Ares and yt-dlp on the phone itself and keep the library in Sol Drive, with
+no host needed (decided Dec 21, 2026, so people can just install and play). Or
+approve Sol Mobile and pick a host to share that host's library.
 
 The same desktop executable provides the listener, Studio and optional signed
 catalog hosting. A public read-only artist page needs no Sol registration.

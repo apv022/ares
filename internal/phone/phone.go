@@ -1,6 +1,8 @@
-// Package phone runs a whole Ares node inside the Android app, so a phone can search, fetch
-// with its own yt-dlp and play with no other device online. The app reaches it on a random
-// loopback port with a one-time login token, like the desktop's private UI.
+// Package phone runs a whole Ares node inside the Android app ("Use this
+// phone"): search, yt-dlp downloads and the library live on the phone, and
+// the library is copied to a Sol Drive folder. Decided Dec 21, 2026, so people
+// can install Ares and play with no Sol host. This replaces the earlier
+// listener-only phone; see "Decisions" in AGENTS.md before changing it.
 package phone
 
 import (
