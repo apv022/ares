@@ -21,8 +21,8 @@ mkdir "$runtime"
 } > "$runtime/python"
 (
   cd "$runtime"
-  touch python._pth modules.zip NOTICES
-  sha256sum python python._pth modules.zip NOTICES > SHA256SUMS
+  touch python._pth modules.zip NOTICES qjs
+  sha256sum python python._pth modules.zip NOTICES qjs > SHA256SUMS
 )
 # Searches skip the real YouTube Music API and use the yt-dlp fixture above.
 (cd "$work/src" && go build -trimpath -ldflags "-X github.com/apv022/ares/internal/node.fixtureYTMURL=http://127.0.0.1:9/" -o "$work/host-app/ares" ./cmd/ares)
