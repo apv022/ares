@@ -62,7 +62,16 @@ def on_screen():
 
 
 def tap(label):
-    bounds = wait("tap " + label, find_label(label))
+    # Like a person, tap once the thing has stopped moving: the keyboard closing or a list
+    # filling in can move it between the screen dump and the tap.
+    find = find_label(label)
+    last = [None]
+    def settled():
+        now = find()
+        same = now is not None and now == last[0]
+        last[0] = now
+        return now if same else None
+    bounds = wait("tap " + label, settled)
     x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
     shell("input", "tap", str((x + r) // 2), str((y + b) // 2))
 

@@ -1611,12 +1611,32 @@
     return prev[b.length] <= (b.length >= 8 ? 2 : 1);
   }
   function setFilter(f) { searchFilter = f; for (const x of $('search-filter').children) x.setAttribute('aria-pressed', String(x.dataset.filter === f)); renderResults(); }
-  function renderResults() {
+  // Results arrive from several sources a moment apart. A tap must never be lost to that:
+  // while a finger or button is down on the list, updates wait until it lifts (and its click
+  // has landed), and an update that would draw the same rows leaves the rows in place.
+  let resultsHeld = false, resultsWaiting = false;
+  {
     const box = $('results');
+    box.addEventListener('pointerdown', () => { resultsHeld = true; });
+    const release = () => {
+      if (!resultsHeld) return;
+      setTimeout(() => { resultsHeld = false; if (resultsWaiting) { resultsWaiting = false; renderResults(); } }, 350);
+    };
+    for (const ev of ['pointerup', 'pointercancel']) box.addEventListener(ev, release);
+    document.addEventListener('pointerup', release, true);
+  }
+  function renderResults() {
+    if (resultsHeld) { resultsWaiting = true; return; }
+    const shown = $('results');
     const r = lastSearch;
     if (!r) return;
-    box.replaceChildren();
-    box.dataset.loading = r.loading ? '1' : '';
+    const box = el('div');
+    drawResults(box, r);
+    shown.dataset.loading = r.loading ? '1' : '';
+    if (box.innerHTML === shown.innerHTML) return;
+    shown.replaceChildren(...box.childNodes);
+  }
+  function drawResults(box, r) {
     const ix = r.index || { songs: [], artists: [], albums: [] };
     const peer = r.peer || { hits: [], library: [] };
     const q = r.query;
