@@ -39,6 +39,6 @@ rm -f "$temp"/lib/*/*.h
 (cd "$temp/dex"; zip -q "$temp/packed.apk" classes.dex)
 # Native libraries compress well, and Android unpacks them at install (extractNativeLibs).
 (cd "$temp"; zip -q -9 packed.apk lib/{arm64-v8a,x86_64}/libares.so)
-(cd "$temp"; shopt -s nullglob; py=(lib/*/libpython3.13.so lib/*/lib*_python.so lib/*/libpylaunch.so); (( ${#py[@]} )) && zip -q -9 packed.apk "${py[@]}" || true)
+(cd "$temp"; shopt -s nullglob; py=(lib/*/libpython3.13.so lib/*/lib*_python.so lib/*/libpylaunch.so lib/*/libqjs.so); (( ${#py[@]} )) && zip -q -9 packed.apk "${py[@]}" || true)
 mkdir -p "$(dirname "$out")"
 "$tools/zipalign" -P 16 -f 4 "$temp/packed.apk" "$out"

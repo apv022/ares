@@ -38,6 +38,7 @@ jobs:
           unzip -l build/ares-unsigned.apk | grep 'lib/arm64-v8a/libares.so'
           unzip -l build/ares-unsigned.apk | grep 'lib/x86_64/libares.so'
           unzip -l build/ares-unsigned.apk | grep 'lib/arm64-v8a/libpylaunch.so'
+          unzip -l build/ares-unsigned.apk | grep 'lib/arm64-v8a/libqjs.so'
           unzip -l build/ares-unsigned.apk | grep 'assets/python/yt-dlp.zip'
           ls -l build/ares-unsigned.apk
       - name: Build isolated Sol test peers from go.mod
