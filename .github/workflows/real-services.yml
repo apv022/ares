@@ -1,0 +1,33 @@
+name: Real services
+# Asks the real YouTube Music (through yt-dlp) and MusicBrainz the searches people make,
+# and logs the answers, so matching and radio are checked against the live services.
+on:
+  push:
+    branches: [master]
+    paths: ['internal/node/**', '.github/workflows/real-services.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: yt-dlp, the same version Ares bundles
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q 'yt-dlp==2026.12.12'
+          # Ares runs its bundled Python as "python -I -S -B -m yt_dlp ...": drop those five.
+          printf '#!/bin/sh\nshift 5\nexec %s "$@"\n' "$RUNNER_TEMP/venv/bin/yt-dlp" > "$RUNNER_TEMP/ytdlp"
+          chmod +x "$RUNNER_TEMP/ytdlp"
+      - name: Ask the live services
+        env:
+          ARES_REAL_SERVICES: '1'
+        run: ARES_YTDLP="$RUNNER_TEMP/ytdlp" go test ./internal/node -run TestRealServices -count=1 -v -timeout 10m
