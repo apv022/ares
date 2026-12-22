@@ -117,9 +117,20 @@ def playing(title, seconds=120):
         block = re.search(r"io\.solarae\.ares/[^\n]*\n(.*?)(?=\n *\S+/\S+ \(userId=|\Z)", dump, re.S)
         if block and title in block[1] and re.search(r"state=PlaybackState \{state=PLAYING\(3\), position=([1-9]\d*)", block[1]):
             return True
+    def probe_any():
+        if probe():
+            return True
+        # The page's own word, through the WebView's console in logcat.
+        log = adb("logcat", "-d", "-s", "chromium:I", "chromium:W", "chromium:E")
+        if re.search(r"Ares: could not play", log):
+            raise RuntimeError("Ares said: " + re.findall(r"Ares: could not play[^\"]*", log)[-1])
+        if re.search(r"Ares: playing " + re.escape(title), log):
+            return True
     try:
-        return wait("playing " + title, probe, seconds)
+        return wait("playing " + title, probe_any, seconds)
     except RuntimeError:
+        print("On screen:", on_screen(), flush=True)
+        print(adb("logcat", "-d", "-s", "chromium:I", "chromium:W", "chromium:E", "Ares:I")[-3000:], flush=True)
         for line in shell("dumpsys", "media_session").splitlines():
             if "io.solarae.ares/" in line or "state=PlaybackState" in line or "metadata" in line:
                 print(line.strip()[:200])
@@ -127,6 +138,7 @@ def playing(title, seconds=120):
 
 
 def search_and_play():
+    adb("logcat", "-c")
     tap("Search")
     bounds = wait("search field", find_label("", "android.widget.EditText"), 30)
     x, y, r, b = map(int, re.findall(r"-?\d+", bounds))

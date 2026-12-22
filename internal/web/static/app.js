@@ -342,6 +342,7 @@
           // but stops once songs keep failing (two for the same reason, or three in a row),
           // so a blocked connection never turns into an endless "Finding…".
           const reason = (err.message || 'Something went wrong.').replace(/\s+/g, ' ').trim();
+          console.warn('Ares: could not play ' + e.title + ': ' + reason);
           failStreak++;
           const same = reason === lastFailure; lastFailure = reason;
           e.failed = reason;
@@ -700,7 +701,7 @@
     audio.playbackRate = P.speed;
     tick();
   });
-  audio.addEventListener('playing', () => { failStreak = 0; lastFailure = ''; if (P.current) delete P.current.failed; });
+  audio.addEventListener('playing', () => { if (P.current) console.info('Ares: playing ' + P.current.title); failStreak = 0; lastFailure = ''; if (P.current) delete P.current.failed; });
   audio.addEventListener('play', () => { renderPlaying(); positionState(); listenAt = performance.now(); });
   audio.addEventListener('pause', () => { renderPlaying(); saveSoon(); countListen(); listenAt = 0; });
   audio.addEventListener('ratechange', positionState);
