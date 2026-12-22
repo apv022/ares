@@ -1368,6 +1368,8 @@
     const q = $('q').value.trim(); if (!q) return;
     clearSongs();
     rememberSearch(q); $('search-suggest').hidden = true;
+    // On a phone, put the keyboard away so the results get the whole screen.
+    if (matchMedia('(pointer: coarse)').matches) $('q').blur();
     const serial = ++searchSerial;
     lastSearch = { query: q, peer: null, index: null, live: false, loading: true };
     renderResults();

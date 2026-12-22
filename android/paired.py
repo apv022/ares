@@ -112,7 +112,9 @@ def control(label, tap=True):
                 print("SeekBar", node.get("text", "")[:40], node.get("content-desc", "")[:40])
                 return node.get("bounds")
             if any(re.fullmatch(label, node.get(k, "").strip(), re.I) for k in ("text", "content-desc")):
-                return node.get("bounds")
+                x, y, r, b = map(int, re.findall(r"-?\d+", node.get("bounds", "0 0 0 0")))
+                if r > x and b > y:  # off-screen WebView nodes report an empty box
+                    return node.get("bounds")
     try:
         bounds = wait("accessible " + label, find, 12 if label == "Seek.*" else 60)
     except RuntimeError:
@@ -238,11 +240,15 @@ def device(sol, drive):
     trace = work / "requests"
     if trace.exists():
         raise RuntimeError("Ordinary search contacted external service")
-    control("More ways to find music")
-    # The extras sit under the results; bring them on screen.
-    for _ in range(3):
-        shell("input", "swipe", "540", "1800", "540", "600", "300")
+    # The keyboard closes after a search. The extras sit under the results,
+    # so scroll down before opening them.
+    for _ in range(4):
+        shell("input", "swipe", "540", "1600", "540", "500", "300")
         time.sleep(0.5)
+    control("More ways to find music")
+    time.sleep(0.5)
+    shell("input", "swipe", "540", "1600", "540", "800", "300")
+    time.sleep(0.5)
     control("Search YouTube Music directly")
     control("Fixture Singer", False)
     capture("songs")
