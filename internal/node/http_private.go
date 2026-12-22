@@ -25,7 +25,8 @@ type PrivateOptions struct {
 	// /login?token=. Empty disables the check (only for the admin socket, which is a 0600 file).
 	Token string
 	// Admin enables file-path actions (key export/import) for the CLI. Never set for browsers.
-	Admin bool
+	Admin    bool
+	Listener bool
 }
 
 const appCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
@@ -54,14 +55,37 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 			writeErr(w, sol.Errorf("bad_request", err.Error()))
 			return
 		}
+		if opt.Listener {
+			if !listenerAction(name, args) {
+				http.Error(w, "Listener only", 403)
+				return
+			}
+			if name == "ares.library" {
+				rows := n.Library()
+				for i := range rows {
+					rows[i].KeptPath = ""
+					rows[i].Source = ""
+				}
+				writeJSON(w, rows)
+				return
+			}
+		}
 		out, err := n.Call(r.Context(), name, args, r.Header.Get("X-Ares-Dry-Run") == "1")
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
+		if opt.Listener && name == "ares.set" {
+			out = map[string]bool{"saved": true}
+		}
 		writeJSON(w, out)
 	})
 	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
+		if opt.Listener {
+			c := n.Config()
+			writeJSON(w, map[string]any{"listener": true, "status": map[string]string{"artist": n.ArtistID()}, "config": map[string]any{"mode": "listener", "discovery": c.Discovery, "gapless": c.Gapless, "crossfade_s": c.CrossfadeS, "normalize": c.Normalize, "autoplay": c.Autoplay, "keep_played": c.KeepPlayed, "keep_format": c.KeepFormat}})
+			return
+		}
 		cs := n.CreatorState()
 		if cs.Tracks == nil {
 			cs.Tracks = []*Track{}
@@ -127,6 +151,17 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 			return
 		}
 		writeJSON(w, t)
+	})
+	mux.HandleFunc("/api/owned/", func(w http.ResponseWriter, r *http.Request) {
+		hash := "sha256:" + strings.TrimPrefix(r.URL.Path, "/api/owned/")
+		for _, it := range n.Library() {
+			if it.Available && it.LocalImport && it.Track != nil && it.Track.Media.Hash == hash {
+				r.URL.Path = "/api/draft/" + strings.TrimPrefix(hash, "sha256:")
+				mux.ServeHTTP(w, r)
+				return
+			}
+		}
+		http.NotFound(w, r)
 	})
 	mux.HandleFunc("/api/draft/", func(w http.ResponseWriter, r *http.Request) {
 		// My own media by hash, drafts included: private preview only.
@@ -194,19 +229,14 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 		})
 		mux.HandleFunc("/api/admin/library", func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
-				LibraryDir   *string `json:"library_dir"`
-				Downloader   *string `json:"downloader"`
-				SearchSource *string `json:"search_source"`
-				SearchKey    *string `json:"search_key"`
+				LibraryDir *string `json:"library_dir"`
+				Downloader *string `json:"downloader"`
 			}
 			if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&in) != nil {
 				writeErr(w, sol.Errorf("bad_request", "bad body"))
 				return
 			}
 			out, err := n.SetLocalPaths(in.LibraryDir, in.Downloader)
-			if err == nil && (in.SearchSource != nil || in.SearchKey != nil) {
-				out, err = n.SetSearchSource(in.SearchSource, in.SearchKey)
-			}
 			if err != nil {
 				writeErr(w, err)
 				return
@@ -243,6 +273,7 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(b))
 	})
+	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) { serveStatic(w, r, "favicon.ico", "image/x-icon") })
 	mux.HandleFunc("/favicon.svg", func(w http.ResponseWriter, r *http.Request) {
 		serveStatic(w, r, "favicon.svg", "image/svg+xml")
 	})
@@ -263,7 +294,19 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Content-Security-Policy", appCSP)
+		if opt.Listener {
+			h.Set("X-Ares-Listener", "1")
+			p := r.URL.Path
+			if strings.HasPrefix(p, "/api/") && p != "/api/state" && !strings.HasPrefix(p, "/api/action/") && !strings.HasPrefix(p, "/api/play/") && !strings.HasPrefix(p, "/api/owned/") && !strings.HasPrefix(p, "/api/art/") {
+				http.Error(w, "Listener only", 403)
+				return
+			}
+		}
 		if opt.Sol {
+			if sol.IsStream(r) {
+				n.acceptListener(w, r)
+				return
+			}
 			if c := sol.CallerOf(r); !c.Self {
 				writeErr(w, sol.Errorf("forbidden", "Ares's private app is only for your own devices"))
 				return
@@ -286,6 +329,18 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 			}
 			ck, err := r.Cookie("ares_session")
 			if err != nil || subtle.ConstantTimeCompare([]byte(ck.Value), []byte(opt.Token)) != 1 {
+				if r.URL.Path == "/favicon.ico" {
+					serveStatic(w, r, "favicon.ico", "image/x-icon")
+					return
+				}
+				if r.URL.Path == "/static/icon-192.png" {
+					serveStatic(w, r, "icon-192.png", "image/png")
+					return
+				}
+				if r.URL.Path == "/static/app.webmanifest" {
+					serveStatic(w, r, "app.webmanifest", "application/manifest+json")
+					return
+				}
 				if r.URL.Path == "/favicon.svg" {
 					serveStatic(w, r, "favicon.svg", "image/svg+xml")
 					return

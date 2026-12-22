@@ -1,9 +1,8 @@
 # Operator imports and the listener library
 
-**Listeners** play and follow music from signed artist catalogs or add their own
-audio files in Library → Downloads. Their Ares host does not run import tools
-to discover artists, open tracks, or keep verified copies. A listener does not
-need yt-dlp, Transmission, accounts, or Sol contacts with artists.
+**Listeners** use a selected Sol host. On desktop an owner can add their
+own audio in Library. Phone users can listen, search and follow, with no
+filesystem, downloader or transfer management access.
 
 **Node operators** can prepare audio in **Studio → Operator imports** (creator
 or both mode). Only an authenticated owner can queue work on that node. Import
@@ -13,13 +12,9 @@ separately publish a signed catalog. The downloader does not prove rights.
 
 ## Add audio by link
 
-Install yt-dlp (and ffmpeg for container/audio extraction) separately on the
-Ares host, then set the local executable:
-
-```sh
-ares downloader set /absolute/path/to/yt-dlp
-ares downloader show
-```
+A staged Linux x86-64 host includes a [pinned helper](payload.md). Check
+`ares downloader show`. An existing explicit operator override takes priority.
+No discovery or keyword search runs through the helper.
 
 Paste a link and choose **Review** to see up to the first 24 playlist entries
 that expose usable web links, then choose the tracks to queue. **Import one link**
@@ -37,8 +32,11 @@ ares download cancel JOB_ID
 ares download retry JOB_ID
 ```
 
-Any format asks for audio extraction in the best compatible source codec (MP3
-and M4A are supported). Lossless only selects **original** FLAC or WAV; importing
+Any format requests an audio-only source. Combined video, WebM and unsupported
+streams are rejected. There is no extraction or transcoding fallback. The host
+measures finalized audio including average file bitrate, sample rate, channels
+and meaningful bit depth. Unknown values remain unknown. Older records may lack
+these measurements. Lossless only selects **original** FLAC or WAV; importing
 an MP3 or AAC source cannot create real lossless quality. Upload original FLAC
 in Studio if you or the artist have it. Embedded timed or plain lyrics remain
 artist-provided metadata; the importer does not look them up.
@@ -52,9 +50,7 @@ for test hosts. This proxy is not a sandbox: install only a trusted,
 proxy-aware yt-dlp or compatible local wrapper; integrations outside proxy-aware
 networking are not covered. Link imports go directly to the selected source,
 not through Sol or Tor. Ares does not ship cookies, account integration, source
-lists, or background search. A previously configured custom search program
-remains operator-only and opt-in; clear it with `ares search-source clear` if
-you only want pasted links.
+lists, or background search.
 
 ### Custom wrapper example
 

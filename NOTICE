@@ -1,0 +1,14 @@
+Areēs
+Copyright 2026 Areēs contributors
+
+Original Areēs code is licensed under Apache-2.0. See LICENSE.
+The Sol SDK and UI kit are from github.com/apv022/sol at de5e9fbc8068
+(Apache-2.0). Go runtime and standard library notices are in GO-LICENSE.
+No SimpMusic code, graphics, recordings or reference captures are distributed.
+
+The Linux x86-64 audio process runs yt-dlp 2026.12.12 (Unlicense) from
+the PyPI source distribution on CPython 3.13.18 (PSF and included notices).
+Selected static modules and Python sources are packaged without source
+patches. The packaged application exposes the terms with “ares notices”.
+The helper kit includes original sources, terms and rebuild scripts.
+See docs/payload.md. No PyInstaller binaries or JavaScript engines are bundled.

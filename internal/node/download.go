@@ -73,13 +73,12 @@ func normalizeDownloadURL(raw string, allowLocal bool) (*url.URL, error) {
 }
 
 func downloaderArgs(format, out, link string) []string {
-	args := []string{"--ignore-config", "--no-playlist", "--no-cache-dir", "--no-warnings", "--newline", "--progress", "--progress-template", "download:ares-progress:%(progress._percent_str)s"}
+	args := []string{"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--fixup", "never", "--no-playlist", "--no-cache-dir", "--no-warnings", "--newline", "--progress", "--progress-template", "download:ares-progress:%(progress._percent_str)s"}
 	if format == KeepLossless {
 		// Do not claim a converted lossy stream is lossless. Keep original FLAC or WAV.
-		args = append(args, "-f", "bestaudio[ext=flac]/bestaudio[ext=wav]/best[ext=flac]/best[ext=wav]")
+		args = append(args, "-f", "bestaudio[ext=flac]/bestaudio[ext=wav]/best[vcodec=none][ext=flac]/best[vcodec=none][ext=wav]")
 	} else {
-		// Extraction preserves a supported source codec when possible. Audio in MP4 is commonly M4A.
-		args = append(args, "-x", "--audio-format", "best")
+		args = append(args, "-f", "bestaudio[ext!=webm]/best[vcodec=none][ext!=webm]")
 	}
 	return append(args, "--max-filesize", "256M", "-o", filepath.Join(out, "%(artist,uploader)s - %(album,playlist_title)s", "%(track_number)02d %(title)s.%(ext)s"), "--", link)
 }
@@ -98,7 +97,10 @@ func (n *Node) DownloadBatch(links []string) ([]DownloadJob, error) {
 	}
 	c := n.Config()
 	if c.Downloader == "" {
-		return nil, sol.Errorf("not_configured", "no downloader is set up: run `ares downloader set /path/to/program` on this machine")
+		c.Downloader = n.bundled
+	}
+	if c.Downloader == "" {
+		return nil, sol.Errorf("not_configured", "Bundled link imports require a staged Linux x86-64 build with glibc, OpenSSL 3 and zlib. On other hosts, run `ares downloader set /path/to/program` on this machine")
 	}
 	if err := checkDownloader(c.Downloader); err != nil {
 		return nil, err
@@ -213,6 +215,9 @@ func (n *Node) startDownloadsLocked(d *downloadState, c Config) {
 				}
 			}
 			next := n.Config()
+			if next.Downloader == "" {
+				next.Downloader = n.bundled
+			}
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			d.running--
@@ -330,7 +335,7 @@ func (n *Node) runDownloader(ctx context.Context, c Config, dir, link string, pr
 	}
 	defer closeProxy()
 	args := append([]string{"--proxy", proxy}, downloaderArgs(c.KeepFormat, dir, link)...)
-	cmd := exec.CommandContext(ctx, c.Downloader, args...)
+	cmd := n.audioCommand(ctx, c.Downloader, args...)
 	cmd.Dir = dir
 	cmd.Env = importEnvironment(dir, proxy)
 	cmd.WaitDelay = 3 * time.Second
@@ -340,7 +345,7 @@ func (n *Node) runDownloader(ctx context.Context, c Config, dir, link string, pr
 		if c.KeepFormat == KeepLossless {
 			return nil, w.log.String(), fmt.Errorf("could not import an original FLAC or WAV: %w", err)
 		}
-		return nil, w.log.String(), fmt.Errorf("the downloader did not finish: %w", err)
+		return nil, w.log.String(), fmt.Errorf("No supported audio-only stream or download failed. Check the link and network (%w)", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, w.log.String(), err
@@ -363,7 +368,10 @@ func (n *Node) PreviewDownload(ctx context.Context, link string) ([]SourceResult
 	}
 	c := n.Config()
 	if c.Downloader == "" {
-		return nil, sol.Errorf("not_configured", "set up a downloader on the Ares host first")
+		c.Downloader = n.bundled
+	}
+	if c.Downloader == "" {
+		return nil, sol.Errorf("not_configured", "Use a Linux x86-64 glibc Areēs host for bundled link previews")
 	}
 	if err := checkDownloader(c.Downloader); err != nil {
 		return nil, err
@@ -384,7 +392,7 @@ func (n *Node) PreviewDownload(ctx context.Context, link string) ([]SourceResult
 		return nil, err
 	}
 	defer closeProxy()
-	cmd := exec.CommandContext(ctx, c.Downloader, "--ignore-config", "--no-cache-dir", "--proxy", proxy, "--flat-playlist", "--skip-download", "--dump-single-json", "--playlist-end", strconv.Itoa(maxImportPreview), "--", u.String())
+	cmd := n.audioCommand(ctx, c.Downloader, "--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--fixup", "never", "--no-cache-dir", "--proxy", proxy, "--flat-playlist", "--skip-download", "--dump-single-json", "--playlist-end", strconv.Itoa(maxImportPreview), "--", u.String())
 	cmd.Dir, cmd.Env = dir, importEnvironment(dir, proxy)
 	cmd.WaitDelay = 3 * time.Second
 	buf := limitedWriter{max: 2 << 20}
@@ -402,4 +410,13 @@ func (n *Node) PreviewDownload(ctx context.Context, link string) ([]SourceResult
 		return nil, sol.Errorf("source_failed", "this source supplied no links for review")
 	}
 	return results, nil
+}
+
+// The packaged runtime has a private python._pth containing only modules.zip.
+// Keep CLI overrides compatible with external executables.
+func (n *Node) audioCommand(ctx context.Context, tool string, args ...string) *exec.Cmd {
+	if tool != "" && tool == n.bundled {
+		args = append([]string{"-I", "-S", "-B", "-m", "yt_dlp"}, args...)
+	}
+	return exec.CommandContext(ctx, tool, args...)
 }

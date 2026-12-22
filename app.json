@@ -1,6 +1,6 @@
 {
   "id": "ares",
-  "name": "Ares",
+  "name": "Areēs",
   "version": "0.1.0",
   "description": "Music you host yourself: publish signed catalogs, play and follow artists, and Discover through independent indexes.",
   "exec": "ares",
@@ -13,6 +13,12 @@
   ],
   "runs_on": [
     "any"
+  ],
+  "folders": [
+    {
+      "path": "Areēs",
+      "mode": "write"
+    }
   ],
   "actions": [
     {
@@ -297,7 +303,7 @@
     },
     {
       "name": "ares.search",
-      "description": "Search Discover: every enabled index at once, results checked and merged by artist key.",
+      "description": "Search the private library and signed catalogs, including optional indexes.",
       "input": {
         "type": "object",
         "required": [
@@ -950,25 +956,6 @@
         }
       },
       "effect": "write"
-    },
-    {
-      "name": "ares.source_search",
-      "description": "Search with the search program set up on this machine (yt-dlp search syntax). Results carry links for ares.download.",
-      "input": {
-        "type": "object",
-        "required": [
-          "query"
-        ],
-        "properties": {
-          "limit": {
-            "type": "integer"
-          },
-          "query": {
-            "type": "string"
-          }
-        }
-      },
-      "effect": "read"
     },
     {
       "name": "ares.downloads",

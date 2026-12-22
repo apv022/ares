@@ -31,15 +31,13 @@ type Hit struct {
 
 // SearchResult is a Discover answer.
 type SearchResult struct {
+	Library []LibraryView     `json:"library,omitempty"`
 	Query   string            `json:"query"`
 	Hits    []Hit             `json:"hits"`
 	Errors  map[string]string `json:"errors,omitempty"`
 	Cached  bool              `json:"cached,omitempty"`
 	Indexes int               `json:"indexes"`
 }
-
-// ErrDiscoveryOff is returned by Search when discovery is disabled.
-var ErrDiscoveryOff = sol.Errorf("discovery_off", "Discover is off: open direct links, or turn discovery on in settings")
 
 const maxQueryLen = 100
 const maxIndexSearchPageHits = 200
@@ -54,7 +52,14 @@ func (n *Node) Search(ctx context.Context, q string) (*SearchResult, error) {
 	}
 	cfg := n.Config()
 	if !cfg.Discovery {
-		return nil, ErrDiscoveryOff
+		res := &SearchResult{Query: q}
+		for _, h := range n.localMatches(q, nil) {
+			if h.Following {
+				res.Hits = append(res.Hits, h)
+			}
+		}
+		n.mergeLibrary(res)
+		return res, nil
 	}
 	res := &SearchResult{Query: q, Errors: map[string]string{}}
 	sources := map[string]map[string]bool{} // artist -> index URLs that returned it
@@ -163,7 +168,43 @@ func (n *Node) Search(ctx context.Context, q string) (*SearchResult, error) {
 	if len(res.Errors) == 0 {
 		res.Errors = nil
 	}
+	n.mergeLibrary(res)
 	return res, nil
+}
+
+// mergeLibrary adds only the host owner's library to the private response.
+// Never pass those rows to the public index, or identify tracks by their title.
+func (n *Node) mergeLibrary(res *SearchResult) {
+	type key struct{ artist, track string }
+	seen := map[key]bool{}
+	unique := res.Hits[:0]
+	for _, hit := range res.Hits {
+		k := key{artist: hit.Artist}
+		if hit.Track != nil {
+			k.track = hit.Track.ID
+		}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		unique = append(unique, hit)
+	}
+	res.Hits = unique
+	q := strings.ToLower(res.Query)
+	for _, row := range n.Library() {
+		if row.Track == nil || !row.Available || seen[key{row.Artist, row.Track.ID}] {
+			continue
+		}
+		if !strings.Contains(strings.ToLower(row.Title+" "+row.Name+" "+row.Album), q) {
+			continue
+		}
+		row.KeptPath = ""
+		row.Source = ""
+		res.Library = append(res.Library, row)
+		if len(res.Library) == maxIndexSearchPageHits {
+			break
+		}
+	}
 }
 
 // localMatches searches every record I know (newest per artist, withdrawn and
@@ -197,7 +238,7 @@ func (n *Node) localMatches(q string, sources map[string]map[string]bool) []Hit 
 			continue // withdrawn
 		}
 		c := v.Catalog
-		if (!c.Discoverable || delisted[v.Artist]) && !follows[v.Artist] && sources[v.Artist] == nil {
+		if (!c.Discoverable || delisted[v.Artist]) && !follows[v.Artist] {
 			continue
 		}
 		score, tracks := MatchCatalog(c, q)

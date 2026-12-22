@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apv022/ares/internal/media"
 	"github.com/apv022/ares/internal/netx"
 	"github.com/apv022/ares/internal/record"
 	"github.com/apv022/sol/sdk/go/sol"
@@ -631,6 +632,7 @@ func (n *Node) RemoveTrack(artist, track string) error {
 
 // LibraryView is a saved track with whether it is still published.
 type LibraryView struct {
+	Quality media.Quality `json:"quality,omitzero"`
 	LibraryItem
 	Available      bool          `json:"available"`
 	VerifiedOnHost bool          `json:"verified_on_host"`
@@ -650,6 +652,7 @@ func (n *Node) Library() []LibraryView {
 	locals := n.Locals()
 	root := n.LibraryDir()
 	keptByHash := map[string]string{}
+	qualities := map[string]media.Quality{}
 	lf := n.folder()
 	lf.mu.Lock()
 	for h, k := range lf.kept {
@@ -657,6 +660,7 @@ func (n *Node) Library() []LibraryView {
 		// re-hashes it whenever its modification time changes.
 		if info, err := os.Lstat(filepath.Join(root, k.Path)); err == nil && info.Mode().IsRegular() && info.Size() == k.Size {
 			keptByHash[h] = k.Path
+			qualities[h] = k.Quality
 		}
 	}
 	lf.mu.Unlock()
@@ -666,7 +670,7 @@ func (n *Node) Library() []LibraryView {
 	for i := len(locals) - 1; i >= 0; i-- {
 		lt := locals[i]
 		lv := LibraryView{LibraryItem: LibraryItem{Artist: n.key.ID(), Track: lt.ID, Title: lt.Title, Name: lt.Artist, Added: lt.Added,
-			Album: lt.Album, TrackNumber: lt.TrackNumber, LocalImport: true}, LocalFile: true, Source: lt.Source, KeptPath: lt.Path}
+			Album: lt.Album, TrackNumber: lt.TrackNumber, LocalImport: true}, Quality: lt.Quality, LocalFile: true, Source: lt.Source, KeptPath: lt.Path}
 		if info, err := os.Lstat(filepath.Join(root, lt.Path)); err == nil && info.Size() == lt.Size {
 			lv.Available = true
 			lv.Track = &record.Track{ID: lt.ID, Title: lt.Title, DurationMS: lt.DurationMS,
@@ -680,6 +684,7 @@ func (n *Node) Library() []LibraryView {
 				out[i].KeptPath = keptByHash[out[i].Track.Media.Hash]
 				if out[i].KeptPath != "" {
 					out[i].VerifiedOnHost = true
+					out[i].Quality = qualities[out[i].Track.Media.Hash]
 				}
 			}
 		}
@@ -691,6 +696,7 @@ func (n *Node) Library() []LibraryView {
 			if it.Artist == n.key.ID() {
 				if t, _ := n.findTrack(it.Track); t != nil {
 					lv.Title = t.Title
+					lv.Quality = t.Quality
 					lv.Track = &record.Track{ID: t.ID, Title: t.Title, Media: t.Media, DurationMS: t.DurationMS, Credits: t.Credits, Artwork: t.Artwork}
 					lv.Artwork = n.creator.Artwork
 					lv.Available, lv.OwnSource = true, true

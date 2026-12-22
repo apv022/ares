@@ -12,11 +12,16 @@ sed -i "s/^  \"version\": \"[^\"]*\"/  \"version\": \"$version\"/" "$scratch/app
 mkdir -p build
 out=$(realpath build)
 cd "$scratch"
+scripts/stage-audio-helper.sh
+if [[ -f "$out/../cmd/ares/audio/runtime/SHA256SUMS" ]]; then
+  cmp "$out/../cmd/ares/audio/runtime/SHA256SUMS" cmd/ares/audio/runtime/SHA256SUMS || { echo "Clean helper rebuild differs from tested payload" >&2; exit 1; }
+fi
+cp build/ares-helper-sources.tar.gz "$out/"
 mkdir bundle
 cp app.json icon.svg bundle/
 for os in linux darwin; do
   for arch in amd64 arm64; do
-    CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -o bundle/ares ./cmd/ares
+    CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -buildvcs=false -trimpath -o bundle/ares ./cmd/ares
     tar -czf "$out/ares-$os-$arch.tar.gz" -C bundle app.json ares icon.svg
   done
 done

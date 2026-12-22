@@ -8,6 +8,11 @@
   async function api(path, opts = {}) {
     const headers = Object.assign({ 'X-Ares': '1' }, opts.headers || {});
     const res = await fetch(path, Object.assign({ credentials: 'same-origin' }, opts, { headers }));
+    if (res.status === 503 && window.AresNative) {
+      $('choose-host').hidden = false;
+      if (!$('settings').open) $('settings').showModal();
+      throw new Error('Host offline. Retry or choose another host in Settings.');
+    }
     const text = await res.text();
     let body = null;
     try { body = text ? JSON.parse(text) : null; } catch (_) { body = null; }
@@ -70,7 +75,7 @@
   function artURL(artist, media) {
     if (!media || !media.hash) return '';
     const hx = media.hash.replace('sha256:', '');
-    return artist === me ? '/api/draft/' + encodeURIComponent(hx) : '/api/art/' + encodeURIComponent(artist) + '/' + encodeURIComponent(hx);
+    return artist === me && !state?.listener ? '/api/draft/' + encodeURIComponent(hx) : '/api/art/' + encodeURIComponent(artist) + '/' + encodeURIComponent(hx);
   }
   function artBox(url, cls) {
     const box = el('span', 'art ' + (cls || ''));
@@ -91,7 +96,7 @@
   const entryFromLib = (it) => entryOf(it.artist, it.name, it.track_record || { id: it.track, title: it.title },
     it.artwork || null, it.local_import && it.track_record ? it.track_record.media.hash : undefined);
   const refOf = (e) => e ? Object.assign({ artist: e.artist, track: e.track }, e.draftHash ? { draft: e.draftHash } : {}) : undefined;
-  const srcOf = (e) => e.draftHash ? '/api/draft/' + encodeURIComponent(e.draftHash.replace(/^sha256:/, '')) :
+  const srcOf = (e) => e.draftHash ? (state?.listener ? '/api/owned/' : '/api/draft/') + encodeURIComponent(e.draftHash.replace(/^sha256:/, '')) :
     '/api/play/' + encodeURIComponent(e.artist) + '/' + encodeURIComponent(e.track);
 
   async function loadLibraryData() {
@@ -170,6 +175,14 @@
     items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
   });
 
+  function qualityLabel(q) {
+    if (!q) return 'Audio details unavailable';
+    return [q.codec || 'Unknown codec', (q.container || 'unknown container').toUpperCase(),
+      q.duration_ms ? fmt(q.duration_ms/1000) : 'Duration unknown',
+      q.average_bps ? Math.round(q.average_bps/1000)+' kb/s average' : 'Bitrate unknown',
+      q.sample_rate ? q.sample_rate+' Hz' : 'Sample rate unknown',
+      q.channels ? q.channels+' ch' : 'Channels unknown', q.bit_depth ? q.bit_depth+' bit' : ''].filter(Boolean).join(' · ');
+  }
   function trackMenuItems(e) {
     const it = libItem(e);
     const items = [
@@ -183,6 +196,10 @@
       items.push({ label: it && it.liked ? 'Remove from Liked' : 'Add to Liked', icon: 'i-heart', fn: () => toggleLike(e) });
     }
     if (it) {
+      items.push({label: 'Audio details',icon:'i-note',fn:() => {
+        $('quality-text').textContent=qualityLabel(it.quality);
+        $('quality-dialog').showModal();
+      }});
       items.push({ label: 'Add to playlist', icon: 'i-library', fn: () => openPlaylistPicker(it) });
       if (it.available && !it.verified_on_host && !it.own_source && !it.local_import)
         items.push({ label: 'Download on host', icon: 'i-download', hint: 'Verified copy on the host, not this phone', fn: () => downloadOnHost(it) });
@@ -807,7 +824,7 @@
   swipe($('p-left'), { onTap: (e) => { if (mobile() && !e.target.closest('.like, #now-sub')) openPlayer(); }, move: $('p-left') });
   swipe($('np-stage'), { onDown: () => $('now-playing').close() });
   swipe($('np-head'), { onDown: () => $('now-playing').close() });
-  $('p-cover').addEventListener('click', () => { if (!mobile()) openPlayer(); });
+  $('p-cover').addEventListener('click', () => { if (!np.open) openPlayer(); });
 
   // Full player.
   const np = $('now-playing');
@@ -1071,6 +1088,7 @@
     if (tab === 'studio' && !(state && ['creator', 'both'].includes(state.config.mode))) { tab = 'home'; keepHash = false; }
     if (tab !== 'artist') tabBefore = tab;
     tabNow = tab;
+    document.querySelector('.top .brand span').textContent = ({library:'Library', following:'Following', studio:'Studio'})[tab] || 'Areēs';
     if (tab !== 'studio') stopFetchPoll();
     for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-current', String(b.dataset.tab === tab || (tab === 'artist' && b.dataset.tab === tabBefore)));
     for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== tab;
@@ -1092,6 +1110,13 @@
     show('studio');
   }));
 
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-shortcut]');
+    if (!b) return;
+    show('library');
+    $('library-tabs').querySelector('[data-lib="' + b.dataset.shortcut + '"]').click();
+  });
+  $('choose-host').onclick = () => window.AresNative?.chooseHost();
   // ---------- Home ----------
   async function renderHome() {
     const [hist, follows, lists] = await Promise.all([act('ares.history', { limit: 12 }), act('ares.follows'), act('ares.playlists')]);
@@ -1110,7 +1135,12 @@
       }
     } catch (_) { /* stats are optional on Home */ }
     const recent = (hist.tracks || []).filter(v => v.available).map(entryFromView);
-    if (recent.length) box.append(shelf('Listen again', recent.map(e => card(e, { from: 'Listen again' }))));
+    if (recent.length) {
+      const picks = el('section','quick-picks');
+      picks.append(el('span','eyebrow','Recently played'), el('h2',null,'Listen again'));
+      for (const e of recent.slice(0,4)) picks.append(trackRow(e,{from:'Listen again',like:false}));
+      box.append(picks);
+    }
     const liked = savedTracks.filter(it => it.liked && it.available).sort((a, b) => (b.liked_at || '').localeCompare(a.liked_at || '')).map(entryFromLib);
     if (liked.length) box.append(shelf('Liked tracks', liked.slice(0, 12).map(e => card(e, { from: 'Liked tracks' })),
       button('Play all', 'plain', () => playCollection(liked, 'Liked tracks'))));
@@ -1131,6 +1161,7 @@
         art: first ? artURL(first.artist, first.artwork) : '', label: 'Play playlist ' + p.name, onClick: () => playCollection(entries, p.name) });
     });
     if (pls.length) box.append(shelf('Your playlists', pls));
+    if ($('home-stats')) box.append($('home-stats'));
     $('home-empty').hidden = box.children.length > 0;
   }
 
@@ -1200,11 +1231,13 @@
       return;
     }
     if (serial !== searchSerial) return;
-    if (!savedTracks.length) await loadLibraryData();
+    await loadLibraryData();
+    if (serial !== searchSerial) return;
     lastSearch = r;
     const failures = Object.keys(r.errors || {}).length;
-    $('discover-hint').textContent = (r.indexes ? 'Searched ' + r.indexes + (r.indexes === 1 ? ' index' : ' indexes') : 'No indexes: searching only what this device knows') +
-      (failures ? ', ' + failures + ' could not be reached' : '') + '. Results are checked against each artist’s signature.';
+    const cached = (r.hits || []).some(h => h.sources?.includes('saved on this device'));
+    $('discover-hint').textContent = failures || r.cached ? 'Some sources are offline. Saved results may not play.' :
+      cached ? 'Saved catalog. Streaming needs a reachable artist or a verified host copy.' : '';
     renderResults();
   }));
   function renderResults() {
@@ -1220,6 +1253,8 @@
     }
     const hits = r.hits || [];
     const tracks = hits.filter(h => h.track).map(h => Object.assign(entryOf(h.artist, h.name, h.track, h.artwork), { following: h.following }));
+    const matches = r.library || [];
+    tracks.unshift(...matches.map(entryFromLib));
     const artists = new Map();
     for (const h of hits) if (!artists.has(h.artist)) artists.set(h.artist, h);
     const q = r.query.toLocaleLowerCase();
@@ -1243,14 +1278,14 @@
       box.append(grid);
       return;
     }
-    if (!hits.length) { box.append(el('p', 'empty-note', 'Nothing found. Try an artist name, a title or a credited person.')); return; }
+    if (!hits.length && !tracks.length) { box.append(el('p', 'empty-note', 'Nothing found. Try an artist name, a title or a credited person.')); return; }
     const artistTiles = [...artists.values()].map(h => {
       const tile = card({ artist: h.artist, title: h.name, name: '' }, { round: true, art: artURL(h.artist, h.artwork), sub: h.following ? 'Following' : 'Artist',
         label: 'Open ' + h.name, onClick: () => openArtist(h.artist) });
       return tile;
     });
     if (searchFilter === 'all') {
-      const top = hits[0];
+      const top = matches.length ? {track:true, following:true} : hits[0];
       const tc = el('div', 'top-result');
       tc.append(el('h2', null, 'Top result'));
       const inner = el('div', 'top-card');
@@ -1510,7 +1545,7 @@
     libTab = b.dataset.lib;
     for (const x of $('library-tabs').children) x.setAttribute('aria-pressed', String(x === b));
     if (libTab === 'history') historyCache = await act('ares.history', { limit: 200 });
-    if (libTab === 'artists') await loadArtistsTab();
+    if (libTab === 'artists' || libTab === 'saved') await loadArtistsTab();
     renderLibrary();
   }));
   let followCache = [];
@@ -1519,7 +1554,7 @@
     await loadLibraryData();
     savedPlaylists = await act('ares.playlists');
     if (libTab === 'history') historyCache = await act('ares.history', { limit: 200 });
-    if (libTab === 'artists') await loadArtistsTab();
+    if (libTab === 'artists' || libTab === 'saved') await loadArtistsTab();
     renderLibrary();
   }
   async function loadPlaylists() {
@@ -1560,10 +1595,31 @@
   function renderLibrary() {
     const box = $('library-list'), pl = $('library-playlists'), note = $('library-note');
     box.replaceChildren(); pl.replaceChildren(); note.textContent = '';
-    $('get-music').hidden = libTab !== 'downloads';
+    const collections = $('collections'); collections.replaceChildren();
+    if (libTab === 'saved' && !$('library-filter').value) {
+      for (const [id, label, items] of [
+        ['liked','Liked tracks', savedTracks.filter(it => it.liked)],
+        ['artists','Artists',followCache],
+        ['playlists','Playlists',savedPlaylists],['albums','Albums',Array.from(new Map(savedTracks.filter(it => it.album).map(it => [it.artist+'\0'+it.album,it])).values())],['downloads','On this host',savedTracks.filter(it => it.local_file || it.verified_on_host || it.own_source)]]) {
+        const b = el('button','collection'); b.dataset.shortcut = id;
+        const text = el('span','txt'); text.append(el('strong',null,label),el('small',null,items.length + ' ' + (['artists','albums','playlists'].includes(id) ? id : 'tracks').replace(/s$/,items.length===1?'':'s')));
+        b.append(text);
+        const covers = el('span','covers');
+        if (id === 'artists') {
+          for (const f of items.slice(0,2)) covers.append(artBox(artURL(f.artist,f.catalog?.artwork),'sm'));
+        }
+        const artwork = id === 'playlists' ? items.slice(0,2).map(p => p.tracks?.[0]).map(r => r && savedTracks.find(it => it.artist===r.artist && it.track===r.track)) : items;
+        for (const it of artwork.filter(i => i?.track_record).slice(0,id==='liked'?3:2)) {
+          const e = entryFromLib(it); covers.append(artBox(artURL(e.artist,e.artwork),'sm'));
+        }
+        if (!covers.children.length) covers.append(svg(({playlists:'i-queue',albums:'i-library',artists:'i-people',downloads:'i-download'})[id] || 'i-note',26));
+        b.append(covers); collections.append(b);
+      }
+    }
+    if (!state.listener) $('get-music').hidden = libTab !== 'downloads';
     $('stats').hidden = libTab !== 'stats';
     if (libTab === 'stats') { $('library-controls').hidden = true; $('library-export').hidden = true; renderStats(); return; }
-    if (libTab === 'downloads') act('ares.library_folder').then((f) => { $('incoming-path').textContent = 'Library folder: ' + f.dir + ' · incoming: ' + f.incoming; }).catch(() => {});
+    if (!state.listener && libTab === 'downloads') act('ares.library_folder').then((f) => { $('incoming-path').textContent = 'Library folder: ' + f.dir + ' · incoming: ' + f.incoming; }).catch(() => {});
     const listTab = ['saved', 'liked', 'downloads'].includes(libTab);
     $('library-controls').hidden = !listTab && libTab !== 'albums';
     $('library-sort').parentElement.hidden = libTab !== 'saved';
@@ -1858,7 +1914,7 @@
       await act('ares.track_edit', { id: t.id, title: ti.value, rights: ri.value, credits: creditsIn, visibility: cb.checked ? 'published' : 'draft' });
       toast('Saved. Publish to make it public.'); loadStudio();
     }), artBtn, button('Delete', 'danger', async () => { if (!confirm('Delete ' + t.title + ' from this device?')) return; await act('ares.track_delete', { id: t.id }); loadStudio(); }));
-    box.append(head, grid, sw, row);
+    box.append(head, el('p','hint',qualityLabel(t.quality)), grid, sw, row);
     return box;
   }
   $('p-save').addEventListener('click', guard(async () => {
@@ -1925,8 +1981,8 @@
   function fetchNote() {
     const f = folderInfo || {};
     const parts = [];
-    if (!f.downloader) parts.push('No downloader is set up yet.');
-    if (!f.search_source) parts.push('No search program is set up yet.');
+    if (!f.downloader) parts.push('Use a Linux x86-64 glibc host for bundled audio imports.');
+
     if (!f.torrents_on) parts.push('Torrent lists are off (Settings → Library and downloads).');
     return parts.join(' ');
   }
@@ -1937,7 +1993,7 @@
       [folderInfo, jobs, tor] = await Promise.all([act('ares.library_folder'), act('ares.downloads'), act('ares.torrents')]);
     } catch (e) { $('fetch-note').textContent = e.message; return; }
     $('dl-form').hidden = !folderInfo.downloader;
-    $('find-form').hidden = !folderInfo.search_source;
+
     $('magnet-add').disabled = !folderInfo.torrents_on;
     $('magnet-note').textContent = folderInfo.torrents_on ? '' : 'Set up Transmission in Settings first.';
     $('fetch-note').textContent = fetchNote();
@@ -2055,23 +2111,6 @@
       await act('ares.download_batch', {urls}); box.replaceChildren(); await refreshGetMusic();
     }));
   }));
-  $('find-form').addEventListener('submit', guard(async (e) => {
-    e.preventDefault();
-    const q = $('find-q').value.trim(); if (!q) return;
-    const box = $('find-results'); box.replaceChildren(el('p', 'hint', 'Searching…'));
-    let r;
-    try { r = await act('ares.source_search', { query: q, limit: 15 }); } catch (err) { box.replaceChildren(el('p', 'hint', err.message)); return; }
-    box.replaceChildren();
-    if (!r.results.length) box.append(el('p', 'hint', 'No results.'));
-    for (const it of r.results) {
-      const row = el('div', 'item'); const txt = el('div', 'txt');
-      let host = '';
-      try { host = new URL(it.url).host; } catch (_) {}
-      txt.append(el('div', 't1', it.title), el('div', 't2', [it.artist, it.album, it.duration ? fmt(it.duration) : '', host].filter(Boolean).join(' · ')));
-      row.append(txt, button('Get', 'tinted small', () => startDownload(it.url)));
-      box.append(row);
-    }
-  }));
   $('import-incoming').addEventListener('click', guard(async () => {
     const r = await act('ares.library_import');
     const n = r.imported.length;
@@ -2083,6 +2122,13 @@
   async function loadSettings() {
     state = await api('/api/state');
     const c = state.config;
+    $('choose-host').hidden = !state.listener || !window.AresNative;
+    if (state.listener) {
+      $('studio')?.remove();
+      for (const b of document.querySelectorAll('[data-tab="studio"]')) b.remove();
+    }
+    for (const id of ['host-settings','network','s-artist','start-hosting']) $(id).hidden = !!state.listener;
+    if (state.listener) $('get-music')?.remove();
     for (const b of $('mode').children) b.setAttribute('aria-pressed', String(b.dataset.mode === c.mode));
     $('s-discovery').checked = c.discovery;
     $('s-cf').value = c.crossfade_s || 0; $('s-cf-out').textContent = c.crossfade_s ? c.crossfade_s + ' s' : 'Off';
@@ -2096,13 +2142,15 @@
     $('s-trpc').value = c.torrent_rpc || ''; $('s-tuser').value = c.torrent_user || '';
     $('s-tpass').value = ''; $('s-tpass').placeholder = c.torrent_pass_set ? 'Saved (type to change)' : '';
     try {
+      if (!state.listener) {
       folderInfo = await act('ares.library_folder');
       $('s-folder').textContent = 'Library folder: ' + folderInfo.dir + ' · ' + folderInfo.kept + ' kept, ' + folderInfo.imported + ' imported';
       const fs = $('s-fetch-status'); fs.replaceChildren();
-      for (const [label, val, extra] of [['Downloader', folderInfo.downloader, ''], ['Search program', folderInfo.search_source, folderInfo.search_key ? 'key ' + folderInfo.search_key : '']]) {
+      for (const [label, val, extra] of [['Downloader', folderInfo.downloader, '']]) {
         const row = el('div', 'item'); const txt = el('div', 'txt');
         txt.append(el('div', 't1', label), el('div', 't2', val ? [val, extra].filter(Boolean).join(' · ') : 'Not set up'));
         row.append(txt); fs.append(row);
+      }
       }
     } catch (_) { /* older hosts */ }
     $('s-tor').value = c.tor_socks || ''; $('s-local').checked = c.allow_local; $('s-clearnet').checked = c.allow_clearnet; $('s-cache').value = c.cache_mb;
@@ -2132,8 +2180,8 @@
     $('s-artist').textContent = 'Your artist key: ' + state.status.artist;
     for (const b of document.querySelectorAll('[data-tab="studio"]')) b.hidden = !(c.mode === 'creator' || c.mode === 'both');
     me = state.status.artist;
-    $('discover-hint').textContent = c.discovery ? '' : 'Discover is off. Paste a link below to open an artist directly.';
-    $('search-form').hidden = !c.discovery;
+    $('discover-hint').textContent = c.discovery ? '' : 'Searching this library and followed artists only.';
+    $('search-form').hidden = false;
   }
   for (const id of ['open-settings', 'open-settings-top']) $(id).addEventListener('click', guard(async () => { await loadSettings(); $('settings').showModal(); }));
   $('mode').addEventListener('click', guard(async (e) => { const b = e.target.closest('button'); if (!b) return; await act('ares.set', { mode: b.dataset.mode }); await loadSettings(); }));

@@ -239,7 +239,7 @@ func TestDownloaderUsesYtDlpSyntaxAndIsAdminOnly(t *testing.T) {
 	enableOperatorImports(t, n)
 	beep, _ := filepath.Abs("../../fixtures/audio/beep.wav")
 	script := writeScript(t, `out=""; fmt=""; link=""
-while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; --audio-format) fmt="$2"; shift 2;; --) link="$2"; break;; *) shift;; esac; done
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; -f) fmt="$2"; shift 2;; --) link="$2"; break;; *) shift;; esac; done
 p=$(printf '%s' "$out" | sed -e 's/%(artist,uploader)s/Test Band/' -e 's/%(album,playlist_title)s/NA/' -e 's/%(track_number)02d/NA/' -e 's/%(title)s/Song One/' -e 's/%(ext)s/wav/')
 mkdir -p "$(dirname "$p")" && cp "`+beep+`" "$p"
 echo "format=$fmt link=$link"
@@ -277,7 +277,7 @@ echo "format=$fmt link=$link"
 	if done.State != "done" || done.Result == nil || len(done.Result.Imported) != 1 {
 		t.Fatalf("job %+v", done)
 	}
-	if !strings.Contains(done.Log, "format=best link=https://example.org/song?id=1") {
+	if !strings.Contains(done.Log, "format=bestaudio[ext!=webm]/best[vcodec=none][ext!=webm] link=https://example.org/song?id=1") {
 		t.Fatalf("downloader args: %q", done.Log)
 	}
 	lt := done.Result.Imported[0]
@@ -293,38 +293,7 @@ echo "format=$fmt link=$link"
 	}
 }
 
-func TestSearchSourceYtDlpSyntax(t *testing.T) {
-	n := openTestNode(t)
-	script := writeScript(t, `[ "$1" = "--flat-playlist" ] && [ "$2" = "--dump-json" ] && [ "$4" = "--" ] || { echo "bad args: $*" >&2; exit 2; }
-case "$5" in "music3:low tide") ;; *) echo "bad query: $5" >&2; exit 2;; esac
-echo '{"title":"Song One","uploader":"Band","duration":61.4,"webpage_url":"https://example.org/a","thumbnail":"https://example.org/t.jpg"}'
-echo 'not json'
-echo '{"title":"Song Two","artist":"NA","channel":"Chan","url":"https://example.org/b"}'
-echo '{"title":"Dup","webpage_url":"https://example.org/a"}'
-echo '{"title":"Bad","url":"file:///etc/passwd"}'
-`)
-	if _, err := n.SourceSearch(context.Background(), "x", 3); err == nil {
-		t.Fatal("searched with no source set")
-	}
-	bad := "Music!"
-	if _, err := n.SetSearchSource(&script, &bad); err == nil {
-		t.Fatal("accepted a bad search key")
-	}
-	key := "music"
-	if _, err := n.SetSearchSource(&script, &key); err != nil {
-		t.Fatal(err)
-	}
-	res, err := n.SourceSearch(context.Background(), "  low   tide ", 3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res) != 2 || res[0].Title != "Song One" || res[0].Artist != "Band" || res[0].Duration != 61 || res[0].URL != "https://example.org/a" ||
-		res[1].Artist != "Chan" || res[1].URL != "https://example.org/b" {
-		t.Fatalf("results %+v", res)
-	}
-	if _, err := n.SourceSearch(context.Background(), "other", 3); err == nil || !strings.Contains(err.Error(), "bad query") {
-		t.Fatalf("source failure not reported: %v", err)
-	}
+func TestPlaylistEntries(t *testing.T) {
 	// JSON from yt-dlp -J (one object with entries) also works.
 	got := parseSourceResults([]byte(`{"entries":[{"title":"A","url":"https://x.org/1"},{"title":"B","url":"https://x.org/2"}]}`), 1)
 	if len(got) != 1 || got[0].Title != "A" {
@@ -425,20 +394,12 @@ func TestGuideSampleDownloaderWorks(t *testing.T) {
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl not installed")
 	}
-	html, err := os.ReadFile("../web/static/app.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := strings.Index(string(html), "#!/bin/sh\n# my-downloader")
-	end := strings.Index(string(html[start:]), "</pre>")
-	if start < 0 || end < 0 {
-		t.Fatal("sample script not found in the guide")
-	}
-	script := strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">").Replace(string(html[start : start+end]))
 	doc, _ := os.ReadFile("../../docs/downloader.md")
-	if !strings.Contains(string(doc), script) {
-		t.Fatal("docs/downloader.md and the in-app guide show different sample scripts")
+	start := strings.Index(string(doc), "#!/bin/sh")
+	if start < 0 {
+		t.Fatal("missing CLI example")
 	}
+	script, _, _ := strings.Cut(string(doc[start:]), "```")
 	beep, _ := os.ReadFile("../../fixtures/audio/beep.wav")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(beep) }))
 	defer srv.Close()

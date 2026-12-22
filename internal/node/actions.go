@@ -229,7 +229,7 @@ var Actions = []Action{
 			}
 			return artistView(n, v, ""), nil
 		}),
-	act("ares.search", "Search Discover: every enabled index at once, results checked and merged by artist key.", sol.EffectRead,
+	act("ares.search", "Search the private library and signed catalogs, including optional indexes.", sol.EffectRead,
 		obj([]string{"query"}, map[string]*sol.Schema{"query": str()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct{ Query string }
@@ -539,22 +539,6 @@ var Actions = []Action{
 			}
 			return n.ControlDownload(in.ID, in.Action)
 		}),
-	act("ares.source_search", "Search with the search program set up on this machine (yt-dlp search syntax). Results carry links for ares.download.", sol.EffectRead,
-		obj([]string{"query"}, map[string]*sol.Schema{"query": str(), "limit": integer()}),
-		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
-			var in struct {
-				Query string
-				Limit int
-			}
-			if err := decode(c, &in); err != nil {
-				return nil, err
-			}
-			res, err := n.SourceSearch(ctx, in.Query, in.Limit)
-			if err != nil {
-				return nil, err
-			}
-			return map[string]any{"results": res}, nil
-		}),
 	act("ares.downloads", "List recent downloader runs and what they imported.", sol.EffectRead, obj(nil, nil),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Jobs(), nil }),
 	act("ares.torrent_add", "Hand magnet links (one per line in list) to the local Transmission daemon in a paused state.", sol.EffectWrite,
@@ -740,7 +724,7 @@ func init() {
 
 func operatorAcquisition(name string) bool {
 	switch name {
-	case "ares.download", "ares.downloads", "ares.download_preview", "ares.download_batch", "ares.download_control", "ares.torrent_add", "ares.torrents", "ares.torrent_control", "ares.source_search":
+	case "ares.download", "ares.downloads", "ares.download_preview", "ares.download_batch", "ares.download_control", "ares.torrent_add", "ares.torrents", "ares.torrent_control":
 		return true
 	}
 	return false
@@ -773,9 +757,9 @@ func (n *Node) Call(ctx context.Context, name string, args json.RawMessage, dryR
 
 // Manifest builds the Sol app manifest from the action table.
 func Manifest(version string) *sol.Manifest {
-	m := &sol.Manifest{ID: "ares", Name: "Ares", Version: version,
+	m := &sol.Manifest{ID: "ares", Name: "Areēs", Version: version,
 		Description: "Music you host yourself: publish signed catalogs, play and follow artists, and Discover through independent indexes.",
-		Exec:        "ares", UI: "/", Icon: "icon.svg", Scopes: []string{"feeds", "blobs", "actions"}, RunsOn: []string{"any"}}
+		Folders:     []sol.FolderAccess{{Path: "Areēs", Mode: "write"}}, Exec: "ares", UI: "/", Icon: "icon.svg", Scopes: []string{"feeds", "blobs", "actions"}, RunsOn: []string{"any"}}
 	for _, a := range Actions {
 		m.Actions = append(m.Actions, a.Spec)
 	}

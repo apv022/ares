@@ -115,13 +115,7 @@ while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; --) break;; *) shift
 p=$(printf '%s' "$out" | sed -e 's/%(artist,uploader)s/Open Tape/' -e 's/%(album,playlist_title)s/NA/' -e 's/%(track_number)02d/NA/' -e 's/%(title)s/Found Song/' -e 's/%(ext)s/wav/')
 mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 `)
-	finder := writeScript(t, `echo '{"title":"Found Song","uploader":"Open Tape","duration":3,"webpage_url":"https://example.org/found"}'
-`)
-	key := "tape"
 	if _, err := ember.SetLocalPaths(nil, &dl); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ember.SetSearchSource(&finder, &key); err != nil {
 		t.Fatal(err)
 	}
 	ui := httptest.NewServer(listener.PrivateHandler(PrivateOptions{Token: "browser-test-token"}))
@@ -706,34 +700,91 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		}
 		return nil
 	})
-	step("optional operator search creates a private draft, not a public track", func() error {
-		if err := js("document.querySelector('#studio-imports').open=true"); err != nil {
-			return err
-		}
-		if err := wait("!document.querySelector('#find-form').hidden"); err != nil {
-			return err
-		}
-		if err := js("document.getElementById('find-q').value = 'found'; document.getElementById('find-form').requestSubmit()"); err != nil {
-			return err
-		}
-		if err := wait("[...document.querySelectorAll('#find-results .item')].some(r => r.textContent.includes('Found Song') && r.textContent.includes('example.org'))"); err != nil {
-			return err
-		}
-		if err := js("document.querySelector('#find-results .item button').click()"); err != nil {
-			return err
-		}
-		if err := wait("document.querySelector('#fetch-jobs').textContent.includes('Added 1 private draft')"); err != nil {
-			return err
-		}
-		if len(ember.Served().Catalog.Tracks) != 2 || len(ember.CreatorState().Tracks) != 3 {
-			return fmt.Errorf("operator import changed the signed catalog or did not make a draft")
-		}
-		return nil
-	})
+	step("no external discovery program", func() error { return wait("!document.querySelector('#find-form')") })
 	for _, pg := range []*browsertest.Page{phone, d} {
 		pg.Drain()
 		if errs := strings.Join(pg.Errors, "; "); errs != "" {
 			t.Fatalf("page errors: %s", errs)
 		}
+	}
+}
+
+// The official 1080 × 2340 reference normalized at 3x leaves a 360 × 732
+// viewport after simulated 24dp system bars. Test geometry in CSS pixels.
+func TestPhoneListenerInBrowser(t *testing.T) {
+	exe := browsertest.Executable()
+	if exe == "" || testing.Short() {
+		t.Skip("set ARES_CHROMIUM")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	n := openTestNode(t)
+	enableOperatorImports(t, n)
+	f, err := os.Open("../../fixtures/audio/vbr.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	result, err := n.ImportUpload(ctx, f, "Night song.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	song := result.Imported[0]
+	ref := QueueRef{Artist: n.ArtistID(), Track: song.ID, Draft: song.Hash}
+	if _, err = n.SaveSession(Session{Current: &ref, Speed: 1, Repeat: "off"}, false); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Listener: true, Token: "phone-test"}))
+	defer srv.Close()
+	b, err := browsertest.Launch(ctx, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	for _, size := range [][2]int{{360, 732}, {320, 520}, {412, 864}, {732, 312}} {
+		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
+			p, e := b.NewPage(ctx, size[0], size[1], true)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = p.Go(ctx, srv.URL+"/login?token=phone-test"); e != nil {
+				t.Fatal(e)
+			}
+			check := func(js string) {
+				t.Helper()
+				if e := p.WaitFor(ctx, js, 6*time.Second); e != nil {
+					t.Fatal(e, p.Errors)
+				}
+			}
+			run := func(js string) {
+				t.Helper()
+				if e := p.Eval(ctx, js, nil); e != nil {
+					t.Fatal(e)
+				}
+			}
+			check(`!document.querySelector('#player').hidden && !document.querySelector('#studio, #get-music,[data-tab=studio]')`)
+			run(`window.rect=s=>document.querySelector(s).getBoundingClientRect(); window.tap=s=>document.querySelector(s).click()`)
+			check(`rect('#player').height===48 && rect('#bottom-nav').height===60 && rect('#player').bottom===rect('#bottom-nav').top && document.documentElement.scrollWidth<=innerWidth`)
+			run(`tap('#bottom-nav [data-tab=library]')`)
+			check(`document.querySelector('#library-list .trow') && rect('#library-list .trow').height===56 && document.documentElement.scrollWidth<=innerWidth`)
+			run(`tap('#bottom-nav [data-tab=search]');document.querySelector('#q').value='Night song';document.querySelector('#search-form').requestSubmit()`)
+			check(`document.querySelectorAll('#results .trow').length===1`)
+			run(`tap('#results .trow-main')`)
+			check(`!document.querySelector('#audio').paused && document.querySelector('#audio').currentTime>0`)
+			run(`tap('#p-cover')`)
+			check(`document.querySelector('#now-playing').open && rect('#np-queue').bottom<=innerHeight+1 && (rect('#np-art').bottom<=rect('#np-pp').top || rect('#np-art').right<=rect('#np-pp').left)`)
+			if size[0] == 360 {
+				check(`Math.abs(rect('#np-art').width-300)<2 && Math.abs(rect('#np-art').top+24-173)<5 && Math.abs(rect('#np-pp').top+24+29-704)<9 && Math.abs(rect('#np-seek').top+24+12-637)<5`)
+			}
+			check(`['np-lyrics','np-radio','np-speed','np-sleep','np-queue','np-pp'].every(id=>{
+ const el=document.getElementById(id),r=el.getBoundingClientRect();
+ return (el.getAttribute('aria-label')||el.textContent.trim()) && r.width>=32 && r.height>=32 && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+})`)
+			run(`tap('#np-queue')`)
+			check(`rect('#np-panel').height>80 && rect('#np-queue').right<=innerWidth`)
+			if len(p.Errors) > 0 {
+				t.Fatal(p.Errors)
+			}
+		})
 	}
 }

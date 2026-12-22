@@ -26,10 +26,11 @@ import (
 func main() {
 	check := flag.Bool("check", false, "verify index sync, listening and range playback, then exit")
 	flag.BoolVar(&rich, "rich", false, "five made-up artists and a lived-in listener library (for screenshots and browser tests)")
+	listenerOnly := flag.Bool("listener", false, "use the phone listener permissions")
 	flag.StringVar(&uiAddr, "addr", "", "loopback address for the private player (default: any free port)")
 	flag.StringVar(&uiToken, "token", "", "session token for the private player (default: random)")
 	flag.Parse()
-	if err := run(*check); err != nil {
+	if err := run(*check, *listenerOnly); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -39,7 +40,7 @@ var (
 	uiAddr, uiToken string
 )
 
-func run(check bool) error {
+func run(check, listenerOnly bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	root, err := os.MkdirTemp("", "ares-demo-")
@@ -149,7 +150,7 @@ func run(check bool) error {
 		}
 		token = hex.EncodeToString(tokenBytes)
 	}
-	ui := httptest.NewUnstartedServer(b.PrivateHandler(node.PrivateOptions{Token: token}))
+	ui := httptest.NewUnstartedServer(b.PrivateHandler(node.PrivateOptions{Token: token, Listener: listenerOnly}))
 	if uiAddr != "" {
 		host, _, splitErr := net.SplitHostPort(uiAddr)
 		if splitErr != nil || (host != "127.0.0.1" && host != "localhost" && host != "::1") {
@@ -192,6 +193,7 @@ func run(check bool) error {
 		if response.StatusCode != 206 || string(body) != "OggS" {
 			return fmt.Errorf("demo play seek failed: HTTP %d", response.StatusCode)
 		}
+		b.WaitBackground()
 		fmt.Println("Verified two artist hosts, two indexes, signed search, and authenticated range playback.")
 		return nil
 	}

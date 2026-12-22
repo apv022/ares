@@ -6,6 +6,7 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apv022/ares/internal/browsertest"
 	"github.com/apv022/ares/internal/record"
 )
 
@@ -34,7 +36,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	bin = filepath.Join(dir, "ares")
-	out, err := exec.Command("go", "build", "-o", bin, "../cmd/ares").CombinedOutput()
+	out, err := exec.Command("go", "build", "-ldflags", "-X main.fixtureMode=test", "-o", bin, "../cmd/ares").CombinedOutput()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "build: %v\n%s", err, out)
 		os.Exit(1)
@@ -384,6 +386,43 @@ func TestAcceptance(t *testing.T) {
 		if code != 200 || !bytes.Contains(page, []byte("<audio")) || !bytes.Contains(page, []byte(a1)) {
 			t.Fatalf("track page: %d", code)
 		}
+		if bytes.Contains(bytes.ToLower(page), []byte("<script")) {
+			t.Fatal("public track page must work without page scripts")
+		}
+		t.Run("public browser playback and seek", func(t *testing.T) {
+			exe := os.Getenv("ARES_CHROMIUM")
+			if exe == "" {
+				t.Skip("set ARES_CHROMIUM to test an anonymous browser")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			browser, err := browsertest.Launch(ctx, exe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer browser.Close()
+			p, err := browser.NewPage(ctx, 360, 732, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = p.Go(ctx, media1+"/t/"+v.Catalog.Tracks[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			// The test driver operates the native HTML audio element. No login,
+			// pairing or application JavaScript runs on the public page.
+			if err = p.Eval(ctx, `window.a=document.querySelector("audio[controls]"); a.play()`, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err = p.WaitFor(ctx, `!document.cookie && !a.paused && a.currentTime>0 && a.duration>5`, 8*time.Second); err != nil {
+				t.Fatal(err)
+			}
+			if err = p.Eval(ctx, `a.currentTime=4`, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err = p.WaitFor(ctx, `!a.seeking && !a.paused && a.currentTime>4.1 && !a.error`, 5*time.Second); err != nil {
+				t.Fatal(err)
+			}
+		})
 		// Unpublished media and every private route stay off the public listener.
 		draftHash := record.HashHex(draft1["media"].(map[string]any)["hash"].(string))
 		for _, path := range []string{"/ares/v1/media/" + draftHash, "/api/state", "/api/draft/" + draftHash, "/kit/kit.css",
@@ -510,7 +549,7 @@ func TestAcceptance(t *testing.T) {
 
 	t.Run("discovery off still opens direct links", func(t *testing.T) {
 		ln.run("set", "--discovery=false")
-		ln.wantErr("discovery_off", "search", "harbor")
+		ln.run("search", "harbor")
 		v := ln.run("open", media1+"/t/"+pub1["id"].(string))
 		if v["artist"] != a1 || v["catalog"] == nil {
 			t.Fatalf("open with discovery off: %v", v)

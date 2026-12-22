@@ -2,9 +2,9 @@ name: Android APK checks
 on:
   push:
     branches: [master]
-    paths: ['android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
+    paths: ['cmd/ares/**', 'scripts/stage-audio-helper.sh', 'scripts/audio/**', 'android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
   pull_request:
-    paths: ['android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
+    paths: ['cmd/ares/**', 'scripts/stage-audio-helper.sh', 'scripts/audio/**', 'android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
 permissions:
   contents: read
 jobs:
@@ -22,7 +22,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: android/setup-ci-sdk.sh 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
-      - run: make check
+      - run: scripts/stage-audio-helper.sh
+      - run: ARES_REQUIRE_PAYLOAD=1 make check
       - run: scripts/test-install.sh
       - run: android/build.sh 0.1.0 build/ares-unsigned.apk
       - run: |
@@ -85,11 +86,11 @@ jobs:
           adb shell am start -W -n io.solarae.ares/.MainActivity
           for i in {1..10}; do
             if adb shell uiautomator dump /sdcard/ares-ui.xml >/dev/null &&
-                adb shell cat /sdcard/ares-ui.xml | grep -q 'Discover'; then
+                adb shell cat /sdcard/ares-ui.xml | grep -q 'Connect to Sol'; then
               adb shell rm /sdcard/ares-ui.xml
               exit 0
             fi
             sleep 2
           done
-          echo "Ares launched but Discover did not render" >&2
+          echo "Ares launched but Connect to Sol did not render" >&2
           exit 1

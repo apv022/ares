@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ const (
 
 // Track is a creator's track as kept locally (draft or published).
 type Track struct {
+	Quality        media.Quality   `json:"quality,omitzero"`
 	ID             string          `json:"id"`
 	Title          string          `json:"title"`
 	Credits        []record.Credit `json:"credits,omitempty"`
@@ -125,33 +127,47 @@ func (n *Node) uploadAudio(ctx context.Context, r io.Reader, fileName, source st
 	head = head[:hn]
 	typ, err := media.SniffAudio(head)
 	if err != nil {
-		return nil, sol.Errorf("bad_request", "not an audio file Ares accepts (MP3, Ogg Opus/Vorbis, FLAC, WAV, M4A, WebM)")
+		return nil, sol.Errorf("bad_request", "not an audio file Ares accepts (MP3, Ogg Opus/Vorbis, FLAC, WAV, M4A)")
 	}
 	if source != "" && !keepFormatOK(n.Config().KeepFormat, typ) {
 		return nil, sol.Errorf("bad_request", "not a supported source lossless format")
 	}
 	name := store.SafeName(fileName)
-	hash, size, err := n.blobs.Put(ctx, io.MultiReader(bytes.NewReader(head), r), name, max)
+	// Validate a bounded, private completed file before admitting it to Sol blobs.
+	stage, err := os.CreateTemp(n.dir, ".audio-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(stage.Name())
+	defer stage.Close()
+	length, err := io.Copy(stage, io.LimitReader(io.MultiReader(bytes.NewReader(head), r), max+1))
+	if err != nil {
+		return nil, err
+	}
+	if length > max {
+		return nil, sol.Errorf("bad_request", "audio exceeds upload limit")
+	}
+	quality, err := media.Inspect(typ, stage, length)
+	if err != nil {
+		return nil, sol.Errorf("bad_request", "unsupported or incomplete audio; video is not accepted")
+	}
+	if _, err := stage.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	hash, size, err := n.blobs.Put(ctx, stage, name, max)
 	if errors.Is(err, store.ErrTooLarge) {
 		return nil, sol.Errorf("bad_request", fmt.Sprintf("file larger than %d MB", max>>20))
 	}
 	if err != nil {
 		return nil, err
 	}
-	dur := int64(0)
 	var suggestions *media.FLACTags
-	if f, sz, err := n.blobs.Open(ctx, hash); err == nil {
-		if ra, ok := f.(io.ReaderAt); ok {
-			dur = media.DurationMS(typ, ra, sz)
-		}
-		if typ == "audio/flac" {
-			if _, err := f.Seek(0, io.SeekStart); err == nil {
-				if tags, err := media.ReadFLACTags(f); err == nil && tags != (media.FLACTags{}) {
-					suggestions = &tags
-				}
+	if typ == "audio/flac" {
+		if _, err := stage.Seek(0, io.SeekStart); err == nil {
+			if tags, err := media.ReadFLACTags(stage); err == nil && tags != (media.FLACTags{}) {
+				suggestions = &tags
 			}
 		}
-		f.Close()
 	}
 	title := strings.TrimSuffix(name, media.Extension(typ))
 	if i := strings.LastIndexByte(title, '.'); i > 0 {
@@ -162,7 +178,7 @@ func (n *Node) uploadAudio(ctx context.Context, r io.Reader, fileName, source st
 		title = "Untitled"
 	}
 	t := &Track{ID: record.NewTrackID(), Title: title, Media: record.Media{Hash: hash, Type: typ, Size: size},
-		DurationMS: dur, Visibility: Draft, FileName: name, TagSuggestions: suggestions, Uploaded: n.now().UTC(), Acquired: source}
+		DurationMS: quality.Duration, Quality: quality, Visibility: Draft, FileName: name, TagSuggestions: suggestions, Uploaded: n.now().UTC(), Acquired: source}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if source != "" {

@@ -8,12 +8,17 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	mobile "github.com/apv022/ares/internal/listener"
+	sdk "github.com/apv022/sol/sdk/go/sol"
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -35,13 +40,17 @@ func TestPairedSol(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
 	bundle := filepath.Dir(bin)
-	for _, file := range []string{"app.json", "icon.svg"} {
-		data, err := os.ReadFile(filepath.Join("..", file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(bundle, file), data, 0600); err != nil {
-			t.Fatal(err)
+	if prepared := os.Getenv("ARES_TEST_BUNDLE"); prepared != "" {
+		bundle = prepared
+	} else {
+		for _, file := range []string{"app.json", "icon.svg"} {
+			data, err := os.ReadFile(filepath.Join("..", file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(bundle, file), data, 0600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	cmd := func(who string, args ...string) *exec.Cmd {
@@ -49,7 +58,7 @@ func TestPairedSol(t *testing.T) {
 		// The test context is canceled before Cleanup. Let Sol receive SIGTERM
 		// in stop so that it can reap its Ares child before removing the home.
 		c := exec.Command(sol, append(args, "--dir", dir)...)
-		c.Env = []string{"HOME=" + dir, "PATH=" + os.Getenv("PATH"), "SOL_NOTIFY=off"}
+		c.Env = []string{"HOME=" + dir, "PATH=" + filepath.Join(root, "empty-path"), "SOL_NOTIFY=off"}
 		return c
 	}
 	run := func(who string, args ...string) string {
@@ -138,7 +147,7 @@ func TestPairedSol(t *testing.T) {
 	open := func(who string) string {
 		waitFor(t, who+" Ares child", func() bool { return cmd(who, "do", "ares.status", "--json").Run() == nil })
 		base := strings.TrimSuffix(run(who, "open", "--print", "ares"), "/")
-		if !bytes.Contains(request(base, "/", nil, nil, 200), []byte("<title>Ares")) {
+		if !bytes.Contains(request(base, "/", nil, nil, 200), []byte("<title>Areēs")) {
 			t.Fatal("missing Ares UI")
 		}
 		var status struct{ Sol bool }
@@ -174,10 +183,39 @@ func TestPairedSol(t *testing.T) {
 	}
 	run(artist, "inbox", "deny", approval.Approval)
 	t.Log("paired and launched both apps, foreign origin rejected, media onion request denied")
+	if runtime.GOARCH == "amd64" {
+		origin := httptest.NewServer(http.FileServer(http.Dir("../fixtures/audio")))
+		defer origin.Close()
+		headers := http.Header{"Origin": {src}, "X-Ares": {"1"}, "Content-Type": {"application/json"}}
+		request(src, "/api/action/ares.download", []byte(fmt.Sprintf(`{"url":%q}`, origin.URL+"/vbr.mp3")), headers, 200)
+		waitFor(t, "bundled link import", func() bool {
+			var jobs []node.DownloadJob
+			if json.Unmarshal(request(src, "/api/action/ares.downloads", []byte("{}"), headers, 200), &jobs) != nil || len(jobs) == 0 {
+				return false
+			}
+			j := jobs[0]
+			if j.State == "failed" {
+				t.Fatal(j.Error)
+			}
+			if j.State != "done" {
+				return false
+			}
+			if j.Result == nil || len(j.Result.Imported) != 1 || j.Result.Imported[0].Visibility != "draft" || j.Result.Imported[0].Quality.Codec != "MPEG Layer III" {
+				t.Fatal("bad draft")
+			}
+			return true
+		})
+		t.Log("fresh managed install with empty PATH imported VBR MP3 as a private draft")
+	}
 	endpoint := "http://" + media
 	action(artist, "profile", fmt.Sprintf(`{"name":"Signal","endpoints":[%q],"discoverable":false}`, endpoint))
-	audio, err := exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=310:duration=12",
-		"-metadata", "artist=Signal", "-metadata", "title=Pulse", "-metadata", "album=Waves", "-metadata", "track=3", "-f", "flac", "pipe:1").Output()
+	file := filepath.Join(root, "tone.flac")
+	_, err = exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=310:duration=12",
+		"-metadata", "artist=Signal", "-metadata", "title=Pulse", "-metadata", "album=Waves", "-metadata", "track=3", "-f", "flac", file).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	audio, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,6 +223,9 @@ func TestPairedSol(t *testing.T) {
 	raw := request(src, "/api/upload?name=tone.flac", audio, http.Header{"Origin": {src}, "X-Ares": {"1"}, "Content-Type": {"application/octet-stream"}}, 200)
 	if err := json.Unmarshal(raw, &draft); err != nil {
 		t.Fatal(err)
+	}
+	if draft.Quality.Hz != 44100 || draft.Quality.Channels != 1 || draft.Quality.Duration != 12000 {
+		t.Fatalf("quality: %+v", draft.Quality)
 	}
 	tags := draft.TagSuggestions
 	if tags == nil || tags.Title != "Pulse" || tags.Artist != artist || tags.Album != "Waves" || tags.TrackNumber != 3 {
@@ -199,8 +240,9 @@ func TestPairedSol(t *testing.T) {
 	}
 	key := follows[0].Artist
 	ref := fmt.Sprintf(`"artist":%q,"track":%q`, key, draft.ID)
-	action(listener, "save", "{"+ref+`,"offline":true}`)
+	action(listener, "save", "{"+ref+`}`)
 	action(listener, "library_edit", "{"+ref+`,"album":"Waves","track_number":3}`)
+	action(listener, "save", "{"+ref+`,"offline":true}`)
 	stopArtist()
 	stopListener()
 	if conn, err := net.DialTimeout("tcp", media, time.Second); err == nil {
@@ -223,5 +265,65 @@ func TestPairedSol(t *testing.T) {
 		!bytes.Equal(request(dst, path, nil, http.Header{"Range": {"bytes=0-3"}}, 206), []byte("fLaC")) {
 		t.Fatal("offline audio mismatch")
 	}
+	kept := filepath.Join(root, listener, "drive", "Areēs", "Music", "Signal", "Waves", "03 Pulse.flac")
+	waitFor(t, "one SolDrive copy", func() bool { b, e := os.ReadFile(kept); return e == nil && bytes.Equal(b, audio) })
+	t.Log("verified SolDrive/Areēs/Music/Signal/Waves/03 Pulse.flac")
+	// Register only a thin external client on a joined sibling, with no host installation.
+	const phone = "Phone"
+	run(phone, "init", "--join", "--files-mode", "open", "--device", phone, "--files", filepath.Join(root, phone, "drive"), "--ui", freeAddr(t), "--listen", "127.0.0.1:0", "--transport", "clearnet")
+	start(phone)
+	run(phone, "pair", run(listener, "invite", "--join"))
+	reg := cmd(phone, "app", "connect")
+	reg.Stdin = strings.NewReader(`{"manifest":{"id":"ares-mobile","name":"Areēs","scopes":["people","dial"]}}`)
+	var grant struct{ API, Token string }
+	reply, e := reg.Output()
+	if e != nil || json.Unmarshal(reply, &grant) != nil {
+		t.Fatal("Sol external app registration failed", e)
+	}
+	api, e := sdk.New(grant.API, grant.Token)
+	if e != nil {
+		t.Fatal(e)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var selected string
+	waitFor(t, "paired host online", func() bool {
+		devices, err := api.Devices(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range devices {
+			if d.Online && d.Name == listener {
+				selected = d.ID
+				return true
+			}
+		}
+		return false
+	})
+	login, stop, e := mobile.Connect(ctx, api, selected)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer stop()
+	jar, _ := cookiejar.New(nil)
+	phoneClient := http.Client{Jar: jar, Timeout: 12 * time.Second}
+	res, e := phoneClient.Get(login)
+	if e != nil {
+		t.Fatal("phone login failed")
+	}
+	res.Body.Close()
+	base := strings.Split(login, "/login")[0]
+	req, _ := http.NewRequest("GET", base+path, nil)
+	req.Header.Set("Range", "bytes=100-399")
+	res, e = phoneClient.Do(req)
+	if e != nil {
+		t.Fatal(e)
+	}
+	excerpt, e := io.ReadAll(res.Body)
+	res.Body.Close()
+	if e != nil || res.StatusCode != 206 || !bytes.Equal(excerpt, audio[100:400]) {
+		t.Fatal("joined phone seek failed", res.Status)
+	}
+	t.Log("joined Sol sibling streamed from selected host over the production listener bridge")
 	t.Logf("origin stopped, listener restarted, verified metadata, full FLAC and range, SHA-256 %x", sha256.Sum256(audio))
 }

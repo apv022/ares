@@ -1,6 +1,6 @@
 // Command ares is the Ares node and its CLI.
 //
-//	ares serve                 run the node (under Sol when SOL_APP_LISTEN is set, else standalone)
+//	ares serve                 run the node (under Sol when SOL_APP_LISTEN is set, managed by Sol)
 //	ares <command> [--json]    operate a running node over its private admin socket
 //
 // Run `ares help` for the commands.
@@ -36,8 +36,7 @@ import (
 const usage = `Ares: music you host yourself.
 
 Run the node:
-  ares serve [--ui 127.0.0.1:8790]       standalone node with a private web UI on loopback
-  ares ui                                print the private UI's sign-in link
+  ares notices                           show license and component notices
   ares mirror --origin URL --artist KEY --as MY_URL [--listen 127.0.0.1:8793]
   (under Sol, Sol starts "ares" itself; use "sol do ares.<action>" or this CLI with --dir)
 
@@ -70,8 +69,7 @@ Library folder (kept copies and imported audio, Artist/Album/NN Title):
   ares downloader set PATH|clear|show     a program with yt-dlp's command syntax (this machine's CLI only)
   ares download URL... | preview URL | cancel ID | retry ID
   ares downloads                           list private Studio import jobs
-  ares search-source set PATH --key KEY|clear|show   a program answering yt-dlp searches (KEYN:query)
-  ares find QUERY [--limit N]             search with it; results carry links for ares download
+
   ares torrent add FILE|-                 stage a magnet list; ares torrents shows progress
   ares torrent start|pause|seed|forget HASH
 
@@ -96,6 +94,11 @@ Global flags: --dir DIR (data directory; default $ARES_DIR or ~/.local/share/are
 `
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "notices" {
+		fmt.Print(ares.Notices())
+		helperNotices()
+		return
+	}
 	args, dir, asJSON := globalFlags(os.Args[1:])
 	// Sol runs the manifest executable without arguments. Keep the no-argument
 	// help screen for normal CLI users.
@@ -202,7 +205,7 @@ func (c *CLI) Run(args []string) error {
 	case "ui":
 		b, err := os.ReadFile(filepath.Join(c.dir, "ui.json"))
 		if err != nil {
-			return errors.New("no standalone UI is running for this data directory (start `ares serve`)")
+			return errors.New("no standalone UI is running for this data directory (start Areēs in Sol Apps)")
 		}
 		var u struct{ Addr, Token string }
 		if json.Unmarshal(b, &u) != nil {
@@ -396,46 +399,6 @@ func (c *CLI) Run(args []string) error {
 			return c.printRaw(out)
 		}
 		return usageErr{"downloader takes set PATH, clear or show"}
-	case "search-source":
-		if err := needArgs(pos, 1, "set PATH --key KEY, clear or show"); err != nil {
-			return err
-		}
-		switch pos[0] {
-		case "show":
-			return call("ares.library_folder", nil)
-		case "clear", "set":
-			body := map[string]any{"search_source": "", "search_key": ""}
-			if pos[0] == "set" {
-				if err := needArgs(pos, 2, "set PATH --key KEY"); err != nil {
-					return err
-				}
-				p, _ := filepath.Abs(pos[1])
-				k := f.str("key")
-				if k == "" {
-					return usageErr{"search-source set needs --key KEY (the part before the number in KEY10:query)"}
-				}
-				body = map[string]any{"search_source": p, "search_key": k}
-			}
-			out, err := ad.post("/api/admin/library", body)
-			if err != nil {
-				return err
-			}
-			return c.printRaw(out)
-		}
-		return usageErr{"search-source takes set PATH --key KEY, clear or show"}
-	case "find":
-		if len(pos) == 0 {
-			return usageErr{"find QUERY"}
-		}
-		a := map[string]any{"query": strings.Join(pos, " ")}
-		if l := f.str("limit"); l != "" {
-			v, err := strconv.Atoi(l)
-			if err != nil {
-				return usageErr{"--limit takes a number"}
-			}
-			a["limit"] = v
-		}
-		return call("ares.source_search", a)
 	case "download":
 		if len(pos) == 2 && pos[0] == "preview" {
 			return call("ares.download_preview", map[string]any{"url": pos[1]})
@@ -831,7 +794,7 @@ func (a *admin) doHeaders(method, path string, body io.Reader, headers map[strin
 	if err != nil {
 		var ne *net.OpError
 		if errors.As(err, &ne) {
-			return nil, errors.New("no Ares node is running for this data directory (start `ares serve`, or pass --dir)")
+			return nil, errors.New("no Ares node is running for this data directory (start Areēs in Sol Apps, or pass --dir)")
 		}
 		return nil, err
 	}
@@ -869,7 +832,7 @@ func (a *admin) action(name string, args map[string]any, dry bool) (json.RawMess
 	}
 	resp, err := a.client(10 * time.Minute).Do(req)
 	if err != nil {
-		return nil, errors.New("no Ares node is running for this data directory (start `ares serve`, or pass --dir)")
+		return nil, errors.New("no Ares node is running for this data directory (start Areēs in Sol Apps, or pass --dir)")
 	}
 	return readReply(resp)
 }
@@ -946,6 +909,8 @@ func urlEscape(s string) string {
 }
 
 // serve runs the node.
+var fixtureMode string
+
 func (c *CLI) serve(args []string) error {
 	f, err := parseFlags(args)
 	if err != nil {
@@ -965,6 +930,9 @@ func (c *CLI) serve(args []string) error {
 	logger := log.New(os.Stderr, "", log.LstdFlags)
 	var api sol.API
 	underSol := os.Getenv("SOL_APP_LISTEN") != ""
+	if !underSol && fixtureMode != "test" {
+		return fmt.Errorf("start Areēs from Sol Apps on your authorized host")
+	}
 	if underSol {
 		cl, err := sol.FromEnv()
 		if err != nil {
@@ -972,7 +940,11 @@ func (c *CLI) serve(args []string) error {
 		}
 		api = cl
 	}
-	n, err := node.Open(node.Options{Dir: c.dir, Sol: api, Logf: logger.Printf})
+	helper, err := installHelper(c.dir)
+	if err != nil {
+		return err
+	}
+	n, err := node.Open(node.Options{Dir: c.dir, Bundled: helper, Sol: api, Logf: logger.Printf})
 	if err != nil {
 		return err
 	}

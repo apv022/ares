@@ -1,10 +1,17 @@
-# Ares
+# Areēs
 
-**Music from the people who made it.**
+Choose one authorized Areēs host in Sol. Use the same host from your laptop and
+phone for one library, playback history and playlists. A laptop running Sol is
+enough. An always-on Anchor keeps that library available while the laptop sleeps.
+Open the selected host in Sol Apps on desktop. On Android approve Sol Mobile,
+then choose that host. If it goes offline, reconnect or explicitly choose another.
+There is no phone library fallback or automatic migration.
 
-Ares is a Sol-native music player and artist-hosted publishing network. An artist hosts their own tracks, adds credits, rights and artwork, and publishes a signed catalog. Anyone with the link can play, seek and follow from another device: no account, no login, no Sol contact. Independent index nodes make opt-in catalogs findable in Discover; none of them is required, and none of them hosts audio. Noise Machine is for making music; Ares is for listening and sharing.
-
-The [0.1.4 release](https://github.com/apv022/ares/releases/tag/v0.1.4) predates the CLI update command. [TASKS.md](TASKS.md) records what was verified, what was not, and what is next.
+The same desktop executable provides the listener, Studio and optional signed
+catalog hosting. A public read-only artist page needs no Sol registration.
+Only explicitly published music belongs there. See [Android](android/README.md),
+[phone measurements](docs/phone.md), [packaging and distribution hold](docs/payload.md)
+and [verification](TASKS.md).
 
 ## Update the standalone CLI
 
@@ -12,7 +19,7 @@ On versions with this command, run `ares update --check` to check the latest sta
 
 The previous executable stays beside it as `ares.previous`. Restart running CLI sessions deliberately. This leaves Sol app data, other devices and running services alone. For the Sol-managed bundle use the original verified bundle installer or `sol do sol.apps.update --id ares` if listed by `sol do sol.apps.updates`. Source and package installs should use their original build or package manager. Older versions need the verified distribution path for the first upgrade.
 
-## Screenshots
+## Earlier desktop screenshots
 
 The website is [apv022.github.io/ares](https://apv022.github.io/ares/), built from
 [`site/`](site/) with [muhssg](https://github.com/apv022/muhssg). The artists shown, Glass
@@ -35,10 +42,10 @@ Retake them with `go run ./cmd/aresdemo -rich -addr 127.0.0.1:8090 -token devtok
 
 ## What it does
 
-- **Studio (creator mode):** upload audio (Ogg/Opus, MP3, FLAC, WAV, M4A, WebM, checked by content rather than file name), set title, credits and rights per track, add artwork, keep tracks as drafts or mark them published, then publish. Publishing signs one catalog record and serves it, with only the published tracks' media, on a separate read-only listener. Drafts never leave the private side.
-- **Share links:** `http://<onion>/` (the artist page) and `http://<onion>/t/<track>` (one track). Both are plain HTML with a native audio player, so they play in Tor Browser with no JavaScript and no login.
+- **Studio (creator mode):** upload audio (Ogg/Opus, MP3, FLAC, WAV, M4A, checked by content rather than file name), set title, credits and rights per track, add artwork, keep tracks as drafts or mark them published, then publish. Publishing signs one catalog record and serves it, with only the published tracks' media, on a separate read-only listener. Drafts never leave the private side.
+- **Share links:** `http://<onion>/` (the artist page) and `http://<onion>/t/<track>` (one track). Both are plain HTML with a native audio player. Open a published onion link in Tor Browser. No JavaScript, login or pairing with the artist is needed. The private Android listener separately requires a reachable host on your Sol network.
 - **Follow:** following stores the artist's signing key, not a URL. When the artist moves to a new address and publishes a newer record, followers pick it up from the old address, an index, or the new link, and keep the follow.
-- **Discover:** one search box. Results come from this device's cache and every index you configured; each is verified, merged by artist key and playable at once.
+- **Discover:** one search box. Results come from the private host library, signed catalogs and optional configured indexes; each is verified, merged by artist key and playable at once.
 - **Listening:** Home shows recent plays, liked tracks, new tracks from artists you follow and your playlists. Search has All, Tracks, Artists and Albums filters, a top result and artist pages with Play, Shuffle, Radio and Follow. Tap any track row to play it; its menu has Play next, Add to queue, Start radio, Save, Like, Add to playlist and Download on host.
 - **Player:** on a phone, a mini player sits above the bottom bar; swipe it left or right to skip, tap it for the full player. The full player is artwork-first and takes its colour from the cover, with seek, shuffle, repeat (off, all, one), Up next, lyrics, radio, a sleep timer (minutes or end of track) and playback speed (0.5× to 2×). Swipe the cover to skip and swipe down to close. On a desktop the player is a bottom bar with an Up next and lyrics sidebar. Space, the arrow keys and Shift+arrows control playback, and the browser's media controls get the cover, position and next/previous where it supports them.
 - **Session and history:** the current track, position, Up next, shuffle, repeat and speed are saved on this host and come back paused after a reload. Listening history is kept on this host (on by default; turning it off erases it) and is never published or sent to indexes or artists.
@@ -48,7 +55,7 @@ Retake them with `go run ./cmd/aresdemo -rich -addr 127.0.0.1:8090 -token devtok
 - **Lyrics** appear only when the artist embedded them in a file whose bytes match the signed hash (your own tracks, kept copies and verified host copies) or in a file you imported: a LYRICS comment in FLAC or Ogg, or an ID3 USLT frame in MP3, plain or LRC-timed. Tap a line to jump there. Other formats show that no lyrics were supplied.
 - **Stats:** Library → Stats (and a card on Home) shows minutes listened, plays, top tracks and artists, a streak, your listening clock by hour and weekday, and a fingerprint of listening traits (variety, on repeat, night owl, early riser, lossless, loyal, explorer) with genres from FLAC tags and the people credited on what you play. Pick the last 7 days, 30 days, year or all time. It comes from a private play log on the host: a listen counts after 30 seconds or half the track, turning off history erases it, and a **private session** pauses it for six hours. **Make a playlist** builds On repeat, Your mix, Discover or Forgotten favourites from it; Sol agents get the same through `ares.stats` and `ares.playlist_make`.
 - **Playback settings:** crossfade (0–12 s), gapless (the host readies the next track before this one ends), volume leveling from ReplayGain tags in FLAC and MP3 files, and autoplay of related tracks from catalogs on the host when Up next runs out. They’re saved on the host, so every device uses them.
-- **Library folder:** music lives in one folder on the host, sorted as Artist / Album / NN Title. **Keep what you play** (on by default) copies each played track in after it matches the signed hash, so it plays when the artist is offline; **Lossless only** skips lossy formats. Drop your own audio in Library → Downloads, or import the incoming folder. Operator acquisition is separate in Studio and produces private drafts. See [operator imports](docs/downloader.md).
+- **Library folder:** music lives in one folder on the host, sorted as Artist / Album / NN Title. **Keep what you play** (on by default) copies each played track in after it matches the signed hash, so it plays when the artist is offline; **Lossless only** skips lossy formats. On desktop, drop your own audio in Library → Downloads, or import the incoming folder. Operator acquisition is separate in Studio and produces private drafts. See [operator imports](docs/downloader.md).
 - **Index mode:** run your own Discover index. You choose your peers, your listing policy (open or allowlist) and your deny list. Indexes exchange only signed, opt-in records and never store or proxy audio.
 - **Design:** Home, Search, Library, Following and Studio in a sidebar on desktops and a bottom bar on phones, on Sol's UI kit, with a customizable accent under Settings → Appearance. The mark is a hollow circle over an inverted V, drawn as a small SVG.
 
@@ -96,40 +103,27 @@ read-only media listener ◀─────────────────�
 
 ## Run it
 
-You need **Go** at the version in `go.mod`; the only module dependency is the Sol SDK (`github.com/apv022/sol` v0.3.2). To reach or publish onion addresses you need **Tor**. `ffmpeg` is used only to regenerate the test fixtures. There is no Node, npm or CDN in the app.
+For staged Linux builds, install the [audio helper build prerequisites](docs/payload.md). You need **Go** at the version in `go.mod`; the only module dependency is the Sol SDK (`github.com/apv022/sol` commit de5e9fbc8068). To reach or publish onion addresses you need **Tor**. `ffmpeg` is used only to regenerate the test fixtures. There is no Node, npm or CDN in the app.
 
 ```sh
 make build          # builds ./ares
 make check          # gofmt, go vet (linux, darwin, windows), go test -race (includes the acceptance test)
 ```
 
-### Standalone
+### Library location
 
-```sh
-./ares serve                      # keep it running; private UI on 127.0.0.1:8790, prints a sign-in link
-./ares ui                         # (another terminal) prints the sign-in link again
-./ares set --mode creator         # starts the read-only media listener on 127.0.0.1:8791
-```
+The selected host keeps verified tracks in `$SOL_FILES/Areēs/Music/Artist/Album/NN Title.ext`.
+An explicit library directory takes precedence. Existing host data under
+`<data>/library` and legacy `Ares/Music` folders are preserved. Inspect the
+active folder on the host before changing it. For a reversible move, stop the
+host, back up its complete data and configuration, copy the active tree to
+an empty destination, verify relative paths and hashes, then set `library_dir`
+on the host and restart. Revert the configuration to roll back. Never merge
+into an occupied tree or erase the original automatically.
 
-The private UI answers only on loopback, and only with the session cookie from the sign-in link. Data lives in `$ARES_DIR`, or `~/.local/share/ares` (directory 0700, files 0600). The CLI talks to the running node over `<dir>/admin.sock` (0600).
-
-To publish the media listener as an onion service with your own Tor, add to `torrc`:
-
-```
-HiddenServiceDir /var/lib/tor/ares-media
-HiddenServicePort 80 127.0.0.1:8791
-```
-
-then use the address in `/var/lib/tor/ares-media/hostname` as your endpoint:
-
-```sh
-./ares profile --name "Your Name" --endpoint http://<address>.onion
-./ares upload song.flac --credit "Your Name:composer" --rights "CC BY 4.0" --publish
-./ares publish
-./ares links
-```
-
-For an index node, use `--mode index` (or `both`) and publish `127.0.0.1:8792` the same way. Listening to onion links needs Tor's SOCKS proxy, by default at `127.0.0.1:9050` (`ares set --tor-socks` changes it).
+Keep what you play can be disabled. It is distinct from the bounded playback
+cache, private imports and public catalogs. No other device copies your files
+to a second host automatically. Existing Android profiles remain untouched.
 
 ### Under Sol
 
@@ -139,9 +133,10 @@ To publish the media listener, press **Request onion address from Sol** in Studi
 
 ### Check the paired Sol workflow on Linux
 
-With Go, FFmpeg and a trusted Sol executable (tested with Sol v0.3.2), run from the Ares checkout
+With Go, FFmpeg and a trusted Sol executable (tested with Sol commit de5e9fbc8068), run from the Ares checkout
 
 ```sh
+scripts/stage-audio-helper.sh
 ARES_TEST_SOL="$(command -v sol)" go test -race -count=1 -v ./e2e -run '^TestPairedSol$'
 ```
 
@@ -163,7 +158,6 @@ ares set [--mode listener|creator|index|both] [--discovery=true|false] [--tor-so
 ares library folder | dir PATH|default | import    ares keep KEY TRACK
 ares torrent add FILE|-    ares torrents
 ares downloader set PATH|clear|show    ares download URL    ares downloads
-ares search-source set PATH --key KEY|clear|show    ares find WORDS
 ares index list | add URL | remove URL|all | defaults
 ares keys show | export --out FILE | import FILE [--force]
 ares config | config export
@@ -184,4 +178,4 @@ Index listener: `GET /ares/v1/index`, `/ares/v1/index/search?q=`, `/ares/v1/inde
 
 ## License
 
-No license has been chosen yet.
+Original Areēs code is licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) and [component terms](docs/payload.md).

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/apv022/sol/sdk/go/sol"
 )
@@ -35,7 +36,7 @@ func (n *Node) importDrafts(ctx context.Context, dir, source string) (*DraftImpo
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if d.IsDir() || !d.Type().IsRegular() {
+		if d.IsDir() || !d.Type().IsRegular() || strings.HasSuffix(strings.ToLower(path), ".part") {
 			return nil
 		}
 		total++

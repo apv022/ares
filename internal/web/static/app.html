@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta name="color-scheme" content="dark">
-<title>Ares</title>
+<title>Areēs</title>
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="manifest" href="/static/app.webmanifest">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/kit/tokens.css">
 <link rel="stylesheet" href="/kit/kit.css">
@@ -43,7 +45,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <div class="app">
 <aside class="rail" aria-label="Ares">
-  <div class="brand"><img src="/static/logo.svg" alt="" width="28" height="28"><span>Ares</span></div>
+  <div class="brand"><img src="/static/logo.svg" alt="" width="28" height="28"><span>Areēs</span></div>
   <nav class="nav" id="tabs" aria-label="Sections">
     <button class="nav-item" data-tab="home"><svg width="22" height="22"><use href="#i-home"/></svg><span>Home</span></button>
     <button class="nav-item" data-tab="search"><svg width="22" height="22"><use href="#i-search"/></svg><span>Search</span></button>
@@ -58,17 +60,19 @@
 
 <main id="main" tabindex="-1">
   <header class="top">
-    <div class="brand"><img src="/static/logo.svg" alt="" width="26" height="26"><span>Ares</span></div>
+    <div class="brand"><img src="/static/logo.svg" alt="" width="26" height="26"><span>Areēs</span></div>
+    <button class="icon-btn ghost recent-link" data-shortcut="history" aria-label="Listening history"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg></button>
     <button class="icon-btn ghost" id="open-settings-top" aria-label="Settings" title="Settings"><svg width="22" height="22"><use href="#i-gear"/></svg></button>
   </header>
 
   <section id="home" class="view" aria-labelledby="home-title">
     <h1 class="page-title" id="home-title">Home</h1>
+    <div class="chips home-links" aria-label="Shortcuts"><button data-go="following">Following</button><button data-shortcut="liked">Liked tracks</button><button data-shortcut="playlists">Playlists</button><button data-shortcut="albums">Albums</button></div>
     <div id="home-shelves"></div>
     <div class="home-empty empty" id="home-empty" hidden>
       <h3>Find something to play</h3>
-      <p>Search Discover, or open a link an artist shared. Nothing here needs an account.</p>
-      <button class="primary" type="button" data-go="search">Search Discover</button>
+      <p>Search music, or open a link an artist shared. Nothing here needs an account.</p>
+      <button class="primary" type="button" data-go="search">Search music</button>
     </div>
     <button id="start-hosting" class="tinted host-cta" type="button">Host your own music</button>
   </section>
@@ -77,7 +81,7 @@
     <h1 class="page-title" id="search-title">Search</h1>
     <form id="search-form" class="searchbar" role="search">
       <svg width="20" height="20" aria-hidden="true"><use href="#i-search"/></svg>
-      <input type="search" id="q" placeholder="Artists, tracks, credits" autocomplete="off" maxlength="100" aria-label="Search Discover" aria-controls="search-suggest">
+      <input type="search" id="q" placeholder="Search music, artists or albums" autocomplete="off" maxlength="100" aria-label="Search music" aria-controls="search-suggest">
     </form>
     <div id="search-suggest" class="search-suggest" hidden></div>
     <div class="chips" id="search-filter" role="group" aria-label="Show">
@@ -110,15 +114,16 @@
   <section id="library" class="view" hidden aria-labelledby="library-title">
     <h1 class="page-title" id="library-title">Library</h1>
     <div class="chips" id="library-tabs" role="group" aria-label="Library section">
+      <button type="button" data-lib="saved" aria-pressed="true">Saved</button>
       <button type="button" data-lib="playlists" aria-pressed="false">Playlists</button>
       <button type="button" data-lib="liked" aria-pressed="false">Liked</button>
-      <button type="button" data-lib="saved" aria-pressed="true">Saved</button>
       <button type="button" data-lib="albums" aria-pressed="false">Albums</button>
       <button type="button" data-lib="artists" aria-pressed="false">Artists</button>
       <button type="button" data-lib="downloads" aria-pressed="false">Downloads</button>
       <button type="button" data-lib="history" aria-pressed="false">History</button>
       <button type="button" data-lib="stats" aria-pressed="false">Stats</button>
     </div>
+    <div id="collections"></div>
     <div class="row-actions lib-controls" id="library-controls">
       <label class="lib-find"><span class="sr-only">Find saved music</span><input id="library-filter" type="search" placeholder="Find in Library"></label>
       <label class="inline"><input type="checkbox" id="host-only"> On this host only</label>
@@ -158,7 +163,7 @@
       <div class="row-actions"><button class="tinted" id="p-save">Save profile</button><button class="plain" id="p-onion">Request onion address from Sol</button><button class="plain" id="p-onion-use">Use approved onion address</button></div>
     </div>
     <div class="card pad">
-      <div class="headrow"><h2>2. Prepare tracks</h2><label class="btn tinted file">Upload audio<input type="file" id="upload" accept="audio/*,.mp3,.ogg,.opus,.flac,.wav,.m4a,.webm" hidden multiple></label></div>
+      <div class="headrow"><h2>2. Prepare tracks</h2><label class="btn tinted file">Upload audio<input type="file" id="upload" accept="audio/*,.mp3,.ogg,.opus,.flac,.wav,.m4a" hidden multiple></label></div>
       <p class="hint">Uploads start as drafts. Only tracks marked published, and only after you press Publish, are public.</p>
       <details id="studio-imports"><summary>Operator imports</summary>
         <p class="hint">These tools run on this Ares host. Import only music you’re allowed to download. Results are private drafts; redistribution is a separate decision. BitTorrent shares the host’s network address and may upload pieces during downloads.</p>
@@ -167,13 +172,12 @@
         <label>Magnet links, one per line<textarea id="magnet-list" rows="3" spellcheck="false" placeholder="magnet:?xt=urn:btih:…"></textarea></label>
         <div class="row-actions"><button class="tinted" id="magnet-add">Stage paused</button><span class="hint" id="magnet-note"></span></div>
       </form>
-      <form id="dl-form" class="openlink"><input id="dl-url" type="url" placeholder="Link for your downloader" autocomplete="off" aria-label="Link for your downloader"><button class="tinted">Get</button></form>
-      <form id="find-form" class="openlink"><input id="find-q" type="search" placeholder="Search with your search program" autocomplete="off" aria-label="Search with your search program"><button class="tinted">Search</button></form>
+      <form id="dl-form" class="openlink"><input id="dl-url" type="url" placeholder="Authorized track or playlist URL" autocomplete="off" aria-label="Authorized track or playlist URL"><button class="tinted">Get</button></form>
       <p class="hint" id="fetch-note"></p>
       <div id="link-review"></div>
-      <div id="find-results"></div>
+
       <div id="fetch-jobs"></div>
-      <div class="row-actions"><button class="plain" id="open-guide" type="button">Set up a downloader</button></div>
+      <div class="row-actions"><button class="plain" id="open-guide" type="button">About audio imports</button></div>
       </details>
       <div id="tracks"></div>
     </div>
@@ -310,7 +314,8 @@
     <h3>Appearance</h3>
     <div id="accents" class="row-actions" aria-label="Accent presets"></div>
     <label class="custom-accent">Custom accent <input id="custom-accent" type="color"></label>
-    <h3>Mode</h3>
+    <button id="choose-host" class="tinted" hidden>Choose another Sol host</button>
+    <section id="host-settings"><h3>Mode</h3>
     <div class="segmented" id="mode">
       <button data-mode="listener">Listener</button><button data-mode="creator">Creator</button><button data-mode="index">Index</button><button data-mode="both">Both</button>
     </div>
@@ -321,7 +326,7 @@
     <div id="s-indexes"></div>
     <form id="s-index-add" class="openlink"><input id="s-index-url" placeholder="Add an index by its onion link" autocomplete="off" aria-label="Index link"><button class="tinted">Add</button></form>
     <div class="row-actions"><button class="plain" id="s-index-none">Remove all indexes</button><button class="plain" id="s-index-defaults">Restore defaults</button></div>
-    <h3>Playback</h3>
+    </section><h3>Playback</h3>
     <label class="range-row">Crossfade <output id="s-cf-out" for="s-cf">Off</output><input id="s-cf" type="range" min="0" max="12" step="1" aria-label="Crossfade seconds"></label>
     <label class="switch"><input type="checkbox" role="switch" id="s-gapless"> Gapless playback</label>
     <p class="hint">Gets the next track ready on the host before the current one ends, so it starts without a wait.</p>
@@ -344,12 +349,12 @@
       <label>Password<input id="s-tpass" type="password" autocomplete="new-password"></label>
       <div class="row-actions"><button class="tinted" id="s-torrent-save" type="button">Save</button><button class="plain" id="s-torrent-off" type="button">Turn off</button></div>
     </details>
-    <details id="s-fetchers"><summary>Downloader and search</summary>
+    <details id="s-fetchers"><summary>Audio links</summary>
       <div id="s-fetch-status"></div>
-      <p class="hint">Both are programs you choose that use yt-dlp’s command syntax. For safety they can only be set with the ares command on this machine, never from a browser or an agent.</p>
+      <p class="hint">Link imports run only on this computer. Choose authorized audio and review playlist entries before downloading.</p>
       <div class="row-actions"><button class="plain" id="s-guide" type="button">How to set them up</button></div>
     </details>
-    <details><summary>Network</summary>
+    <details id="network"><summary>Network</summary>
       <label>Tor SOCKS proxy<input id="s-tor" placeholder="socks5h://127.0.0.1:9050"></label>
       <label class="switch"><input type="checkbox" role="switch" id="s-local"> Allow local network addresses (testing only)</label>
       <label class="switch"><input type="checkbox" role="switch" id="s-clearnet"> Allow clearnet addresses</label>
@@ -371,40 +376,12 @@
   </div>
 </dialog>
 
+<dialog id="quality-dialog" aria-label="Audio details"><form method="dialog"><h2>Audio details</h2><p id="quality-text"></p><button>Done</button></form></dialog>
 <dialog id="guide" class="sheet" aria-labelledby="guide-title">
-  <form method="dialog" class="sheet-head"><h2 id="guide-title">Set up a downloader</h2><button class="plain">Done</button></form>
+  <form method="dialog" class="sheet-head"><h2 id="guide-title">About audio imports</h2><button class="plain">Done</button></form>
   <div class="sheet-body guide">
-    <p>Ares can run a program you pick for two jobs: getting audio from a link, and searching for music. Ares ships neither and names no site. Use them only for music you’re allowed to download.</p>
-    <h3>1. Write or pick a program</h3>
-    <p>It must accept yt-dlp’s command syntax. yt-dlp itself does, and so does a shell script that understands these options:</p>
-    <pre class="mono">PROGRAM -x --audio-format best --no-playlist \
-  -o "DIR/%(artist,uploader)s - %(album,playlist_title)s/%(track_number)02d %(title)s.%(ext)s" -- LINK</pre>
-    <p>Lossless only asks the downloader for original FLAC or WAV. Write audio files under the <span class="mono">-o</span> path; fill a field you don’t know with <span class="mono">NA</span>. Ares imports audio as private Studio drafts.</p>
-    <h3>2. A sample script</h3>
-    <pre class="mono">#!/bin/sh
-# my-downloader: fetch a direct audio link into the -o folder.
-out=""; link=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) out="$2"; shift 2 ;;
-    --) link="$2"; break ;;
-    *) shift ;;
-  esac
-done
-# Fill the template fields this script doesn't know with NA.
-dir=$(dirname "$out" | sed 's/%([^)]*)s/NA/g')
-mkdir -p "$dir"
-cd "$dir" &amp;&amp; curl -fsSLO "$link"</pre>
-    <h3>3. Point Ares at it</h3>
-    <p>On the machine running Ares:</p>
-    <pre class="mono">chmod +x ~/bin/my-downloader
-ares downloader set ~/bin/my-downloader</pre>
-    <h3>4. Optional: a search program</h3>
-    <p>Ares runs it the way yt-dlp searches, and reads one JSON object per line with <span class="mono">title</span>, <span class="mono">artist</span> or <span class="mono">uploader</span>, <span class="mono">album</span>, <span class="mono">duration</span> and <span class="mono">webpage_url</span>:</p>
-    <pre class="mono">PROGRAM --flat-playlist --dump-json --no-warnings -- "KEY10:your search"</pre>
-    <pre class="mono">ares search-source set ~/bin/my-search --key KEY</pre>
-    <p>Pick a result to send its link to your downloader. The program runs on this host with no shell, a 30-minute limit and only PATH, HOME and LANG set.</p>
-    <p class="hint">The full guide is in docs/downloader.md in the Ares source.</p>
+    <p>The Linux x86-64 package includes yt-dlp (requires recent glibc, OpenSSL 3 and zlib). Paste a link to an authorized audio track or playlist. Video-only or combined streams are unsupported. No conversion is performed.</p>
+    <p>Downloads go to private Studio drafts. On other platforms use a supported host, or configure a trusted executable with the local CLI.</p>
   </div>
 </dialog>
 
