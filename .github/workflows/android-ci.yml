@@ -2,9 +2,9 @@ name: Android APK checks
 on:
   push:
     branches: [master]
-    paths: ['cmd/ares/**', 'scripts/stage-audio-helper.sh', 'scripts/audio/**', 'android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
+    paths: ['cmd/ares/**', 'scripts/stage-audio-helper.sh', 'scripts/audio/**', 'docs/payload.md', '.github/workflows/android-release.yml', 'android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
   pull_request:
-    paths: ['cmd/ares/**', 'scripts/stage-audio-helper.sh', 'scripts/audio/**', 'android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
+    paths: ['cmd/ares/**', 'scripts/stage-audio-helper.sh', 'scripts/audio/**', 'docs/payload.md', '.github/workflows/android-release.yml', 'android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
 permissions:
   contents: read
 jobs:
@@ -122,6 +122,5 @@ jobs:
           assert Songs.suitable("https://music.youtube.com/search?q=Harbor#songs")
           print(Songs.IE_NAME)'
           scripts/build-desktop-release.sh 0.1.13
-          tar xOf build/ares-helper-sources.tar.gz ./SHA256SUMS | cmp - cmd/ares/audio/runtime/SHA256SUMS
-          tar xOf build/ares-helper-sources.tar.gz ./NOTICES | cmp - cmd/ares/audio/runtime/NOTICES
+          bash scripts/audio/verify-source.sh
           sha256sum build/ares-*.tar.gz

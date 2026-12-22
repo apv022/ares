@@ -2,7 +2,7 @@ name: Signed Android release
 on:
   push:
     branches: [master]
-    paths: ['cmd/ares/**', 'scripts/stage-audio-helper.sh', 'scripts/audio/**', 'android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-release.yml', 'install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
+    paths: ['cmd/ares/**', 'scripts/stage-audio-helper.sh', 'scripts/audio/**', 'docs/payload.md', 'android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-release.yml', 'install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.repository == 'apv022/ares' && github.ref == 'refs/heads/master' && vars.ARES_HELPER_SOURCE_READY == '1'
+    if: github.repository == 'apv022/ares' && github.ref == 'refs/heads/master' && (vars.ARES_HELPER_SOURCE_READY == '' || vars.ARES_HELPER_SOURCE_READY == '1')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -19,6 +19,7 @@ jobs:
       attestations: write
     outputs:
       version: ${{ steps.version.outputs.version }}
+      verified_inputs: ${{ steps.source.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,6 +53,14 @@ jobs:
       - run: scripts/build-desktop-release.sh "$VERSION"
         env:
           VERSION: ${{ steps.version.outputs.version }}
+      - name: Verify reviewed sources against the packaged helper
+        id: source
+        run: |
+          set -euo pipefail
+          bash scripts/audio/verify-source.sh
+          digest=$(bash scripts/audio/release-digest.sh)
+          [[ $digest =~ ^[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: 'build/ares-*.tar.gz'
@@ -65,8 +74,9 @@ jobs:
           retention-days: 1
   sign:
     needs: build
-    if: github.repository == 'apv022/ares' && github.ref == 'refs/heads/master' && vars.ARES_HELPER_SOURCE_READY == '1'
+    if: github.repository == 'apv022/ares' && github.ref == 'refs/heads/master' && (vars.ARES_HELPER_SOURCE_READY == '' || vars.ARES_HELPER_SOURCE_READY == '1')
       && vars.ARES_ANDROID_RELEASE_ENABLED == '1'
+      && needs.build.result == 'success' && needs.build.outputs.verified_inputs != ''
     environment: android-release
     runs-on: ubuntu-latest
     permissions:
@@ -79,6 +89,14 @@ jobs:
         with:
           name: unsigned-ares-apk
           path: build
+      - name: Reject missing or changed signing inputs
+        env:
+          EXPECTED: ${{ needs.build.outputs.verified_inputs }}
+        run: |
+          set -euo pipefail
+          [[ $EXPECTED =~ ^[0-9a-f]{64}$ ]]
+          actual=$(bash scripts/audio/release-digest.sh)
+          [[ $actual == "$EXPECTED" ]]
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
