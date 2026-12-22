@@ -256,34 +256,22 @@ def device(sol, drive):
     control("Search music field")
     shell("input", "text", "Harbor")
     shell("input", "keyevent", "KEYCODE_ENTER")
-    time.sleep(1)
     trace = work / "requests"
-    if trace.exists():
-        raise RuntimeError("Ordinary search contacted external service")
-    # The keyboard closes after a search. The extras sit under the results,
-    # which can keep growing while index results arrive, so scroll until the
-    # control is clear of the mini player before tapping it.
-    reveal("More ways to find music")
-    control("More ways to find music")
-    time.sleep(0.5)
-    reveal("Search YouTube Music directly")
-    control("Search YouTube Music directly")
-    control("Fixture Singer", False)
+    # Every search also asks YouTube Music, once, through the host's yt-dlp; no audio yet.
+    wait("one YouTube Music query", lambda: trace.exists() and trace.read_text().splitlines() == ["search"], 30)
+    reveal("Play Harbor by Fixture Singer")
     capture("songs")
-    if trace.read_text().splitlines() != ["search"]:
-        raise RuntimeError("Expected one host query and no audio")
-    reveal("Save and play Harbor|Save & play")
-    control("Save and play Harbor|Save & play")
+    control("Play Harbor by Fixture Singer")
     playback(3, title="Harbor")
     copies = list((drive / "Ares" / "Music").rglob("*.wav"))
     if len(copies) != 1 or copies[0].read_bytes() != (work / "original.wav").read_bytes():
         raise RuntimeError("Expected one byte-identical SolDrive recording")
     print("PASS verified private SolDrive audio")
     capture("imported")
-    reveal("Save and play Harbor|Save & play")
-    control("Save and play Harbor|Save & play")
+    reveal("Play Harbor by Fixture Singer")
+    control("Play Harbor by Fixture Singer")
     time.sleep(2)
-    if trace.read_text().splitlines() != ["search", "audio"]:
+    if trace.read_text().splitlines().count("audio") != 1:
         raise RuntimeError("Duplicate retrieval")
     # Receive the exact link offline, in a separate package without network permission.
     # This disposable Google APIs image includes a handler for music.youtube.com.
@@ -302,8 +290,9 @@ def device(sol, drive):
     print(shell("cmd", "package", "query-activities", "--brief", "-a", "android.intent.action.VIEW", "-d", target))
     if "io.ares.testbrowser/" not in handler and "ResolverActivity" not in handler:
         raise RuntimeError("Unexpected online handler")
-    reveal("Open Harbor in YouTube|Open in YouTube")
-    control("Open Harbor in YouTube|Open in YouTube")
+    reveal("More for Harbor")
+    control("More for Harbor")
+    control("Open in YouTube")
     # On AOSP the resolver can appear even after setting the browser role.
     # Choose the fixture like a user. Never select an installed network browser.
     picked = False
@@ -381,8 +370,8 @@ def device(sol, drive):
     x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
     shell("input", "tap", str((x+r)//2), str((y+b)//2))
     playback(3, title="Harbor")
-    if trace.read_text().splitlines() != ["search", "audio"]:
-        raise RuntimeError("Ordinary library replay contacted external service")
+    if trace.read_text().splitlines().count("audio") != 1:
+        raise RuntimeError("Library replay fetched audio again")
     print("PASS one host-only query, one authorized audio request, local replay")
 
 

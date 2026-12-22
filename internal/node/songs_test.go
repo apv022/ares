@@ -20,6 +20,7 @@ func songsFixture(t *testing.T) *Node {
 	t.Helper()
 	t.Setenv("SOL_FILES", t.TempDir())
 	n := openTestNode(t)
+	n.mbIndex().base = "http://127.0.0.1:9" // no music index: search falls back to YouTube Music
 	n.bundled = filepath.Join(t.TempDir(), "fixture")
 	src, _ := filepath.Abs("../../fixtures/audio/low-tide.flac")
 	thumb := filepath.Join(t.TempDir(), "thumb.jpg")
@@ -144,15 +145,15 @@ func TestSongsInBrowser(t *testing.T) {
 		}
 	}
 	check(`document.querySelector('#bottom-nav [data-tab=search]')`)
-	run(`window.tap=s=>document.querySelector(s).click();tap('#bottom-nav [data-tab=search]');document.querySelector('#q').value='Low Tide';tap('#songs-search')`)
-	check(`document.querySelectorAll('.song-option').length===2 && !document.querySelector('.song-option button').disabled && !document.querySelector('.song-option input') && document.querySelector('.song-option a').href==='https://music.youtube.com/watch?v=abcdefghijk'`)
+	run(`window.tap=s=>document.querySelector(s).click();tap('#bottom-nav [data-tab=search]');document.querySelector('#q').value='Low Tide';document.querySelector('#search-form').requestSubmit()`)
+	check(`[...document.querySelectorAll('#results .trow.result .t2')].filter(x=>x.textContent.startsWith('YouTube Music')).length===2 && !document.querySelector('#results input[type=checkbox]')`)
 	check(`document.documentElement.scrollWidth<=innerWidth`)
 	if path := os.Getenv("ARES_SONGS_SCREENSHOT"); path != "" {
 		if err := p.Screenshot(ctx, path); err != nil {
 			t.Fatal(err)
 		}
 	}
-	run(`tap('.song-option button')`)
+	run(`[...document.querySelectorAll('#results .trow.result')].find(r=>r.querySelector('.t2').textContent.startsWith('YouTube Music')).querySelector('.trow-main').click()`)
 	check(`document.querySelector('#player-bar img, .mini img, #mini img') || true`)
 	check(`!document.querySelector('#audio').paused && document.querySelector('#audio').currentTime>0 && document.querySelector('#audio').src.includes('/api/owned/')`)
 	run(`document.querySelector('#audio').currentTime=2`)

@@ -1315,49 +1315,7 @@
     }
     box.hidden = false;
   }
-  let songSerial = 0;
-  function clearSongs() {
-    ++songSerial;
-    $('songs-results').hidden = true;
-    $('songs-results').replaceChildren();
-  }
-  $('q').addEventListener('input', clearSongs);
-  $('songs-search').addEventListener('click', guard(async () => {
-    const query = $('q').value.trim();
-    if (!query) { $('q').focus(); return; }
-    const seq = ++songSerial, box = $('songs-results');
-    box.hidden = false;
-    box.replaceChildren(el('h2', null, 'YouTube Music · Songs'), el('p', 'hint', 'Searching from your host…'));
-    let songs;
-    try { songs = await act('ares.songs', { query }); }
-    catch (err) { if (seq === songSerial) box.lastChild.textContent = err.message; return; }
-    if (seq !== songSerial) return;
-    box.lastChild.textContent = songs.length ? 'External results.' : 'No matching songs.';
-    for (const song of songs) {
-      const row = el('article', 'song-option');
-      const link = el('a', 'tinted', 'Open in YouTube');
-      link.href = 'https://music.youtube.com/watch?v=' + encodeURIComponent(song.id);
-      link.referrerPolicy = 'no-referrer';
-      const tools = el('div', 'row-actions');
-      const save = button('Save & play', 'plain', async () => {
-        save.disabled = true;
-        try {
-          const saved = await act('ares.song_save', {id: song.id});
-          syncDrive();
-          await loadLibraryData();
-          if (seq !== songSerial) return;
-          const item = savedTracks.find(it => it.artist === saved.artist && it.track === saved.track);
-          if (!item?.available) throw new Error('Check the saved track on the host.');
-          await playNow(entryFromLib(item), 'Library');
-        } finally { save.disabled = false; }
-      });
-      save.setAttribute('aria-label', 'Save and play ' + song.title);
-      link.setAttribute('aria-label', 'Open ' + song.title + ' in YouTube');
-      tools.append(link, save);
-      row.append(el('strong', null, song.title), el('p', 'hint', song.artist || 'YouTube Music'), tools);
-      box.append(row);
-    }
-  }));
+  function clearSongs() {}
   $('q').addEventListener('input', renderSuggest);
   $('q').addEventListener('focus', () => { if (!followCache.length) act('ares.follows').then(f => { followCache = f; }).catch(() => {}); renderSuggest(); });
   $('q').addEventListener('blur', () => setTimeout(() => { if (document.activeElement && $('search-suggest').contains(document.activeElement)) return; $('search-suggest').hidden = true; }, 150));
@@ -1435,6 +1393,18 @@
     if (key && P.current && tkey(P.current.artist, P.current.track) === key) row.classList.add('playing');
     return row;
   }
+  // The YouTube video behind a song, when Ares knows it.
+  function videoOf(e) {
+    if (e.yt) return e.yt;
+    const it = !e.pending && lib.get(tkey(e.artist, e.track));
+    return it && /^youtube:[A-Za-z0-9_-]{11}$/.test(it.source || '') ? it.source.slice(8) : '';
+  }
+  function openYouTube(id) {
+    const a = document.createElement('a');
+    a.href = 'https://music.youtube.com/watch?v=' + encodeURIComponent(id);
+    a.rel = 'noreferrer noopener'; a.target = '_blank'; a.referrerPolicy = 'no-referrer';
+    document.body.append(a); a.click(); a.remove();
+  }
   function songRow(e, list, i, from) {
     const sub = e.miss ? 'Not matched on YouTube: ' + e.miss : [e.yt ? 'YouTube Music' : 'Song', e.name, e.durationMs ? fmt(e.durationMs / 1000) : ''].filter(Boolean).join(' · ');
     return resultRow({ art: entryArt(e, 'sm'), title: e.title, sub, key: tkey(e.artist, e.track), label: 'Play ' + e.title + ' by ' + e.name,
@@ -1445,6 +1415,7 @@
         { label: 'Add to queue', icon: 'i-queue', fn: () => queueAdd([e], false) },
         e.artistId ? { label: 'Go to artist', icon: 'i-people', fn: () => openIndexArtist(e.artistId) } : null,
         e.albumId ? { label: 'Go to album', icon: 'i-library', fn: () => openIndexAlbum(e.albumId) } : null,
+        videoOf(e) ? { label: 'Open in YouTube', icon: 'i-play', fn: () => openYouTube(videoOf(e)) } : null,
         ...(e.pending ? [] : trackMenuItems(e).filter(x => x && !['Play next', 'Add to queue', 'Go to artist'].includes(x.label))),
       ] });
   }
