@@ -26,6 +26,8 @@ type songSession struct {
 	search  sync.Mutex
 	om      sync.Mutex
 	offered map[string]offer
+	jm      sync.Mutex
+	jobs    map[string]*songJob
 }
 
 // offer is a result the host showed: until when it may be saved, and its labels, so a
@@ -172,10 +174,25 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 	return out, nil
 }
 
+// saveSong saves a recent result in the library and returns its track. A download of the
+// same song already running (started to play it while it downloads) is joined, not
+// repeated; the download goes on if the caller stops waiting.
 func (n *Node) saveSong(ctx context.Context, id string) (map[string]string, error) {
 	if !songID.MatchString(id) {
 		return nil, sol.Errorf("bad_request", "Not a Songs result.")
 	}
+	j := n.songJobFor(id)
+	select {
+	case <-j.done:
+		return j.res, j.err
+	case <-ctx.Done():
+		return nil, sol.Errorf("source_failed", "YouTube timed out. Try again.")
+	}
+}
+
+// downloadSong is one song's download and import, run by its job. watch, if set, is
+// called with the folder yt-dlp writes into as each try starts, and its stop when it ends.
+func (n *Node) downloadSong(ctx context.Context, id string, watch func(dir string) (stop func())) (map[string]string, error) {
 	if err := n.waitSongs(ctx); err != nil {
 		return nil, err
 	}
@@ -217,7 +234,7 @@ func (n *Node) saveSong(ctx context.Context, id string) (map[string]string, erro
 		return nil, sol.Errorf("source_failed", "Host storage unavailable.")
 	}
 	defer os.RemoveAll(dir)
-	data, err := n.ytDownload(ctx, dir, id)
+	data, err := n.ytDownload(ctx, dir, id, watch)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +289,7 @@ var fixtureMediaURL string
 // another player client. Ares runs yt-dlp without a JavaScript runtime, so only clients
 // that need none are used: visionos (yt-dlp's default then), then ios_producer; neither
 // asks for a proof-of-origin token in yt-dlp 2026.12.12.
-func (n *Node) ytDownload(ctx context.Context, dir, id string) ([]byte, error) {
+func (n *Node) ytDownload(ctx context.Context, dir, id string, watch func(dir string) (stop func())) ([]byte, error) {
 	attempts := [][]string{nil, nil, {"--extractor-args", "youtube:player_client=ios_producer"}}
 	var err error
 	for i, extra := range attempts {
@@ -289,7 +306,12 @@ func (n *Node) ytDownload(ctx context.Context, dir, id string) ([]byte, error) {
 		}
 		args = append(args, audioOutputArgs(n.Config().KeepFormat, dir, link)...)
 		var data []byte
+		stop := func() {}
+		if watch != nil {
+			stop = watch(dir)
+		}
 		data, err = n.songTool(ctx, dir, args...)
+		stop()
 		if err == nil || ctx.Err() != nil || !refusedLink(err) {
 			return data, err
 		}

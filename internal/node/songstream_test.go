@@ -1,0 +1,235 @@
+package node
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/apv022/ares/internal/browsertest"
+)
+
+// streamFixture is a node whose yt-dlp stand-in writes a song slowly, the way a phone on a
+// slow connection receives it: the info file first, then the audio in pieces, renamed from
+// .part at the end. With fail set, it stops halfway and exits with an error.
+func streamFixture(t *testing.T, fail bool) (*Node, []byte) {
+	src, _ := filepath.Abs("../../fixtures/audio/low-tide.flac")
+	return streamFixtureFile(t, fail, "1.5", src)
+}
+
+func streamFixtureFile(t *testing.T, fail bool, delay, src string) (*Node, []byte) {
+	t.Helper()
+	t.Setenv("SOL_FILES", t.TempDir())
+	n := openTestNode(t)
+	n.mbIndex().base = "http://127.0.0.1:9"
+	audio, err := os.ReadFile(src)
+	ext := filepath.Ext(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	half := len(audio) / 2
+	tail := "cat \"$src\" | tail -c +$((half + 1)) >> \"$f.part\"; mv \"$f.part\" \"$f\"; echo streamaaaaa"
+	if fail {
+		tail = "echo 'ERROR: [youtube] streamaaaaa: connection reset' >&2; exit 1"
+	}
+	n.bundled = filepath.Join(t.TempDir(), "fixture")
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+for last; do :; done
+src='%[1]s'; half=%[2]d
+case "$last" in
+ 'https://music.youtube.com/search?q=Stream#songs')
+   echo '{"entries":[{"id":"streamaaaaa","title":"Low Tide","artist":"Ares fixture"}]}' ;;
+ 'https://music.youtube.com/watch?v=streamaaaaa')
+   mkdir -p 'Ares fixture - Fixture Album'; f='Ares fixture - Fixture Album/03 Low Tide%[6]s'
+   echo '{"id":"streamaaaaa","title":"Low Tide","track":"Low Tide","artist":"Ares fixture","album":"Fixture Album","ext":"%[7]s","filesize":%[3]d}' > 'Ares fixture - Fixture Album/03 Low Tide.info.json'
+   head -c "$half" "$src" > "$f.part"
+   sleep %[4]s
+   %[5]s ;;
+ *) exit 2 ;;
+esac
+`, src, half, len(audio), delay, tail, ext, strings.TrimPrefix(ext, "."))
+	if err := os.WriteFile(n.bundled, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.searchSongs(context.Background(), "Stream"); err != nil {
+		t.Fatal(err)
+	}
+	return n, audio
+}
+
+func partialGet(t *testing.T, h http.Handler, rng string) (*http.Response, []byte, error) {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	req, _ := http.NewRequest("GET", srv.URL+"/api/partial/streamaaaaa", nil)
+	if rng != "" {
+		req.Header.Set("Range", rng)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	return resp, body, err
+}
+
+func TestSongPlaysWhileItDownloads(t *testing.T) {
+	n, audio := streamFixture(t, false)
+	ctx := context.Background()
+	began := time.Now()
+	got, err := n.StreamSong(ctx, "streamaaaaa")
+	if err != nil || got["url"] != "/api/partial/streamaaaaa" {
+		t.Fatal(got, err)
+	}
+	if time.Since(began) > 1400*time.Millisecond {
+		t.Fatal("waited for the whole download")
+	}
+	// Mid-download, nothing is in the library yet.
+	if len(n.Locals()) != 0 {
+		t.Fatal("song listed before the download finished")
+	}
+	h := http.HandlerFunc(n.servePartial)
+	// While downloading, the whole file comes from the start, without ranges, and the
+	// response waits for the bytes still on their way.
+	resp, body, err := partialGet(t, h, "bytes=1000-")
+	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Accept-Ranges") != "none" || !bytes.Equal(body, audio) {
+		t.Fatalf("while downloading: %v %d %q %d bytes", err, resp.StatusCode, resp.Header.Get("Accept-Ranges"), len(body))
+	}
+	saved, err := n.saveSong(ctx, "streamaaaaa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := n.Locals(); len(l) != 1 || l[0].ID != saved["track"] || l[0].Size != int64(len(audio)) {
+		t.Fatalf("library after download: %+v", l)
+	}
+	// After the save the stream still serves the same whole file, start to end.
+	resp, body, err = partialGet(t, h, "")
+	if err != nil || resp.StatusCode != 200 || !bytes.Equal(body, audio) {
+		t.Fatalf("whole: %v %d %d bytes", err, resp.StatusCode, len(body))
+	}
+	// and ranges work, for a player that seeks.
+	from := len(audio) - 1000
+	resp, body, err = partialGet(t, h, fmt.Sprintf("bytes=%d-", from))
+	if err != nil || resp.StatusCode != http.StatusPartialContent || !bytes.Equal(body, audio[from:]) ||
+		resp.Header.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", from, len(audio)-1, len(audio)) {
+		t.Fatalf("range: %v %d %d bytes %q", err, resp.StatusCode, len(body), resp.Header.Get("Content-Range"))
+	}
+	// The temporary download folder is gone.
+	if left, _ := filepath.Glob(filepath.Join(n.dir, ".song-*")); len(left) != 0 {
+		t.Fatal(left)
+	}
+	// Asking again plays the saved copy: no second download.
+	if again, err := n.StreamSong(ctx, "streamaaaaa"); err != nil || again["url"] != "" {
+		t.Fatal(again, err)
+	}
+}
+
+func TestCutOffDownloadLeavesNothing(t *testing.T) {
+	n, audio := streamFixture(t, true)
+	ctx := context.Background()
+	got, err := n.StreamSong(ctx, "streamaaaaa")
+	if err != nil || got["url"] == "" {
+		t.Fatal(got, err)
+	}
+	resp, body, err := partialGet(t, http.HandlerFunc(n.servePartial), "")
+	if err == nil && len(body) == len(audio) {
+		t.Fatal("a cut-off download was served as complete")
+	}
+	if resp.StatusCode != 200 || len(body) > len(audio)/2 {
+		t.Fatalf("%d, %d bytes", resp.StatusCode, len(body))
+	}
+	if _, err := n.saveSong(ctx, "streamaaaaa"); err == nil || !strings.Contains(err.Error(), "connection reset") {
+		t.Fatal(err)
+	}
+	if len(n.Locals()) != 0 {
+		t.Fatal("a cut-off song reached the library")
+	}
+	if left, _ := filepath.Glob(filepath.Join(n.dir, ".song-*")); len(left) != 0 {
+		t.Fatal(left)
+	}
+	// The failed download is forgotten, so playing again tries again.
+	resp, _, _ = partialGet(t, http.HandlerFunc(n.servePartial), "")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatal(resp.StatusCode)
+	}
+}
+
+// In the app: the song starts from its download, plays past what had arrived when it
+// started (waiting for the rest), and becomes the saved song without the sound restarting.
+func TestStreamingInBrowser(t *testing.T) {
+	exe := browsertest.Executable()
+	if exe == "" || testing.Short() {
+		t.Skip("set ARES_CHROMIUM")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	// A song as YouTube sends it: AAC in fragmented MP4 (.m4a), a minute long.
+	ff, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("no ffmpeg to make an m4a")
+	}
+	song := filepath.Join(t.TempDir(), "song.m4a")
+	if out, err := exec.Command(ff, "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=60", "-c:a", "aac", "-b:a", "128k",
+		"-movflags", "frag_keyframe+empty_moov+default_base_moof", song).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	n, _ := streamFixtureFile(t, false, "6", song)
+	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Listener: true, Token: "test"}))
+	defer srv.Close()
+	b, err := browsertest.Launch(ctx, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	p, err := b.NewPage(ctx, 360, 732, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.Go(ctx, srv.URL+"/login?token=test"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(q string, d time.Duration) {
+		t.Helper()
+		if err := p.WaitFor(ctx, q, d); err != nil {
+			t.Fatal(err, p.Errors)
+		}
+	}
+	run := func(q string) {
+		t.Helper()
+		if err := p.Eval(ctx, q, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(`document.querySelector('#bottom-nav [data-tab=search]')`, 10*time.Second)
+	run(`document.querySelector('#bottom-nav [data-tab=search]').click();document.querySelector('#q').value='Stream';document.querySelector('#search-form').requestSubmit()`)
+	check(`document.querySelector('#results .trow.result[data-source=yt]')`, 10*time.Second)
+	run(`window.srcs=new Set();document.querySelector('#audio').addEventListener('loadstart',e=>srcs.add(e.target.getAttribute('src')));document.querySelector('#results .trow.result[data-source=yt] .trow-main').click()`)
+	// Playing from the download before it has finished.
+	if err := p.WaitFor(ctx, `(document.querySelector('#audio').getAttribute('src')||'').startsWith('/api/partial/') && document.querySelector('#audio').currentTime>0.3`, 4*time.Second); err != nil {
+		var st string
+		_ = p.Eval(ctx, `JSON.stringify({src:document.querySelector('#audio').getAttribute('src'),t:document.querySelector('#audio').currentTime,paused:document.querySelector('#audio').paused,rs:document.querySelector('#audio').readyState,err:document.querySelector('#audio').error&&document.querySelector('#audio').error.message,sub:document.querySelector('#now-sub').textContent,toast:[...document.querySelectorAll('.toast,#toast')].map(x=>x.textContent).join('|')})`, &st)
+		t.Fatal(err, st, p.Errors)
+	}
+	if len(n.Locals()) != 0 {
+		t.Fatal("saved before the download finished")
+	}
+	// Past the half that had arrived, still the same source, and the entry is the saved song.
+	// A jump past what has arrived waits for the saved copy, then plays from there.
+	run(`const s=document.querySelector('#seek');s.value='750';s.dispatchEvent(new Event('change'))`)
+	check(`[...document.querySelectorAll('.toast,#toast')].some(x=>/as soon as the song has downloaded/.test(x.textContent))`, 3*time.Second)
+	// The download finishes: the entry becomes the saved song, and the jump plays it from 0:45.
+	check(`!document.querySelector('#p-like').dataset.like.startsWith('yt') && (document.querySelector('#audio').getAttribute('src')||'').startsWith('/api/owned/') && document.querySelector('#audio').currentTime>45.5 && !document.querySelector('#audio').paused`, 20*time.Second)
+	if l := n.Locals(); len(l) != 1 {
+		t.Fatalf("library: %+v", l)
+	}
+}

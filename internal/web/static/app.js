@@ -328,8 +328,8 @@
       $('player').hidden = false;
       renderNow(); renderQueues(); markPlaying();
       $('now-sub').textContent = 'Finding ' + e.title + '…';
-      return resolveEntry(e).then((r) => { if (serial === loadSerial) return load(r, autoplay, position); })
-        .catch((err) => {
+      const saved = resolveEntry(e);
+      const fail = (err) => {
           if (serial !== loadSerial) return;
           const m = /on YouTube: (.*?)\. Nothing/.exec(err.message);
           if (m) {
@@ -354,7 +354,15 @@
           }
           toast('Skipped ' + e.title + '. ' + reason, true);
           next();
-        });
+        };
+      // A YouTube song starts playing while it downloads when the host can stream it;
+      // otherwise the player waits for the saved copy, as before.
+      const stream = e.yt && !e.noStream ? act('ares.song_stream', { id: e.yt }).catch(() => null) : Promise.resolve(null);
+      return stream.then((s) => {
+        if (serial !== loadSerial) return;
+        if (s && s.url) return playStream(e, s.url, autoplay, saved, fail);
+        return saved.then((r) => { if (serial === loadSerial) return load(r, autoplay, position); });
+      }).catch(fail);
     }
     flushListen(P.current);
     P.current = e; P.started = false; P.logged = false;
@@ -374,6 +382,62 @@
     const selected = e;
     return audio.play().then(() => { if (P.current === selected) P.started = true; })
       .catch((err) => { if (P.current === selected && err.name !== 'AbortError') toast('Could not play: ' + err.message, true); });
+  }
+  // playStream plays a song from its download in progress. The saved copy takes over the
+  // entry (likes, history, Up next) once the download is imported; the sound carries on
+  // from the same file. If the stream breaks, the saved copy plays from the same point.
+  function playStream(e, url, autoplay, saved, fail) {
+    P.logged = false; pendingSeek = 0;
+    e.stream = url;
+    audio.loop = P.repeat === 'one';
+    audio.src = url;
+    audio.defaultPlaybackRate = P.speed; audio.playbackRate = P.speed;
+    renderNow(); renderQueues(); markPlaying(); mediaMeta(); saveSoon();
+    nativeLoadArt(e); nativeUpdate();
+    saved.then((r) => {
+      if (P.current !== e) return;
+      r.stream = url;
+      P.current = r;
+      if (e.streamBroken || e.seekTo != null) {
+        const at = e.seekTo != null ? e.seekTo : audio.currentTime;
+        audio.src = srcOf(r); pendingSeek = at;
+        audio.play().then(() => { if (P.current === r) P.started = true; }).catch(() => {});
+      }
+      renderNow(); renderQueues(); markPlaying(); mediaMeta(); refreshLyrics(); saveSoon();
+      loadGain(r);
+      if (!P.restoring) maybeAutoplay();
+      prefetchNext();
+      nativeLoadArt(r); nativeUpdate();
+    }, (err) => {
+      if (P.current !== e) return;
+      audio.pause(); audio.removeAttribute('src'); audio.load();
+      fail(err);
+    });
+    if (!autoplay) return Promise.resolve();
+    return audio.play().then(() => { if (P.current === e) P.started = true; })
+      .catch((err) => { if (P.current === e && err.name !== 'AbortError') toast('Could not play: ' + err.message, true); });
+  }
+  // Length of the song playing: the stream of a song still downloading may not know it.
+  const songLength = () => isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (P.current && P.current.durationMs / 1000) || 0;
+  // seekTo jumps within the song. A song playing from its download can jump within what has
+  // arrived; further on, it plays the saved copy from there, now or once it's saved.
+  function seekTo(t) {
+    t = Math.max(0, t);
+    const cur = P.current;
+    if (cur && cur.stream && audio.getAttribute('src') === cur.stream) {
+      for (let i = 0; i < audio.buffered.length; i++) {
+        if (t >= audio.buffered.start(i) && t <= audio.buffered.end(i)) { audio.currentTime = t; return; }
+      }
+      if (!cur.pending) {
+        audio.src = srcOf(cur); pendingSeek = t;
+        audio.play().then(() => { if (P.current === cur) P.started = true; }).catch(() => {});
+      } else {
+        cur.seekTo = t;
+        toast('Jumping there as soon as the song has downloaded');
+      }
+      return;
+    }
+    audio.currentTime = isFinite(audio.duration) ? Math.min(t, audio.duration) : t;
   }
   function playNow(e, from) {
     if (P.current && (P.started || !audio.paused)) pushPlayed(P.current);
@@ -686,7 +750,7 @@
     else if (cmd === 'pause') audio.pause();
     else if (cmd === 'next') next();
     else if (cmd === 'prev') prev();
-    else if (cmd.startsWith('seek:')) { const ms = Number(cmd.slice(5)); if (isFinite(ms) && ms >= 0) { audio.currentTime = Math.min(ms / 1000, (audio.duration || ms / 1000)); positionState(); } }
+    else if (cmd.startsWith('seek:')) { const ms = Number(cmd.slice(5)); if (isFinite(ms) && ms >= 0) { seekTo(ms / 1000); positionState(); } }
     nativeUpdate();
   };
   if (nativeBridge) for (const ev of ['play', 'pause', 'loadedmetadata', 'ratechange', 'seeked', 'emptied']) audio.addEventListener(ev, nativeUpdate);
@@ -707,6 +771,20 @@
   audio.addEventListener('ratechange', positionState);
   audio.addEventListener('error', async () => {
     if (!P.current || !audio.getAttribute('src')) return;
+    // A stream of a song still downloading broke: play the saved copy from the same point,
+    // now if it is saved, or as soon as it is.
+    const cur = P.current;
+    if (cur.stream && audio.getAttribute('src') === cur.stream) {
+      if (!cur.pending) {
+        const at = audio.currentTime;
+        audio.src = srcOf(cur); pendingSeek = at;
+        audio.play().then(() => { if (P.current === cur) P.started = true; }).catch(() => {});
+      } else {
+        cur.streamBroken = true;
+        $('now-sub').textContent = 'Finding ' + cur.title + '…';
+      }
+      return;
+    }
     try {
       const r = await fetch(audio.src, { headers: { Range: 'bytes=0-0' } });
       if (!r.ok) { const b = await r.json(); throw new Error(b.error.message); }
@@ -714,13 +792,13 @@
   });
   let seeking = false, lastSave = 0, npOpenedAt = 0;
   function tick() {
-    const d = audio.duration, c = audio.currentTime;
+    const d = songLength(), c = audio.currentTime;
     for (const id of ['t-cur', 'np-cur']) $(id).textContent = fmt(c);
     for (const id of ['t-dur', 'np-dur']) $(id).textContent = fmt(d || (P.current && P.current.durationMs / 1000) || 0);
     const v = d ? String(Math.round(1000 * c / d)) : '0';
     if (!seeking) for (const id of ['seek', 'np-seek']) { $(id).value = v; $(id).setAttribute('aria-valuetext', fmt(c) + ' of ' + fmt(d)); }
     $('mini-bar').style.width = d ? (100 * c / d) + '%' : '0';
-    if (!P.logged && P.started && P.current && c >= Math.min(30, (d || 60) / 2)) {
+    if (!P.logged && P.started && P.current && !P.current.pending && c >= Math.min(30, (d || 60) / 2)) {
       P.logged = true;
       if (P.historyEnabled && !isPrivate()) act('ares.history_add', refOf(P.current)).catch(() => {});
     }
@@ -731,7 +809,7 @@
   audio.addEventListener('timeupdate', tick);
   for (const id of ['seek', 'np-seek']) {
     $(id).addEventListener('input', () => { seeking = true; const d = audio.duration; if (d) for (const t of ['t-cur', 'np-cur']) $(t).textContent = fmt(d * Number($(id).value) / 1000); });
-    $(id).addEventListener('change', () => { if (id === 'np-seek' && Date.now() - npOpenedAt < 400) { seeking = false; tick(); return; } if (audio.duration) audio.currentTime = audio.duration * Number($(id).value) / 1000; seeking = false; positionState(); saveSoon(); });
+    $(id).addEventListener('change', () => { if (id === 'np-seek' && Date.now() - npOpenedAt < 400) { seeking = false; tick(); return; } if (songLength()) seekTo(songLength() * Number($(id).value) / 1000); seeking = false; positionState(); saveSoon(); });
   }
 
   // The session resumes on this host after a reload, paused where it was.
@@ -870,9 +948,9 @@
     for (const [action, handler] of Object.entries({
       play: () => audio.play(), pause: () => audio.pause(), stop: () => audio.pause(),
       previoustrack: prev, nexttrack: next,
-      seekto: d => { audio.currentTime = d.seekTime; positionState(); },
-      seekbackward: d => { audio.currentTime = Math.max(0, audio.currentTime - (d.seekOffset || 10)); positionState(); },
-      seekforward: d => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + (d.seekOffset || 10)); positionState(); },
+      seekto: d => { seekTo(d.seekTime); positionState(); },
+      seekbackward: d => { seekTo(audio.currentTime - (d.seekOffset || 10)); positionState(); },
+      seekforward: d => { seekTo(Math.min(songLength(), audio.currentTime + (d.seekOffset || 10))); positionState(); },
     })) {
       try { navigator.mediaSession.setActionHandler(action, handler); } catch (_) { /* Some WebViews expose only a subset. */ }
     }
@@ -886,8 +964,8 @@
     if (e.key === ' ' || e.key === 'k') { e.preventDefault(); togglePlay(); }
     else if (e.key === 'ArrowRight' && e.shiftKey) { e.preventDefault(); next(); }
     else if (e.key === 'ArrowLeft' && e.shiftKey) { e.preventDefault(); prev(); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + 5); }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); audio.currentTime = Math.max(0, audio.currentTime - 5); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); seekTo(Math.min(songLength(), audio.currentTime + 5)); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); seekTo(audio.currentTime - 5); }
   });
 
   // Swipe left or right to skip, tap to open, swipe down to close. Pointer events cover touch,
@@ -1167,7 +1245,7 @@
       if (lyricLines.length) {
         lyricLines.forEach((l, i) => {
           const b = el('button', 'lyric', l.text || '♪'); b.type = 'button'; b.dataset.i = String(i);
-          b.addEventListener('click', () => { audio.currentTime = l.ms / 1000; });
+          b.addEventListener('click', () => { seekTo(l.ms / 1000); });
           p.append(b);
         });
       } else p.append(el('div', 'lyrics-plain', res.text));
