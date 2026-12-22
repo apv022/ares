@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,7 +12,9 @@ import (
 	"time"
 
 	ares "github.com/apv022/ares"
+	"github.com/apv022/ares/internal/listener"
 	"github.com/apv022/ares/internal/store"
+	"github.com/apv022/sol/sdk/go/sol"
 )
 
 // The same listening on every device of a Sol (laptop, phone, Anchor).
@@ -446,6 +449,7 @@ type SyncDevice struct {
 	Name       string     `json:"name"`
 	Version    string     `json:"version,omitempty"`
 	LastChange *time.Time `json:"last_change,omitempty"`
+	Seen       *time.Time `json:"seen,omitempty"` // when it last told the others its name
 	This       bool       `json:"this,omitempty"`
 }
 
@@ -485,6 +489,10 @@ func (n *Node) SyncStatus(ctx context.Context) map[string]any {
 		if store.LoadJSON(p, &m) == nil && m.Dev+".device.json" == filepath.Base(p) {
 			d := get(m.Dev)
 			d.Name, d.Version = firstNonEmpty(m.Name, d.Name), m.Version
+			if !m.Updated.IsZero() {
+				u := m.Updated
+				d.Seen = &u
+			}
 		}
 	}
 	logs, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
@@ -518,4 +526,153 @@ func (n *Node) SyncStatus(ctx context.Context) map[string]any {
 		out["last_sync"] = t
 	}
 	return out
+}
+
+// ShareLibrary moves this device's library into Sol Drive's Ares folder, so it is shared
+// with the other devices: every saved song is copied there (same folders and names) and
+// checked by hash, and only once all are there does the library switch to it. Nothing is
+// deleted: the old folder keeps its copies.
+func (n *Node) ShareLibrary(ctx context.Context) (map[string]any, error) {
+	root := os.Getenv("SOL_FILES")
+	if n.sol == nil || !filepath.IsAbs(root) {
+		return nil, sol.Errorf("not_configured", "Sol Drive isn't available to this Ares. Start Ares from Sol to share its library.")
+	}
+	target := filepath.Join(root, "Ares", "Music")
+	old := n.LibraryDir()
+	if filepath.Clean(old) == target {
+		return n.SyncStatus(ctx), nil
+	}
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		return nil, sol.Errorf("unavailable", "Sol Drive's Ares folder can't be written.")
+	}
+	copied, missing := 0, []string{}
+	for _, lt := range n.Locals() {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		src, dst := filepath.Join(old, lt.Path), filepath.Join(target, lt.Path)
+		if h, _, err := hashFile(dst); err == nil && h == lt.Hash {
+			continue
+		}
+		if _, err := os.Stat(dst); err == nil {
+			missing = append(missing, lt.Title) // a different file already has this name there
+			continue
+		}
+		if err := copyChecked(src, dst, lt.Hash); err != nil {
+			missing = append(missing, lt.Title)
+			continue
+		}
+		copied++
+	}
+	if len(missing) > 0 {
+		return nil, sol.Errorf("conflict", fmt.Sprintf("%d songs couldn't be copied to Sol Drive (%s), so the library stays where it is. Nothing was deleted.",
+			len(missing), clip(strings.Join(missing, ", "), 120)))
+	}
+	if _, err := n.SetLocalPaths(&target, nil); err != nil {
+		return nil, err
+	}
+	n.logf("ares: library now in Sol Drive (%d songs copied; the old folder %s keeps its copies)", copied, old)
+	n.StartLibrarySync(context.Background())
+	_, _ = n.SyncLibrary(ctx)
+	out := n.SyncStatus(ctx)
+	out["copied"] = copied
+	return out, nil
+}
+
+// copyChecked copies a file and checks the copy's hash before keeping it.
+func copyChecked(src, dst, hash string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	tmp := dst + ".part"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if e := out.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		var h string
+		if h, _, err = hashFile(tmp); err == nil && h != hash {
+			err = fmt.Errorf("copy differs")
+		}
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+// AnchorInfo says whether this person has an Anchor, its name, whether it is online, and
+// whether this device is it.
+func (n *Node) AnchorInfo(ctx context.Context) map[string]any {
+	out := map[string]any{"sol": n.sol != nil}
+	if n.sol == nil {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	me, err := n.sol.WhoAmI(ctx)
+	if err != nil {
+		out["error"] = "Sol isn't answering on this device."
+		return out
+	}
+	if me.Device.Anchor {
+		out["this_is_anchor"], out["name"] = true, me.Device.Name
+		return out
+	}
+	devices, err := n.sol.Devices(ctx)
+	if err != nil {
+		out["error"] = "Sol couldn't list your devices."
+		return out
+	}
+	for _, d := range devices {
+		if d.Anchor && d.ID != me.Device.ID {
+			out["name"], out["online"], out["id"] = d.Name, d.Online, d.ID
+			return out
+		}
+	}
+	out["none"] = true
+	return out
+}
+
+// OpenAnchor connects this computer to the Anchor's Ares through Sol and returns a page
+// on this computer that shows it, so the laptop plays the Anchor's library ("My Anchor").
+// back is this computer's own page, for "This device".
+func (n *Node) OpenAnchor(ctx context.Context, back string) (map[string]any, error) {
+	info := n.AnchorInfo(ctx)
+	switch {
+	case info["sol"] != true:
+		return nil, sol.Errorf("not_configured", "Playing from your Anchor needs Ares running in Sol on this computer.")
+	case info["this_is_anchor"] == true:
+		return nil, sol.Errorf("conflict", "This computer is your Anchor, so its music already lives here.")
+	case info["none"] == true:
+		return nil, sol.Errorf("not_found", "You don't have an Anchor yet. In Sol, make an always-on computer your Anchor.")
+	case info["error"] != nil:
+		return nil, sol.Errorf("unavailable", info["error"].(string))
+	case info["online"] != true:
+		return nil, sol.Errorf("unavailable", "Your Anchor, "+fmt.Sprint(info["name"])+", is offline. Turn it on, then try again.")
+	}
+	n.anchorMu.Lock()
+	defer n.anchorMu.Unlock()
+	if n.anchorClose != nil {
+		n.anchorClose()
+		n.anchorClose = nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	origin, closeFn, err := listener.ConnectBack(ctx, n.sol, info["id"].(string), back)
+	if err != nil {
+		return nil, sol.Errorf("unavailable", "Your Anchor, "+fmt.Sprint(info["name"])+", is on, but Ares isn't answering there. Install or update Ares on it.")
+	}
+	n.anchorClose = closeFn
+	return map[string]any{"url": origin, "name": info["name"]}, nil
 }

@@ -92,10 +92,15 @@ final class DriveSync {
         if (!localDir.isDirectory() && !localDir.mkdirs()) return 0;
         Uri remote = child(r, tree, child(r, tree, ares, ".ares", true), "devices", true);
         int copied = 0;
-        File own = new File(localDir, dev + ".jsonl");
-        if (own.isFile()) {
-            Uri target = child(r, tree, remote, own.getName(), false);
-            try (InputStream in = new FileInputStream(own); OutputStream out = r.openOutputStream(target, "wt")) {
+        // This phone's own files go up: its log of changes, its player (song, position, Up
+        // next) and its name. The other devices' come down. Logs only grow, so a log of the
+        // same size is unchanged; the small player and name files are always copied.
+        java.util.Set<String> own = new java.util.HashSet<>(java.util.Arrays.asList(dev + ".jsonl", dev + ".session.json", dev + ".device.json"));
+        for (String name : own) {
+            File f = new File(localDir, name);
+            if (!f.isFile()) continue;
+            Uri target = child(r, tree, remote, name, false);
+            try (InputStream in = new FileInputStream(f); OutputStream out = r.openOutputStream(target, "wt")) {
                 if (out == null) throw new IOException("cannot write");
                 byte[] buf = new byte[65536];
                 for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
@@ -104,10 +109,11 @@ final class DriveSync {
         }
         for (String[] kid : list(r, tree, remote)) {
             String name = kid[1];
-            if (!name.endsWith(".jsonl") || name.equals(own.getName()) || name.contains("/")) continue;
+            boolean log = name.endsWith(".jsonl"), small = name.endsWith(".session.json") || name.endsWith(".device.json");
+            if (!(log || small) || own.contains(name) || name.contains("/") || name.startsWith(".")) continue;
             File local = new File(localDir, name);
             long size = kid[3] == null ? -1 : Long.parseLong(kid[3]);
-            if (local.length() == size) continue;
+            if (log && local.length() == size) continue;
             File tmp = new File(localDir, "." + name + ".part");
             try (InputStream in = r.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, kid[0]));
                  OutputStream out = new java.io.FileOutputStream(tmp)) {

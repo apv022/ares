@@ -28,6 +28,21 @@ func AllowedPath(p string) bool {
 // Connect verifies the selected device speaks the listener protocol before
 // issuing a private, per-launch WebView URL. Never reuse another host's cookies.
 func Connect(ctx context.Context, api sol.API, host string) (string, func(), error) {
+	return ConnectBack(ctx, api, host, "")
+}
+
+// BackPath, on the bridge's origin, goes back to back (the desktop app's own page, for
+// "This device" in Settings while playing from the Anchor).
+const BackPath = "/__ares_back"
+
+// ConnectBack is Connect with a page to go back to. back must be a loopback http address.
+func ConnectBack(ctx context.Context, api sol.API, host, back string) (string, func(), error) {
+	if back != "" {
+		u, err := url.Parse(back)
+		if err != nil || u.Scheme != "http" || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") || u.User != nil {
+			return "", nil, fmt.Errorf("bad back address")
+		}
+	}
 	me, err := api.WhoAmI(ctx)
 	if err != nil {
 		return "", nil, err
@@ -76,6 +91,10 @@ func Connect(ctx context.Context, api sol.API, host string) (string, func(), err
 		ck, err := r.Cookie("ares_listener")
 		if err != nil || !match(ck.Value) {
 			http.Error(w, "Forbidden", 403)
+			return
+		}
+		if r.URL.Path == BackPath && back != "" {
+			http.Redirect(w, r, back, 303)
 			return
 		}
 		if !AllowedPath(r.URL.Path) {

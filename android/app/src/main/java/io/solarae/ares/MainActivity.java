@@ -32,8 +32,12 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("sol", MODE_PRIVATE);
-        if ("phone".equals(prefs.getString("mode", ""))) startPhone();
-        else start(prefs.getString("host", ""));
+        // Two places music can live: the Anchor (an always-on device of the person's Sol) or
+        // this phone. A phone an older Ares set to play from another device moves to the Anchor.
+        String mode = prefs.getString("mode", "");
+        if ("phone".equals(mode)) startPhone();
+        else if ("anchor".equals(mode) || prefs.contains("host")) start("anchor");
+        else choose(null);
     }
 
     private void start(String host) {
@@ -45,7 +49,8 @@ public final class MainActivity extends Activity {
         }
         TextView status = new TextView(this);
         status.setGravity(android.view.Gravity.CENTER);
-        status.setText("Checking Sol…");
+        status.setText("Connecting to your Anchor…");
+        status.setTextColor(0xffc9c9d0);
         mount(status);
         new Thread(() -> {
             String result = null;
@@ -57,9 +62,12 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (attempt != generation || isDestroyed() || isFinishing()) return;
                 if (reply != null && reply.startsWith("http://127.0.0.1:")) {
-                    prefs.edit().putString("host", host).apply();
-                    showAres(reply);
-                } else choose(reply, host);
+                    String name = Uri.decode(reply.contains("#anchor=") ? reply.substring(reply.indexOf("#anchor=") + 8) : "");
+                    boolean moved = prefs.contains("host");
+                    prefs.edit().putString("mode", "anchor").putString("anchor_name", name).remove("host").apply();
+                    showAres(reply.contains("#") ? reply.substring(0, reply.indexOf('#')) : reply);
+                    if (moved) Toast.makeText(this, "Ares now plays from your Anchor" + (name.isEmpty() ? "" : ", " + name) + ".", Toast.LENGTH_LONG).show();
+                } else anchorFailed(reply);
             });
         }, "ares-start").start();
     }
@@ -90,7 +98,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (attempt != generation || isDestroyed() || isFinishing()) return;
                 if (reply != null && reply.startsWith("http://127.0.0.1:")) {
-                    prefs.edit().putString("mode", "phone").apply();
+                    prefs.edit().putString("mode", "phone").remove("host").apply();
                     showAres(reply);
                     syncDrive();
                     askDriveOnce();
@@ -101,8 +109,7 @@ public final class MainActivity extends Activity {
                     }, "ares-check").start();
                 } else {
                     prefs.edit().remove("mode").apply();
-                    Toast.makeText(this, "Ares could not start on this phone.", Toast.LENGTH_LONG).show();
-                    choose(null, "");
+                    choose("Ares couldn't start on this phone. Try again, or play from your Anchor.");
                 }
             });
         }, "ares-phone").start();
@@ -149,7 +156,33 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void choose(String reply, String host) {
+    /** Why playing from the Anchor didn't start, in words, then the choice again. An older
+     *  Ares that played from a laptop moves to this phone when there's no Anchor. */
+    private void anchorFailed(String reply) {
+        String state = "", name = "";
+        if (reply != null) try {
+            org.json.JSONObject o = new org.json.JSONObject(new String(android.util.Base64.decode(reply, 0), java.nio.charset.StandardCharsets.UTF_8));
+            state = o.optString("state"); name = o.optString("name");
+        } catch (org.json.JSONException | IllegalArgumentException ignored) {}
+        boolean fromLaptop = prefs.contains("host");
+        if (fromLaptop && ("no_anchor".equals(state) || "this_is_anchor".equals(state))) {
+            prefs.edit().remove("host").apply();
+            Toast.makeText(this, "You have no Anchor in Sol yet, so Ares now plays on this phone. You can add an Anchor any time.", Toast.LENGTH_LONG).show();
+            startPhone();
+            return;
+        }
+        String who = name.isEmpty() ? "Your Anchor" : "Your Anchor, " + name + ",";
+        switch (state) {
+            case "no_anchor": choose("You don't have an Anchor yet. In Sol, open your devices and make an always-on computer your Anchor. Until then, play on this device."); break;
+            case "this_is_anchor": choose("This phone is your Anchor in Sol, so its music already lives here. Choose This device."); break;
+            case "anchor_offline": choose(who + " is offline. Turn it on, then tap My Anchor again. Music on this device still plays."); break;
+            case "anchor_unreachable": choose(who + " is on, but Ares isn't answering there. Install or update Ares on it, then try again."); break;
+            default: choose(prefs.contains("token") ? "Sol isn't answering. Open Sol to check it's running, then try again." : null);
+        }
+    }
+
+    /** "Where your music lives": the Anchor or this device, in plain words. */
+    private void choose(String problem) {
         LinearLayout column = new LinearLayout(this);
         column.setGravity(android.view.Gravity.CENTER_VERTICAL);
         column.setOrientation(LinearLayout.VERTICAL);
@@ -162,74 +195,112 @@ public final class MainActivity extends Activity {
         title.setTextSize(28);
         title.setTextColor(0xfffafafa);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        title.setText(reply == null ? "Listen with Ares" : "Choose your library");
-        title.setPadding(0,pad,0,pad/2);
+        title.setText("Where your music lives");
+        title.setPadding(0, pad, 0, pad/2);
         column.addView(title);
-        TextView note = new TextView(this);
-        note.setTextSize(16);
-        note.setTextColor(0xffc9c9d0);
-        note.setLineSpacing(0, 1.16f);
-        note.setText(reply == null ? "Pair this phone in Sol, then choose the computer running Ares. Your music stays on that computer." :
-            (host.isEmpty() ? "Select a paired computer running Ares. Your music stays on that host." :
-            "The selected host is unavailable. Check Sol and start Ares there, then retry or choose another device."));
-        note.setPadding(0,0,0,pad);
-        column.addView(note);
-        if (reply != null) try {
-            org.json.JSONArray list = new org.json.JSONArray(new String(android.util.Base64.decode(reply, 0), java.nio.charset.StandardCharsets.UTF_8));
-            for (int i = 0; i < list.length(); i++) {
-                org.json.JSONObject d = list.getJSONObject(i);
-                String id = d.getString("id");
-                Button b = new Button(this);
-                b.setText(d.getString("name")+" · "+id.substring(0,Math.min(8,id.length()))+(d.optBoolean("online") ? "" : " · Offline"));
-                b.setEnabled(d.optBoolean("online"));
-                b.setOnClickListener(v -> start(id));
-                column.addView(b);
-            }
-        } catch (org.json.JSONException | IllegalArgumentException ignored) {}
-        if (prefs.contains("token")) {
-            Button retry = new Button(this);
-            retry.setText(host.isEmpty() ? "Refresh devices" : "Retry");
-            retry.setOnClickListener(v -> start(host));
-            column.addView(retry);
+        if (problem != null) {
+            TextView note = new TextView(this);
+            note.setTextSize(16);
+            note.setTextColor(0xffffc8a8);
+            note.setLineSpacing(0, 1.16f);
+            note.setText(problem);
+            note.setPadding(0, 0, 0, pad/2);
+            column.addView(note);
         }
-        Button phone = new Button(this);
-        phone.setText("Use this phone");
-        phone.setAllCaps(false);
-        phone.setTextSize(16);
-        phone.setTextColor(0xff09090b);
-        phone.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        android.graphics.drawable.GradientDrawable phoneShape = new android.graphics.drawable.GradientDrawable();
-        phoneShape.setColor(0xff7deba4);
-        phoneShape.setCornerRadius(pad);
-        phone.setBackground(new android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x40000000), phoneShape, null));
-        phone.setMinimumHeight(pad * 2);
-        phone.setOnClickListener(v -> startPhone());
-        column.addView(phone);
-        TextView phoneNote = new TextView(this);
-        phoneNote.setTextSize(14);
-        phoneNote.setTextColor(0xffa1a1aa);
-        phoneNote.setText("Search, save and play on this phone with its own yt-dlp. No computer needed. Or connect to Ares on a computer:");
-        phoneNote.setPadding(0, pad/2, 0, pad/2);
-        column.addView(phoneNote);
-        Button connect = new Button(this);
-        connect.setText("Connect to Sol");
-        connect.setAllCaps(false);
-        connect.setTextSize(16);
-        connect.setTextColor(0xff09090b);
-        connect.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
-        shape.setColor(0xffafa0ff);
-        shape.setCornerRadius(pad);
-        connect.setBackground(new android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x40000000), shape, null));
-        connect.setMinimumHeight(pad * 2);
-        connect.setOnClickListener(v -> connect());
-        column.addView(connect);
+        final boolean phoneNow = "phone".equals(prefs.getString("mode", ""));
+        column.addView(option("My Anchor", "Music is stored on your Anchor. Listen from any device.", 0xffafa0ff, pad, v -> chooseAnchor(phoneNow)));
+        column.addView(option("This device", "Music is stored on this phone. No Sol needed.", 0xff7deba4, pad, v -> startPhone()));
+        TextView foot = new TextView(this);
+        foot.setTextSize(14);
+        foot.setTextColor(0xffa1a1aa);
+        foot.setLineSpacing(0, 1.16f);
+        foot.setText("Either way, likes, playlists, history and what you were playing stay the same on all your devices in Sol. You can change this any time in Settings.");
+        foot.setPadding(0, pad/2, 0, 0);
+        column.addView(foot);
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.setFillViewport(true);
         scroll.addView(column);
         mount(scroll);
+    }
+
+    /** One choice: a large card with its name and its one line, set apart from the next by
+     *  space and an outline. */
+    private android.view.View option(String name, String line, int color, int pad, android.view.View.OnClickListener tap) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad*2/3, pad*2/3, pad*2/3, pad*2/3);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xff17171c);
+        bg.setStroke(Math.max(1, pad/24), 0xff3a3a44);
+        bg.setCornerRadius(pad*2/3);
+        box.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x30ffffff), bg, null));
+        box.setClickable(true);
+        box.setFocusable(true);
+        box.setOnClickListener(tap);
+        box.setContentDescription(name + ". " + line);
+        TextView t = new TextView(this);
+        t.setTextSize(20);
+        t.setTextColor(color);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setText(name);
+        box.addView(t);
+        TextView l = new TextView(this);
+        l.setTextSize(16);
+        l.setTextColor(0xffd4d4d8);
+        l.setLineSpacing(0, 1.12f);
+        l.setText(line);
+        l.setPadding(0, pad/6, 0, 0);
+        box.addView(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = pad/2;
+        box.setLayoutParams(lp);
+        box.setMinimumHeight(pad*3);
+        return box;
+    }
+
+    /** Playing from the Anchor. The first time, Sol asks to allow Ares (said before the tap).
+     *  From "This device", the phone's songs, likes, playlists and history go to Sol Drive
+     *  first, so the Anchor has them; they also stay on this phone. */
+    private void chooseAnchor(boolean fromPhone) {
+        if (!prefs.contains("token")) { connect(); return; }
+        if (!fromPhone || !hasMusic()) { start("anchor"); return; }
+        if (prefs.getString("drive", "").isEmpty()) {
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("Bring this phone's music?")
+                .setMessage("Your songs, likes, playlists and history move to your Anchor through Sol Drive. Choose Sol Drive first; on the next screen tap \"Use this folder\", then \"Allow\". Nothing is deleted from this phone.")
+                .setPositiveButton("Choose Sol Drive", (d, w) -> { pendingAnchor = true; chooseDrive(); })
+                .setNegativeButton("Switch without them", (d, w) -> start("anchor"))
+                .show();
+            return;
+        }
+        sendThenAnchor();
+    }
+
+    private boolean pendingAnchor;
+
+    private boolean hasMusic() {
+        String[] kids = library().list();
+        return kids != null && kids.length > 0;
+    }
+
+    /** Copies the phone's library and changes to Sol Drive, then plays from the Anchor. */
+    private void sendThenAnchor() {
+        TextView status = new TextView(this);
+        status.setGravity(android.view.Gravity.CENTER);
+        status.setTextColor(0xffc9c9d0);
+        status.setText("Sending this phone's songs, likes and history to Sol Drive…");
+        if (view != null) { PlaybackService.end(); view.destroy(); view = null; }
+        mount(status);
+        final java.io.File lib = library();
+        new Thread(() -> {
+            int sent = DriveSync.run(getApplicationContext(), lib);
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                if (sent < 0) { choose("Sol Drive couldn't be reached, so nothing was sent. Your music is still on this phone."); return; }
+                Toast.makeText(this, "Sent to Sol Drive. Your Anchor adds them as Sol copies them over.", Toast.LENGTH_LONG).show();
+                start("anchor");
+            });
+        }, "ares-move").start();
     }
 
     private void showAres(String url) {
@@ -268,7 +339,18 @@ public final class MainActivity extends Activity {
 
     /** Called by app.js on a WebView binder thread. */
     private final class MediaBridge {
-        @JavascriptInterface public void chooseHost() { runOnUiThread(() -> { prefs.edit().remove("mode").apply(); start(""); }); }
+        /** Settings' "Where your music lives": opens the choice. */
+        @JavascriptInterface public void chooseHost() { runOnUiThread(() -> { if (view != null) { PlaybackService.end(); view.destroy(); view = null; } choose(null); }); }
+        /** Settings' two choices, straight from the page. */
+        @JavascriptInterface public void useAnchor() { runOnUiThread(() -> chooseAnchor("phone".equals(prefs.getString("mode", "")))); }
+        @JavascriptInterface public void useDevice() { runOnUiThread(MainActivity.this::startPhone); }
+        /** Where music lives now: {"mode":"anchor"|"phone","name":...}. */
+        @JavascriptInterface public String musicHome() {
+            try {
+                return new org.json.JSONObject().put("mode", "phone".equals(prefs.getString("mode", "")) ? "phone" : "anchor")
+                    .put("name", prefs.getString("anchor_name", "")).toString();
+            } catch (org.json.JSONException e) { return "{}"; }
+        }
         /** Phone-only mode: the page offers the Sol folder setting and asks for a copy after saves. */
         @JavascriptInterface public boolean phoneMode() { return "phone".equals(prefs.getString("mode", "")); }
         @JavascriptInterface public void chooseDriveFolder() { runOnUiThread(MainActivity.this::chooseDrive); }
@@ -313,15 +395,15 @@ public final class MainActivity extends Activity {
 
     private void connect() {
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Connect Ares to Sol?")
-            .setMessage("Allow Ares to list your paired devices and stream music from the host you choose.")
+            .setTitle("Play from your Anchor?")
+            .setMessage("Sol will ask you to allow Ares. Tap Allow there, and Ares connects to your Anchor.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Continue", (dialog, which) -> {
                 Intent intent = new Intent("app.sol.action.CONNECT")
                     .setPackage("app.sol")
                     .putExtra("app_id", "ares-mobile")
                     .putExtra("name", "Ares")
-                    .putExtra("description", "Stream audio from your selected Ares host.")
+                    .putExtra("description", "Play the music stored on your Anchor.")
                     .putExtra("scopes", new String[]{"people", "dial"});
                 try {
                     startActivityForResult(intent, CONNECT);
@@ -355,6 +437,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             prefs.edit().putString("drive", tree.toString()).remove("drive_done").apply();
+            if (pendingAnchor) { pendingAnchor = false; sendThenAnchor(); return; }
             syncDrive();
             if (view != null) view.evaluateJavascript("window.aresDriveChanged && window.aresDriveChanged()", null);
             return;
@@ -364,7 +447,7 @@ public final class MainActivity extends Activity {
             String api = data.getStringExtra("api");
             if (token != null && api != null && "ares-mobile".equals(data.getStringExtra("app_id"))) {
                 getSharedPreferences("sol", MODE_PRIVATE).edit().putString("token", token).putString("api", api).apply();
-                start(prefs.getString("host",""));
+                chooseAnchor("phone".equals(prefs.getString("mode", "")));
             }
         }
     }

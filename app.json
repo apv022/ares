@@ -543,6 +543,35 @@
       "effect": "read"
     },
     {
+      "name": "ares.sync_status",
+      "description": "Say whether this device shares its library, likes, playlists, history and player with your other devices through Sol Drive, and when each device last changed something.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.library_share",
+      "description": "Move this device's library into Sol Drive's Ares folder so your other devices share it. Every song is copied and checked first; nothing is deleted.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.anchor_open",
+      "description": "Play your Anchor's library on this computer: connect to the Anchor's Ares through Sol and get a page here that shows it.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "back": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
       "name": "ares.anchor_check",
       "description": "Ask your Anchor's Ares how many of this device's library songs it holds.",
       "input": {

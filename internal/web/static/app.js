@@ -8,10 +8,8 @@
   async function api(path, opts = {}) {
     const headers = Object.assign({ 'X-Ares': '1' }, opts.headers || {});
     const res = await fetch(path, Object.assign({ credentials: 'same-origin' }, opts, { headers }));
-    if (res.status === 503 && window.AresNative) {
-      $('choose-host').hidden = false;
-      if (!$('settings').open) $('settings').showModal();
-      throw new Error('Host offline. Retry or choose another host in Settings.');
+    if (res.status === 503 && (window.AresNative || state?.listener)) {
+      throw new Error('Your Anchor isn’t answering. Check it’s on, or choose This device in Settings.');
     }
     const text = await res.text();
     let body = null;
@@ -2991,6 +2989,87 @@
   for (const id of ['open-guide', 's-guide']) $(id).addEventListener('click', () => $('guide').showModal());
 
   // Settings.
+  // Settings' "Where your music lives": the Anchor or this device, and the devices that
+  // share likes, playlists, history and the player.
+  const ago = (t) => {
+    const s = Math.max(0, (Date.now() - Date.parse(t)) / 1000);
+    if (s < 90) return 'just now';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400 * 2) return Math.round(s / 3600) + ' h ago';
+    return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  };
+  let homeInfo = null;
+  async function renderMusicHome(phoneMode) {
+    const native = !!(window.AresNative && typeof window.AresNative.chooseHost === 'function');
+    const onAnchor = !!state.listener;
+    let anchorName = state.about?.where || '';
+    if (native && typeof window.AresNative.musicHome === 'function') {
+      try { const h = JSON.parse(window.AresNative.musicHome()); if (h.name) anchorName = h.name; } catch (_) {}
+    }
+    $('s-home-device-line').textContent = native ? 'Music is stored on this phone. No Sol needed.' : 'Music is stored on this computer.';
+    $('s-home-anchor').setAttribute('aria-pressed', String(onAnchor));
+    $('s-home-device').setAttribute('aria-pressed', String(!onAnchor));
+    $('s-home-anchor-state').textContent = onAnchor ? 'Playing from ' + (anchorName || 'your Anchor') : '';
+    $('s-home-device-state').textContent = onAnchor ? '' : 'In use';
+    const note = $('s-home-note'); note.hidden = true;
+    $('s-home-anchor').disabled = false;
+    const list = $('s-sync'); list.replaceChildren();
+    $('s-share-lib').hidden = true;
+    let st = null;
+    try { st = await act('ares.sync_status'); } catch (e) { $('s-sync-note').textContent = 'Couldn’t check: ' + e.message; return; }
+    homeInfo = st;
+    const a = st.anchor || {};
+    if (!onAnchor && !native) {
+      // On a computer: its own library, or the Anchor's through Sol.
+      if (a.this_is_anchor) { $('s-home-anchor').disabled = true; $('s-home-anchor-state').textContent = 'This computer is your Anchor'; }
+      else if (a.none || !a.sol) { $('s-home-anchor').disabled = true; note.hidden = false; note.textContent = a.sol ? 'You don’t have an Anchor yet. In Sol, make an always-on computer your Anchor, then come back here.' : 'Start Ares from Sol to play from your Anchor.'; }
+      else if (a.name) $('s-home-anchor-state').textContent = a.name + (a.online ? '' : ' · offline');
+    }
+    if (onAnchor) {
+      $('s-sync-note').textContent = st.shared ? 'Your Anchor shares its library with these devices through Sol Drive.' : 'Your Anchor’s library isn’t in Sol Drive yet, so other devices keep their own.';
+    } else if (phoneMode && !window.AresNative.driveFolder()) {
+      $('s-sync-note').textContent = 'Not shared yet. Choose Sol’s folder above, and your other devices get this phone’s songs, likes, playlists and history.';
+    } else if (!st.shared) {
+      $('s-sync-note').textContent = st.reason || 'This device keeps its library to itself.';
+      if (st.fix_folder) { $('s-share-lib').hidden = false; }
+    } else {
+      $('s-sync-note').textContent = 'Likes, playlists, history and what you were playing are shared through ' + (st.folder || 'Sol Drive') + '.' + (st.last_sync ? ' Checked ' + ago(st.last_sync) + '.' : '');
+    }
+    for (const d of st.devices || []) {
+      const row = el('div', 'dev');
+      const left = el('div', 'd1', d.name + (d.this ? ' (this device)' : ''));
+      const right = el('div', 'd2', d.last_change ? 'Changed ' + ago(d.last_change) : d.seen ? 'Seen ' + ago(d.seen) : 'Nothing yet');
+      if (d.version && state.about?.version && d.version !== state.about.version) {
+        right.append(el('div', 'old', 'Ares ' + d.version + (vnewer(state.about.version, d.version) ? ': update it' : '')));
+      }
+      row.append(left, right); list.append(row);
+    }
+  }
+  const vnewer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+  $('s-home-device').addEventListener('click', () => {
+    if (window.AresNative?.chooseHost) { if (state.listener) (window.AresNative.useDevice || window.AresNative.chooseHost).call(window.AresNative); return; }
+    if (state.listener) { localStorage.setItem('ares-home', 'device'); location.href = '/__ares_back'; }
+  });
+  $('s-home-anchor').addEventListener('click', guard(async () => {
+    if (window.AresNative?.chooseHost) { if (!state.listener) (window.AresNative.useAnchor || window.AresNative.chooseHost).call(window.AresNative); return; }
+    if (state.listener) return;
+    await openAnchor(true);
+  }));
+  async function openAnchor(asked) {
+    const back = location.origin + '/?home=device';
+    const r = await act('ares.anchor_open', { back });
+    localStorage.setItem('ares-home', 'anchor');
+    if (asked) toast('Opening ' + (r.name || 'your Anchor') + '…');
+    location.href = r.url;
+  }
+  $('s-share-lib').addEventListener('click', guard(async () => {
+    const n = (folderInfo && (folderInfo.kept + folderInfo.imported)) || 0;
+    if (!confirm('Copy ' + n + (n === 1 ? ' song' : ' songs') + ' into ' + (homeInfo?.fix_folder || 'Sol Drive') + ' and use it from now on? Every song is checked after copying. Nothing is deleted.')) return;
+    toast('Copying your library into Sol Drive…');
+    await act('ares.library_share');
+    toast('Your library is now shared through Sol Drive');
+    loadSettings();
+  }));
   async function loadSettings() {
     state = await api('/api/state');
     const c = state.config;
@@ -2998,11 +3077,11 @@
     const about = state.about || {};
     $('s-about').textContent = about.version ? 'Ares ' + about.version + ', running on ' + (about.where || 'this computer') + '.' : '';
     const phoneMode = !!(window.AresNative && typeof window.AresNative.phoneMode === 'function' && window.AresNative.phoneMode());
-    $('choose-host').hidden = !(state.listener || phoneMode) || !window.AresNative;
-    $('choose-host').textContent = phoneMode ? 'Use Ares on a computer instead' : 'Choose another Sol host';
+    $('choose-host').hidden = true;
     $('phone-drive').hidden = !phoneMode;
     $('s-anchor').hidden = !state.in_sol || phoneMode || !!state.listener;
     if (phoneMode) $('phone-drive-name').textContent = window.AresNative.driveFolder() || 'No folder chosen';
+    renderMusicHome(phoneMode);
     if (state.listener) {
       $('studio')?.remove();
       for (const b of document.querySelectorAll('[data-tab="studio"]')) b.remove();
@@ -3114,6 +3193,10 @@
 
   // Start: settings, Library, then the saved session (paused, never autoplaying).
   const trackKey = tkey;
+  // A computer set to "My Anchor" opens the Anchor's Ares; "This device" there comes back
+  // here with ?home=device.
+  const homeParam = new URLSearchParams(location.search).get('home');
+  if (homeParam === 'device') { localStorage.setItem('ares-home', 'device'); history.replaceState(null, '', location.pathname + location.hash); }
   const startHash = (() => {
     const tab = decodeURIComponent(location.hash.slice(1));
     if (tab.startsWith('artist/') || tab.startsWith('idx-artist/') || tab.startsWith('idx-album/') || tab.startsWith('yt-artist/') || tab.startsWith('yt-album/')) return location.hash;
@@ -3122,6 +3205,9 @@
   history.replaceState({ depth: 0 }, '', startHash);
   guard(async () => {
     await loadSettings();
+    if (!state.listener && !window.AresNative && state.in_sol && localStorage.getItem('ares-home') === 'anchor') {
+      try { await openAnchor(false); return; } catch (e) { toast('Your Anchor isn’t available, so this computer’s own library is showing. ' + e.message, true); }
+    }
     await loadLibraryData();
     try { await restoreSession(); } catch (e) { toast(e.message, true); }
     renderPlaying(); renderControls(); renderSleep();

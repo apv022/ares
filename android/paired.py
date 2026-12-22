@@ -34,11 +34,48 @@ def wait(label, probe, seconds=60):
     raise RuntimeError(label)
 
 
+def make_anchor(sol):
+    """Marks the host as the person's Anchor, as they would in Sol: Ares plays from it."""
+    base = Path(SOL_DATA[0])
+    api = (base / "api.url").read_text().strip()
+    token = (base / "admin.token").read_text().strip()
+
+    def call(method, path, body=None):
+        if api.startswith("unix://"):
+            import socket
+
+            class UnixConnection(http.client.HTTPConnection):
+                def connect(self):
+                    self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    self.sock.connect(api[len("unix://"):])
+            conn = UnixConnection("sol", timeout=30)
+        else:
+            host = api[len("http://"):]
+            conn = http.client.HTTPConnection(host, timeout=30)
+        conn.request(method, path, json.dumps(body) if body is not None else None,
+                     {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        res = conn.getresponse()
+        raw = res.read()
+        if res.status != 200:
+            raise RuntimeError("Sol admin %s %s: %s" % (method, path, res.status))
+        return json.loads(raw or b"null")
+
+    devices = call("GET", "/admin/v1/devices")
+    devices = devices.get("devices", devices) if isinstance(devices, dict) else devices
+    me = next(d for d in devices if d.get("this"))
+    call("PATCH", "/admin/v1/devices/" + me["id"], {"anchor": True})
+    print("Host is the Anchor", flush=True)
+
+
+SOL_DATA = []
+
+
 def seed(sol):
     def action(name, **args):
         return json.loads(sol("do", "ares." + name, "--args", json.dumps(args), "--json"))
 
     wait("Sol host", lambda: sol("status", "--json"))
+    make_anchor(sol)
     sol("app", "install", work / "host-app")
     wait("managed Ares", lambda: action("status"))
     action("set", mode="creator")
@@ -70,6 +107,7 @@ def seed(sol):
 def main(tmp):
     env = dict(os.environ, HOME=tmp, SOL_NOTIFY="off")
     suffix = ["--dir", tmp + "/data"]
+    SOL_DATA.append(tmp + "/data")
 
     def sol(*args):
         return sp.check_output([work / "sol", *args, *suffix], env=env, timeout=45,
@@ -183,8 +221,9 @@ def device(sol, drive):
         print(command, shell(*command.split()))
     activity = "io.solarae.ares/.MainActivity"
     shell("am", "start", "-W", "-n", activity)
-    control("Pair this phone in Sol.*", False)
-    control("Connect to Sol", False)
+    control("Where your music lives", False)
+    control("My Anchor.*", False)
+    control("This device.*", False)
     capture("clean")
     adb("reverse", "tcp:18951", "tcp:18951")
     adb("install", str(work / "mobile/build/sol.apk"))
@@ -207,7 +246,7 @@ def device(sol, drive):
         raise RuntimeError("Sol Mobile join failed") from None
     time.sleep(5)
     shell("am", "start", "-W", "-n", activity)
-    for label in ("Connect to Sol", "Continue", "Allow", "Anchor · .*"):
+    for label in ("My Anchor.*", "Continue", "Allow"):
         control(label)
     control("Open player", False)
     capture("paired")

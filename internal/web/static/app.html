@@ -319,12 +319,24 @@
   <form method="dialog" class="sheet-head"><h2>Settings</h2><button class="plain">Done</button></form>
   <div class="sheet-body">
     <p class="hint" id="s-about"></p>
-    <div id="phone-drive" class="phone-drive" hidden>
-      <h3>Where your music is saved</h3>
-      <p class="hint">Songs you play are saved on this phone and copied into this folder. Pick Sol's folder, and Sol keeps the same songs, likes and playlists on your other devices.</p>
-      <p><strong id="phone-drive-name">No folder chosen</strong></p>
-      <button id="phone-drive-pick" class="tinted" type="button">Choose folder</button>
-    </div>
+    <section class="s-group" id="s-home" aria-labelledby="s-home-title">
+      <h3 id="s-home-title">Where your music lives</h3>
+      <div class="choices" role="group" aria-labelledby="s-home-title">
+        <button type="button" class="choice" id="s-home-anchor" aria-pressed="false"><span class="c1">My Anchor</span><span class="c2">Music is stored on your Anchor. Listen from any device.</span><span class="c3" id="s-home-anchor-state"></span></button>
+        <button type="button" class="choice" id="s-home-device" aria-pressed="false"><span class="c1">This device</span><span class="c2" id="s-home-device-line">Music is stored on this phone. No Sol needed.</span><span class="c3" id="s-home-device-state"></span></button>
+      </div>
+      <p class="hint" id="s-home-note" hidden></p>
+      <div id="phone-drive" class="phone-drive" hidden>
+        <h4>Sol Drive folder</h4>
+        <p class="hint">This phone copies its songs, likes, playlists and history here, so your other devices get them. Pick Sol's folder.</p>
+        <p><strong id="phone-drive-name">No folder chosen</strong></p>
+        <button id="phone-drive-pick" class="tinted" type="button">Choose folder</button>
+      </div>
+      <h4>Your devices</h4>
+      <p class="hint" id="s-sync-note">Checking…</p>
+      <div class="sync-list" id="s-sync"></div>
+      <button id="s-share-lib" class="tinted" type="button" hidden>Share this library through Sol Drive</button>
+    </section>
     <h3>Playback</h3>
     <label class="switch"><input type="checkbox" role="switch" id="s-autoplay"> Keep playing when Up next ends</label>
     <p class="hint">Ares adds songs like the last one, the way YouTube Music's radio does.</p>
@@ -350,7 +362,7 @@
       <p class="hint" id="s-anchor-text">Ares can check how many of the songs saved here your Anchor also holds. Songs that aren't on this device play from your other devices.</p>
       <button id="s-anchor-check" class="plain" type="button">Check my Anchor</button>
     </div>
-    <button id="choose-host" class="tinted" hidden>Choose another Sol host</button>
+    <button id="choose-host" class="tinted" hidden>Where your music lives</button>
     <details id="s-advanced"><summary>Advanced</summary>
     <p class="hint">Most people never need these.</p>
     <button id="s-dl-report" class="plain" type="button">Latest download details</button>

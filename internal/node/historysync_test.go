@@ -3,11 +3,14 @@ package node
 import (
 	"context"
 	"io"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/apv022/ares/internal/browsertest"
 )
 
 // sol3 is a laptop, a phone ("This device", its own copy of the folder) and an Anchor.
@@ -341,4 +344,54 @@ func TestListeningWaitsForSlowSongs(t *testing.T) {
 	if !strings.Contains(s.laptop.SyncStatus(ctx)["folder"].(string), "Sol Drive") {
 		t.Fatal("status doesn't name the shared folder")
 	}
+}
+
+// Settings on a computer whose library Sol Drive shares: "Where your music lives" first,
+// with This device in use, and every device with its last change.
+func TestWhereYourMusicLivesInBrowser(t *testing.T) {
+	exe := browsertest.Executable()
+	if exe == "" || testing.Short() {
+		t.Skip("set ARES_CHROMIUM")
+	}
+	s := newSol3(t)
+	bell := s.upload(s.phone, "vbr.mp3", "Harbor Bell.mp3")
+	if _, err := s.phone.AddHistory(QueueRef{Artist: s.phone.ArtistID(), Track: bell.ID, Draft: bell.Hash}, false); err != nil {
+		t.Fatal(err)
+	}
+	s.everywhere()
+	s.everywhere()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	srv := httptest.NewServer(s.laptop.PrivateHandler(PrivateOptions{Token: "test"}))
+	defer srv.Close()
+	b, err := browsertest.Launch(ctx, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	p, err := b.NewPage(ctx, 390, 844, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.Go(ctx, srv.URL+"/login?token=test"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(q string) {
+		t.Helper()
+		if err := p.WaitFor(ctx, q, 10*time.Second); err != nil {
+			var dump string
+			_ = p.Eval(ctx, `document.querySelector('#s-home')?.innerText`, &dump)
+			t.Fatal(err, dump, p.Errors)
+		}
+	}
+	check(`document.querySelectorAll('#s-sync .dev').length > 0`)
+	if err := p.Eval(ctx, `document.getElementById('settings').showModal()`, nil); err != nil {
+		t.Fatal(err)
+	}
+	check(`document.querySelector('#s-home') === document.querySelector('#settings .sheet-body > section')`)
+	check(`document.querySelector('#s-home-device').getAttribute('aria-pressed')==='true' && document.querySelector('#s-home-device-line').textContent.includes('this computer')`)
+	check(`document.querySelectorAll('#s-sync .dev').length===3 && document.querySelector('#s-sync .dev .d1').textContent==='Laptop (this device)' && [...document.querySelectorAll('#s-sync .d2')].every(x=>/Changed|Seen/.test(x.textContent)) && [...document.querySelectorAll('#s-sync .d1')].map(x=>x.textContent).join()==='Laptop (this device),Anchor,Pixel'`)
+	check(`/shared through/.test(document.querySelector('#s-sync-note').textContent)`)
+	// Without Sol on this computer there is no Anchor to play from, and Settings says so.
+	check(`document.querySelector('#s-home-anchor').disabled && !document.querySelector('#s-home-note').hidden`)
 }

@@ -80,7 +80,7 @@ def main():
     shell("pm", "clear", "io.solarae.ares")
     adb("logcat", "-c")
     shell("am", "start", "-n", "io.solarae.ares/.MainActivity")
-    tap("Use this phone")
+    tap("This device.*")
 
     def version():
         log = adb("logcat", "-d", "-s", "Ares:I")

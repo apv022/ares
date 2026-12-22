@@ -387,6 +387,30 @@ var Actions = []Action{
 			}
 			return n.HasSongs(ctx, in.Hashes)
 		}),
+	act("ares.sync_status", "Say whether this device shares its library, likes, playlists, history and player with your other devices through Sol Drive, and when each device last changed something.", sol.EffectRead,
+		obj(nil, map[string]*sol.Schema{}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			out := n.SyncStatus(ctx)
+			out["anchor"] = n.AnchorInfo(ctx)
+			return out, nil
+		}),
+	act("ares.library_share", "Move this device's library into Sol Drive's Ares folder so your other devices share it. Every song is copied and checked first; nothing is deleted.", sol.EffectWrite,
+		obj(nil, map[string]*sol.Schema{}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only you can move the library.")
+			}
+			return n.ShareLibrary(ctx)
+		}),
+	act("ares.anchor_open", "Play your Anchor's library on this computer: connect to the Anchor's Ares through Sol and get a page here that shows it.", sol.EffectWrite,
+		obj(nil, map[string]*sol.Schema{"back": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Back string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only you can open your Anchor.")
+			}
+			return n.OpenAnchor(ctx, in.Back)
+		}),
 	act("ares.anchor_check", "Ask your Anchor's Ares how many of this device's library songs it holds.", sol.EffectRead,
 		obj(nil, map[string]*sol.Schema{}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			return n.AnchorCheck(ctx)

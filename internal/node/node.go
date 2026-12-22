@@ -90,6 +90,9 @@ type Node struct {
 	syncOnce sync.Once
 	// ytmURL replaces YouTube Music's API address (tests point it at a fake or nowhere).
 	ytmURL string
+	// anchorClose ends this computer's bridge to the Anchor's Ares (OpenAnchor).
+	anchorMu    sync.Mutex
+	anchorClose func()
 	// thumbFake stands in for fetching YouTube pictures in tests (no network there).
 	thumbFake func(raw string) ([]byte, error)
 	sync      *librarySync

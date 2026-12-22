@@ -51,23 +51,31 @@ func aresStart(device, apiURL, appToken *C.char) *C.char {
 	if err != nil {
 		return nil
 	}
-	choices := []sol.Device{}
+	// Ares plays from the Anchor (an always-on device the person picked in Sol) or on this
+	// phone. A phone set to play from another device by an older Ares moves to the Anchor.
+	_ = host
+	reply := func(v map[string]any) *C.char {
+		b, _ := json.Marshal(v) // JNI expects modified UTF-8: device names travel base64-encoded
+		return C.CString(base64.StdEncoding.EncodeToString(b))
+	}
 	for _, d := range devices {
-		if d.ID == me.Device.ID {
+		if d.ID == me.Device.ID || !d.Anchor {
 			continue
 		}
-		choices = append(choices, d)
-		if d.ID == host && d.Online {
-			origin, closeHost, err := listener.Connect(ctx, api, host)
-			if err == nil {
-				stop = closeHost
-				return C.CString(origin)
-			}
+		if !d.Online {
+			return reply(map[string]any{"state": "anchor_offline", "name": d.Name})
 		}
+		origin, closeHost, err := listener.Connect(ctx, api, d.ID)
+		if err != nil {
+			return reply(map[string]any{"state": "anchor_unreachable", "name": d.Name})
+		}
+		stop = closeHost
+		return C.CString(origin + "#anchor=" + url.QueryEscape(d.Name))
 	}
-	// JNI expects modified UTF-8. Encode device names losslessly.
-	b, _ := json.Marshal(choices)
-	return C.CString(base64.StdEncoding.EncodeToString(b))
+	if me.Device.Anchor {
+		return reply(map[string]any{"state": "this_is_anchor"})
+	}
+	return reply(map[string]any{"state": "no_anchor"})
 }
 
 var local *phone.Running
