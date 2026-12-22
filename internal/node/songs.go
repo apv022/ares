@@ -18,8 +18,12 @@ import (
 )
 
 // One foreground user operation. No persisted query, public record or background sync.
+// The embedded mutex serialises downloads. Searches take their own lock, so a song
+// can be saved while the next search runs; om guards offered.
 type songSession struct {
 	sync.Mutex
+	search  sync.Mutex
+	om      sync.Mutex
 	offered map[string]time.Time
 }
 
@@ -62,11 +66,9 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 	if q == "" || record.ValidateText("query", q, 1, maxQueryLen, false) != nil {
 		return nil, sol.Errorf("bad_request", "Enter a song or artist.")
 	}
-	if !n.songs.TryLock() {
-		return nil, sol.Errorf("busy", "Another song request is running.")
-	}
-	defer n.songs.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	n.songs.search.Lock()
+	defer n.songs.search.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	dir, err := os.MkdirTemp(n.dir, ".songs-")
 	if err != nil {
@@ -84,6 +86,8 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 		return nil, sol.Errorf("source_failed", "No valid Songs response.")
 	}
 	now := n.now()
+	n.songs.om.Lock()
+	defer n.songs.om.Unlock()
 	for id, expires := range n.songs.offered {
 		if !now.Before(expires) {
 			delete(n.songs.offered, id)
@@ -117,7 +121,10 @@ func (n *Node) saveSong(ctx context.Context, id string) (map[string]string, erro
 		return nil, sol.Errorf("busy", "Another song request is running.")
 	}
 	defer n.songs.Unlock()
-	if !n.now().Before(n.songs.offered[id]) {
+	n.songs.om.Lock()
+	offered := n.songs.offered[id]
+	n.songs.om.Unlock()
+	if !n.now().Before(offered) {
 		return nil, sol.Errorf("forbidden", "Search again before saving a song.")
 	}
 	source := "youtube:" + id

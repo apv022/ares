@@ -254,3 +254,17 @@ var testCoverJPEG = func() []byte {
 	_ = jpeg.Encode(&b, img, nil)
 	return b.Bytes()
 }()
+
+func TestMusicBrainzArtistQueryFindsPartsAndTypos(t *testing.T) {
+	for q, want := range map[string]string{
+		"xxx":          `"xxx"^4 OR (xxx*)^2 OR (xxx)`,
+		"XXXTentacon":  `"xxxtentacon"^4 OR (xxxtentacon*)^2 OR (xxxtentacon~)`,
+		"daft  punk!":  `"daft punk"^4 OR (daft* AND punk*)^2 OR (daft~ AND punk~)`,
+		"Sigur Rós":    `"sigur rós"^4 OR (sigur* AND rós*)^2 OR (sigur~ AND rós)`,
+		`AC/DC "live"`: `"acdc live"^4 OR (acdc* AND live*)^2 OR (acdc~ AND live~)`,
+	} {
+		if got := mbArtistQuery(q); got != want {
+			t.Errorf("%q: %s, want %s", q, got, want)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/apv022/ares/internal/netx"
 	"github.com/apv022/ares/internal/store"
@@ -166,24 +168,45 @@ func (n *Node) mbGet(ctx context.Context, path string, q url.Values, out any) er
 	if base == "" {
 		base = mbDefaultBase
 	}
-	m.gate.Lock()
-	if wait := time.Until(m.last.Add(1100 * time.Millisecond)); wait > 0 && m.base == "" {
-		select {
-		case <-time.After(wait):
-		case <-ctx.Done():
-			m.gate.Unlock()
-			return ctx.Err()
-		}
-	}
-	m.last = time.Now()
-	m.gate.Unlock()
 	q.Set("fmt", "json")
 	u := base + path + "?" + q.Encode()
 	policy := netx.Policy{AllowClearnet: true, AllowLocal: m.base != "" || n.Config().AllowLocal}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	body, err := policy.GetUA(ctx, policy.Client(20*time.Second), u, 4<<20, "Ares/1 ( https://github.com/apv022/ares )")
+	var body []byte
+	var err error
+	// MusicBrainz answers 503 when requests come too fast, and phones drop requests
+	// now and then; try three times, spaced by the shared one-a-second gate.
+	for attempt := 0; attempt < 3; attempt++ {
+		gap := 1100 * time.Millisecond
+		if attempt > 0 {
+			gap = time.Duration(attempt) * 2 * time.Second
+		}
+		m.gate.Lock()
+		if wait := time.Until(m.last.Add(gap)); wait > 0 && (m.base == "" || attempt > 0) {
+			if m.base != "" {
+				wait = 10 * time.Millisecond
+			}
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				m.gate.Unlock()
+				return sol.Errorf("unavailable", "The music index (MusicBrainz) is not answering. Saved results still work.")
+			}
+		}
+		m.last = time.Now()
+		m.gate.Unlock()
+		rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		body, err = policy.GetUA(rctx, policy.Client(15*time.Second), u, 4<<20, "Ares/1 ( https://github.com/apv022/ares )")
+		cancel()
+		var se *netx.StatusError
+		if err == nil || ctx.Err() != nil || errors.As(err, &se) && se.Code != 503 && se.Code != 502 && se.Code != 504 {
+			break
+		}
+	}
 	if err != nil {
+		var se *netx.StatusError
+		if errors.As(err, &se) && se.Code == 503 {
+			return sol.Errorf("unavailable", "The music index (MusicBrainz) is busy right now. Saved results still work.")
+		}
 		return sol.Errorf("unavailable", "The music index (MusicBrainz) is not answering. Saved results still work.")
 	}
 	if json.Unmarshal(body, out) != nil {
@@ -367,6 +390,42 @@ type IndexResults struct {
 
 // SearchIndex matches the query against the saved index, and with live set also asks
 // MusicBrainz and saves what it returns. Results are fuzzy: spelling need not be exact.
+// mbArtistQuery turns what someone typed into a MusicBrainz search that also finds a name
+// from its start ("xxx" for XXXTentacion) or with a typo ("xxxtentacon"): the exact
+// phrase ranks first, then every word as a prefix, then every word with a fuzzy match.
+func mbArtistQuery(q string) string {
+	var words []string
+	for _, w := range strings.Fields(q) {
+		w = strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return unicode.ToLower(r)
+			}
+			return -1
+		}, w)
+		if w != "" {
+			words = append(words, w)
+		}
+	}
+	if len(words) == 0 {
+		return `"` + strings.ReplaceAll(q, `"`, ``) + `"`
+	}
+	if len(words) > 6 {
+		words = words[:6]
+	}
+	part := func(suffix string) string {
+		ws := make([]string, len(words))
+		for i, w := range words {
+			ws[i] = w + suffix
+			if suffix == "~" && len([]rune(w)) < 4 {
+				ws[i] = w // a fuzzy match on a short word matches almost anything
+			}
+		}
+		return "(" + strings.Join(ws, " AND ") + ")"
+	}
+	phrase := `"` + strings.Join(words, " ") + `"^4`
+	return phrase + " OR " + part("*") + "^2 OR " + part("~")
+}
+
 func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResults, error) {
 	q = strings.TrimSpace(q)
 	if q == "" || len([]rune(q)) > maxQueryLen {
@@ -381,7 +440,7 @@ func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResu
 		var arts struct {
 			Artists []mbArtist `json:"artists"`
 		}
-		errA := n.mbGet(ctx, "/ws/2/artist", url.Values{"query": {q}, "limit": {"6"}, "dismax": {"true"}}, &arts)
+		errA := n.mbGet(ctx, "/ws/2/artist", url.Values{"query": {mbArtistQuery(q)}, "limit": {"8"}}, &arts)
 		errR := n.mbGet(ctx, "/ws/2/recording", url.Values{"query": {q}, "limit": {"40"}, "dismax": {"true"}}, &recs)
 		if errA != nil && errR != nil {
 			res.Error = errR.Error()
@@ -515,8 +574,9 @@ func (n *Node) IndexArtist(ctx context.Context, id string) (*IndexArtistPage, er
 			Groups []mbReleaseGroupRef `json:"release-groups"`
 		}
 		err := n.mbGet(ctx, "/ws/2/artist/"+id, url.Values{}, &info)
+		var errGroups error
 		if err == nil {
-			err = n.mbGet(ctx, "/ws/2/release-group", url.Values{"artist": {id}, "type": {"album|ep|single"}, "limit": {"100"}}, &groups)
+			errGroups = n.mbGet(ctx, "/ws/2/release-group", url.Values{"artist": {id}, "type": {"album|ep|single"}, "limit": {"100"}}, &groups)
 		}
 		if err != nil {
 			page.Error = err.Error()
@@ -524,9 +584,13 @@ func (n *Node) IndexArtist(ctx context.Context, id string) (*IndexArtistPage, er
 				return nil, err
 			}
 		} else {
+			// Keep the artist even when the album list didn't come; the page shows what it has.
+			if errGroups != nil {
+				page.Error = errGroups.Error()
+			}
 			m.mu.Lock()
 			x := m.noteArtist(info)
-			if x != nil {
+			if x != nil && errGroups == nil {
 				sort.SliceStable(groups.Groups, func(i, j int) bool { return groups.Groups[i].FirstDate < groups.Groups[j].FirstDate })
 				x.Albums = x.Albums[:0]
 				for _, g := range groups.Groups {

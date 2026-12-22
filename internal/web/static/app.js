@@ -291,7 +291,7 @@
     if (!e || !e.pending) return Promise.resolve(e);
     if (e.resolving) return e.resolving;
     e.resolving = resolveChain = resolveChain.catch(() => {}).then(async () => {
-      const ref = await act('ares.index_play', { id: e.idx });
+      const ref = e.yt ? await act('ares.song_save', { id: e.yt }) : await act('ares.index_play', { id: e.idx });
       syncDrive();
       await loadLibraryData();
       const item = lib.get(tkey(ref.artist, ref.track));
@@ -1371,18 +1371,23 @@
     // On a phone, put the keyboard away so the results get the whole screen.
     if (matchMedia('(pointer: coarse)').matches) $('q').blur();
     const serial = ++searchSerial;
-    lastSearch = { query: q, peer: null, index: null, live: false, loading: true };
+    lastSearch = { query: q, peer: null, index: null, live: false, loading: true, yt: null, ytError: '', indexError: '' };
     renderResults();
     const keep = (r) => serial === searchSerial ? r : Promise.reject(new Error('stale'));
     const peer = act('ares.search', { query: q }).then(keep).then(async (r) => { await loadLibraryData(); lastSearch.peer = r; renderResults(); }).catch(() => {});
     const local = act('ares.index_search', { query: q }).then(keep).then((r) => { if (!lastSearch.live) { lastSearch.index = r; renderResults(); } }).catch(() => {});
+    // YouTube Music through yt-dlp runs every time, so a quiet or unreachable index never
+    // leaves the page empty. Songs that match the index play as the index song.
+    const yt = act('ares.songs', { query: q }).then(keep).then((r) => { lastSearch.yt = r || []; renderResults(); })
+      .catch((err) => { if (serial === searchSerial) { lastSearch.ytError = err.message; lastSearch.yt = []; } });
     try {
       const r = await act('ares.index_search', { query: q, live: true });
       if (serial !== searchSerial) return;
       lastSearch.index = r; lastSearch.live = true;
-      if (r.error) $('discover-hint').textContent = 'The music index is offline, so these are results saved on this host.';
-    } catch (err) { if (serial === searchSerial) $('discover-hint').textContent = err.message; }
-    await Promise.all([peer, local]);
+      if (r.error) lastSearch.indexError = r.error;
+      renderResults();
+    } catch (err) { if (serial === searchSerial) lastSearch.indexError = err.message; }
+    await Promise.all([peer, local, yt]);
     if (serial !== searchSerial) return;
     lastSearch.loading = false;
     renderResults();
@@ -1395,6 +1400,12 @@
     return { artist: 'idx', track: s.id, idx: s.id, pending: true, miss: s.miss || '', title: s.title, name: s.artist, artistId: s.artist_id,
       albumId: s.album_id, album: s.album, artwork: null, durationMs: s.length_ms || 0, credits: [] };
   }
+  // A YouTube Music result that the index doesn't know: saved through yt-dlp when played.
+  function ytEntry(song) {
+    return { artist: 'yt', track: 'yt:' + song.id, yt: song.id, pending: true, title: song.title, name: song.artist || 'YouTube Music',
+      album: '', artwork: null, durationMs: 0, credits: [], from: 'YouTube Music' };
+  }
+  const songKey = (title, artist) => fold((title || '').replace(/\s*[([][^)\]]*[)\]]/g, '')) + '\0' + fold(artist);
   const hue = (name) => { let h = 0; for (const c of name || '') h = (h * 31 + c.codePointAt(0)) % 360; return h; };
   // Index entries have no cover until saved: a coloured tile with the initials stands in.
   function idxArt(name, cls, url) {
@@ -1425,7 +1436,7 @@
     return row;
   }
   function songRow(e, list, i, from) {
-    const sub = e.miss ? 'Not matched on YouTube: ' + e.miss : ['Song', e.name, e.durationMs ? fmt(e.durationMs / 1000) : ''].filter(Boolean).join(' · ');
+    const sub = e.miss ? 'Not matched on YouTube: ' + e.miss : [e.yt ? 'YouTube Music' : 'Song', e.name, e.durationMs ? fmt(e.durationMs / 1000) : ''].filter(Boolean).join(' · ');
     return resultRow({ art: entryArt(e, 'sm'), title: e.title, sub, key: tkey(e.artist, e.track), label: 'Play ' + e.title + ' by ' + e.name,
       like: likable(e) ? likeButton(e) : null,
       onTap: () => playCollection(list.slice(i), from || 'Search'),
@@ -1469,6 +1480,7 @@
     const r = lastSearch;
     if (!r) return;
     box.replaceChildren();
+    box.dataset.loading = r.loading ? '1' : '';
     const ix = r.index || { songs: [], artists: [], albums: [] };
     const peer = r.peer || { hits: [], library: [] };
     const q = r.query;
@@ -1482,15 +1494,32 @@
       songs.push(idxEntry(s));
     }
     for (const h of peer.hits || []) if (h.track) songs.push(Object.assign(entryOf(h.artist, h.name, h.track, h.artwork), { following: h.following }));
+    // Song order follows YouTube Music, which knows what people play; a result that
+    // matches an index or saved song plays as that song, so its links stay.
+    if ((r.yt || []).length) {
+      const byKey = new Map();
+      for (const e of songs) { const k = songKey(e.title, e.name); if (!byKey.has(k)) byKey.set(k, e); }
+      const used = new Set(), ordered = [];
+      for (const y of r.yt) {
+        const hit = byKey.get(songKey(y.title, y.artist));
+        if (hit) { if (!used.has(hit)) { used.add(hit); ordered.push(hit); } continue; }
+        ordered.push(ytEntry(y));
+      }
+      // Saved songs that YouTube didn't list stay on top; other index songs follow.
+      const savedLeft = songs.filter(e => !used.has(e) && !e.pending);
+      const rest = songs.filter(e => !used.has(e) && e.pending);
+      songs.splice(0, songs.length, ...savedLeft, ...ordered, ...rest);
+    }
     const artists = ix.artists || [];
     const peerArtists = [...new Map((peer.hits || []).map(h => [h.artist, h])).values()];
     const albums = ix.albums || [];
-    if (r.loading && !songs.length && !artists.length && !albums.length) {
+    if (r.loading && !songs.length && !artists.length && !albums.length && (!r.indexError || r.yt === null)) {
       for (let i = 0; i < 6; i++) box.append(el('div', 'skeleton-row'));
       return;
     }
     if (!songs.length && !artists.length && !albums.length && !peerArtists.length) {
-      box.append(el('p', 'empty-note', r.loading ? 'Searching…' : 'Nothing found for “' + q + '”. Check the spelling or try the artist’s name.'));
+      const why = [r.indexError, r.ytError ? 'YouTube Music: ' + r.ytError : ''].filter(Boolean).join(' ');
+      box.append(el('p', 'empty-note', r.loading ? 'Searching…' : why ? 'Search didn’t work this time. ' + why : 'Nothing found for “' + q + '”. Check the spelling or try the artist’s name.'));
       return;
     }
     const sec = (title, filter, count) => {
@@ -1576,7 +1605,20 @@
     if (songs.length) acts.append(button('Play', 'primary', () => playCollection(songs, a.name)), button('Shuffle', 'plain', () => playCollection(shuffleArray(songs.slice()), a.name)));
     info.append(acts); hero.append(info);
     box.append(back, hero);
-    if (v.error) box.append(el('p', 'hint', 'Showing what this host saved; the music index is offline.'));
+    if (v.error && !(v.albums || []).length) box.append(el('p', 'hint', 'The music index didn’t answer just now, so some albums may be missing.'));
+    if (!songs.length) {
+      // Nothing saved from the index yet: fill the page from YouTube Music.
+      const s = el('section', 'result-sec'); s.append(el('h2', null, 'Songs'), el('div', 'skeleton-row'));
+      box.append(s);
+      act('ares.songs', { query: a.name }).then((list) => {
+        if (location.hash !== '#idx-artist/' + id) return;
+        const mine = (list || []).filter(y => !y.artist || nameLike(a.name, y.artist) || fold(y.artist).includes(fold(a.name)));
+        const ys = (mine.length ? mine : list || []).slice(0, 10).map(ytEntry);
+        s.replaceChildren(el('h2', null, 'Songs'));
+        if (!ys.length) { s.append(el('p', 'hint', 'No songs found yet.')); return; }
+        ys.forEach((e, i) => s.append(songRow(e, ys, i, a.name)));
+      }).catch((err) => { if (location.hash === '#idx-artist/' + id) s.replaceChildren(el('h2', null, 'Songs'), el('p', 'hint', err.message)); });
+    }
     if (songs.length) {
       const s = el('section', 'result-sec'); s.append(el('h2', null, 'Songs'));
       songs.slice(0, 10).forEach((e, i) => s.append(songRow(e, songs, i, a.name)));
@@ -1587,7 +1629,7 @@
     for (const [k, title] of [['Album', 'Albums'], ['EP', 'EPs'], ['Single', 'Singles'], ['Other', 'More']]) {
       if (groups[k].length) box.append(shelf(title, groups[k].map(al => albumTile(al, false))));
     }
-    if (!songs.length && !(v.albums || []).length) box.append(el('p', 'empty-note', 'The music index has no releases for this artist yet.'));
+
   }
   async function openIndexAlbum(id, fromHistory) {
     const box = $('artist');

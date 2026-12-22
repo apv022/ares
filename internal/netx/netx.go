@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -116,7 +117,25 @@ func (p Policy) Client(timeout time.Duration) *http.Client {
 			if len(ips) == 0 {
 				return nil, fmt.Errorf("no address for %s", host)
 			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+			// Try every checked address, IPv4 first: a home network or phone whose IPv6
+			// route is broken must not fail every request to a dual-stack host.
+			sort.SliceStable(ips, func(i, j int) bool { return ips[i].IP.To4() != nil && ips[j].IP.To4() == nil })
+			var last error
+			for i, ip := range ips {
+				d := *dialer
+				if i < len(ips)-1 {
+					d.Timeout = 8 * time.Second
+				}
+				conn, err := d.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+				if err == nil {
+					return conn, nil
+				}
+				last = err
+				if ctx.Err() != nil {
+					break
+				}
+			}
+			return nil, last
 		},
 		MaxIdleConnsPerHost:   4,
 		IdleConnTimeout:       90 * time.Second,

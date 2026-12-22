@@ -23,6 +23,7 @@ func indexFixture(t *testing.T) (*Node, func()) {
 	mb := fakeMusicBrainz(t, &calls)
 	n.mbIndex().base = mb.URL
 	src, _ := filepath.Abs("../../fixtures/audio/low-tide.flac")
+	other, _ := filepath.Abs("../../fixtures/audio/first-light.ogg")
 	thumb := filepath.Join(t.TempDir(), "thumb.jpg")
 	writeTestJPEG(t, thumb, 160, 90)
 	entries, _ := json.Marshal(map[string]any{"entries": []map[string]any{
@@ -34,13 +35,21 @@ func indexFixture(t *testing.T) (*Node, func()) {
 set -eu
 for last; do :; done
 case "$last" in
- ytsearch8:*) echo '%s' ;;
+ ytsearch8:*) echo '%[1]s' ;;
+ 'https://music.youtube.com/search?q=karma+polise#songs'|'https://music.youtube.com/search?q=karma+police#songs')
+   echo '{"entries":[{"id":"aaaaaaaaaaa","title":"Karma Police","artist":"Radiohead"}]}' ;;
+ 'https://music.youtube.com/search?q=drake#songs'|'https://music.youtube.com/search?q=Drake#songs')
+   echo '{"entries":[{"id":"ddddddddddd","title":"Hotline Bling","artist":"Drake"},{"id":"eeeeeeeeeee","title":"Gods Plan","artist":"Drake"}]}' ;;
+ https://music.youtube.com/search*) echo '{"entries":[]}' ;;
+ 'https://music.youtube.com/watch?v=ddddddddddd')
+   mkdir -p 'NA - NA'; cp %[4]q 'NA - NA/NA Hotline Bling.ogg'
+   echo ddddddddddd ;;
  'https://music.youtube.com/watch?v=aaaaaaaaaaa')
-   mkdir -p 'NA - NA'; cp %q 'NA - NA/NA Karma Police.flac'; cp %q 'NA - NA/NA Karma Police.jpg'
+   mkdir -p 'NA - NA'; cp %[2]q 'NA - NA/NA Karma Police.flac'; cp %[3]q 'NA - NA/NA Karma Police.jpg'
    echo aaaaaaaaaaa ;;
  *) exit 2 ;;
 esac
-`, entries, src, thumb)
+`, entries, src, thumb, other)
 	if err := os.WriteFile(n.bundled, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +115,8 @@ func TestIndexSearchPlayAndPagesInBrowser(t *testing.T) {
 		run(`document.querySelector('#q').value='karma polise';document.querySelector('#search-form').requestSubmit()`)
 		check(`[...document.querySelectorAll('#results .trow.result .t1')].some(x=>x.textContent==='Karma Police')`)
 		shot("search")
+		// The YouTube Music result for the same song joins the index row instead of repeating it.
+		check(`!document.querySelector('#results').dataset.loading && [...document.querySelectorAll('#results .trow.result .t1')].filter(x=>x.textContent==='Karma Police').length===1`)
 		if size.name == "phone" {
 			// Tap the song: yt-dlp finds the matching upload, it is saved, and it plays.
 			run(`[...document.querySelectorAll('#results .trow.result')].find(r=>r.querySelector('.t1').textContent==='Karma Police').querySelector('.trow-main').click()`)
@@ -140,6 +151,17 @@ func TestIndexSearchPlayAndPagesInBrowser(t *testing.T) {
 			_ = p.Eval(ctx, `(()=>{const s=document.querySelector('#search-extras summary').getBoundingClientRect(), b=document.querySelector('#player').getBoundingClientRect(); return s.top+'..'+s.bottom+' player '+b.top+' scroller '+document.scrollingElement.scrollHeight+'/'+innerHeight})()`, &got)
 			t.Log("extras", got)
 			check(`(()=>{const s=document.querySelector('#search-extras summary').getBoundingClientRect(), b=document.querySelector('#player').getBoundingClientRect(); return s.bottom>0 && s.bottom<=b.top})()`)
+			// An artist the index doesn't know still gets songs, straight from YouTube Music,
+			// and tapping one saves and plays it.
+			run(`document.querySelector('#q').value='drake';document.querySelector('#search-form').requestSubmit()`)
+			check(`!document.querySelector('#results').dataset.loading && [...document.querySelectorAll('#results .trow.result')].some(r=>r.querySelector('.t1').textContent==='Hotline Bling' && r.querySelector('.t2').textContent.startsWith('YouTube Music'))`)
+			shot("youtube")
+			run(`[...document.querySelectorAll('#results .trow.result')].find(r=>r.querySelector('.t1').textContent==='Hotline Bling').querySelector('.trow-main').click()`)
+			check(`!document.querySelector('#audio').paused && document.querySelector('#audio').src.includes('/api/owned/') && document.querySelector('#now-title')?.textContent.includes('Hotline Bling')`)
+			// With the index unreachable, search says so instead of "nothing found".
+			n.mbIndex().base = "http://127.0.0.1:9"
+			run(`document.querySelector('#q').value='zzqx';document.querySelector('#search-form').requestSubmit()`)
+			check(`!document.querySelector('#results').dataset.loading && document.querySelector('#results').textContent.includes('Search didn’t work this time') && !document.querySelector('#results').textContent.includes('Nothing found')`)
 		}
 		_ = p
 	}
