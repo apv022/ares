@@ -123,6 +123,36 @@ jobs:
           "$BT/zipalign" -c -P 16 4 build/ares.apk
           [[ "$("$BT/aapt2" dump badging build/ares.apk | sed -n '1p')" == "package: name='io.solarae.ares'"*"versionName='$VERSION'"* ]]
           (cd build && sha256sum ares.apk ares-*.tar.gz > SHA256SUMS)
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Sign the Sol update offer (sol-channel.bin) when the channel key is set
+        # Sol's updater ("sol update --apps" and Check for updates) installs only releases
+        # signed by the publisher key it trusts for Ares. Without the secret, releases
+        # still publish as before, just without an offer.
+        env:
+          CHANNEL_B64: ${{ secrets.ARES_CHANNEL_KEY_B64 }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SOL_REF: e80b2bff1ffb80618468fed7abb5b90b52260434
+        run: |
+          set -euo pipefail
+          if [[ -z ${CHANNEL_B64:-} ]]; then echo "No ARES_CHANNEL_KEY_B64 secret: skipping the Sol update offer."; exit 0; fi
+          umask 077
+          git clone -q https://github.com/apv022/sol "$RUNNER_TEMP/sol"
+          git -C "$RUNNER_TEMP/sol" checkout -q "$SOL_REF"
+          (cd "$RUNNER_TEMP/sol" && GOWORK=off go build -o "$RUNNER_TEMP/solbin" ./cmd/sol)
+          key=$(mktemp "$RUNNER_TEMP/ares-channel.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf %s "$CHANNEL_B64" | base64 -d > "$key"
+          unset CHANNEL_B64
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+          args=(--artifact "android-arm64=build/ares.apk" --mirror "android-arm64=$base/ares.apk")
+          for t in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
+            args+=(--artifact "$t=build/ares-$t.tar.gz" --mirror "$t=$base/ares-$t.tar.gz")
+          done
+          "$RUNNER_TEMP/solbin" channel publish --key "$key" --app ares --version "$VERSION" "${args[@]}" --out build/sol-channel.bin
+          test -s build/sol-channel.bin
       - name: Publish checked assets from a draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -130,8 +160,13 @@ jobs:
         run: |
           set -euo pipefail
           tag="v$VERSION"
-          gh release create "$tag" build/ares.apk build/ares-*.tar.gz build/SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+          offer=(); expect='["SHA256SUMS","ares-darwin-amd64.tar.gz","ares-darwin-arm64.tar.gz","ares-helper-sources.tar.gz","ares-linux-amd64.tar.gz","ares-linux-arm64.tar.gz","ares.apk"]'
+          if [[ -s build/sol-channel.bin ]]; then
+            offer=(build/sol-channel.bin)
+            expect='["SHA256SUMS","ares-darwin-amd64.tar.gz","ares-darwin-arm64.tar.gz","ares-helper-sources.tar.gz","ares-linux-amd64.tar.gz","ares-linux-arm64.tar.gz","ares.apk","sol-channel.bin"]'
+          fi
+          gh release create "$tag" build/ares.apk build/ares-*.tar.gz build/SHA256SUMS "${offer[@]}" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Ares $tag" --notes "Signed Android APK and attested Sol desktop bundles with matching audio helper source and notices (ares-helper-sources.tar.gz) for commit $GITHUB_SHA." --draft
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
-            --jq '.isDraft and ([.assets[].name] | sort == ["SHA256SUMS","ares-darwin-amd64.tar.gz","ares-darwin-arm64.tar.gz","ares-helper-sources.tar.gz","ares-linux-amd64.tar.gz","ares-linux-arm64.tar.gz","ares.apk"])' | grep -Fx true
+            --jq ".isDraft and ([.assets[].name] | sort == $expect)" | grep -Fx true
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
