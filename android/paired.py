@@ -255,13 +255,45 @@ def device(sol, drive):
     shell("pm", "set-app-links-user-selection", "--user", "0", "--package",
           "io.ares.testbrowser", "true", "music.youtube.com")
     target = "https://music.youtube.com/watch?v=testAudio01"
-    def resolve():
-        handler = shell("cmd", "package", "resolve-activity", "--brief", "-a",
-                        "android.intent.action.VIEW", "-d", target)
-        print("Fixture intent handler", handler)
-        return "io.ares.testbrowser/" in handler
-    wait("offline external receiver selected", resolve, 15)
+    handler = shell("cmd", "package", "resolve-activity", "--brief", "-a",
+                    "android.intent.action.VIEW", "-d", target)
+    print("Fixture intent handler", handler)
+    print(shell("cmd", "package", "query-activities", "--brief", "-a", "android.intent.action.VIEW", "-d", target))
+    if "io.ares.testbrowser/" not in handler and "ResolverActivity" not in handler:
+        raise RuntimeError("Unexpected online handler")
     control("Open Harbor in YouTube|Open in YouTube")
+    # On AOSP the resolver can appear even after setting the browser role.
+    # Choose the fixture like a user. Never select an installed network browser.
+    picked = False
+    for attempt in range(5):
+        time.sleep(1)
+        if "verified fixture intent" in shell("logcat", "-d", "-s", "AresHandoff:I"):
+            break
+        focus = shell("dumpsys", "window", "windows")
+        if not any("ResolverActivity" in line or "android/" in line for line in focus.splitlines() if "mCurrentFocus=" in line):
+            continue
+        capture("chooser-" + str(attempt))
+        try:
+            shell("uiautomator", "dump", "/data/local/tmp/chooser.xml")
+            tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/chooser.xml"))
+        except (sp.CalledProcessError, ET.ParseError):
+            continue
+        choices = {}
+        for node in tree.iter("node"):
+            if node.get("enabled") != "true":
+                continue
+            label = (node.get("text") or node.get("content-desc") or "").lower()
+            if "open with offline handoff test" in label:
+                picked = True
+            if label in ("offline handoff test", "just once", "only once", "once"):
+                choices[label] = node.get("bounds")
+        print("Offline chooser actions", choices)
+        for label in ("just once", "only once", "once", "offline handoff test"):
+            if label in choices and (picked or label == "offline handoff test"):
+                picked = True
+                x, y, r, b = map(int, re.findall(r"-?\d+", choices[label]))
+                shell("input", "tap", str((x+r)//2), str((y+b)//2))
+                break
     def received():
         events = shell("logcat", "-d", "-s", "AresHandoff:I")
         if "verified fixture intent" in events:
@@ -275,7 +307,8 @@ def device(sol, drive):
     shell("input", "keyevent", "KEYCODE_BACK")
     control("Search music field")
     shell("input", "keyevent", "KEYCODE_ENTER")
-    control("Play Harbor by .*", False)
+    control("Top result", False)
+    control("Harbor", False)
     capture("local-first")
     if trace.read_text().splitlines() != ["search", "audio"]:
         raise RuntimeError("Ordinary library replay contacted external service")
