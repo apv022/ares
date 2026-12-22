@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -24,7 +25,14 @@ type songSession struct {
 	sync.Mutex
 	search  sync.Mutex
 	om      sync.Mutex
-	offered map[string]time.Time
+	offered map[string]offer
+}
+
+// offer is a result the host showed: until when it may be saved, and its labels, so a
+// second upload of a song already in the library is not saved twice.
+type offer struct {
+	until         time.Time
+	title, artist string
 }
 
 type song struct {
@@ -88,13 +96,13 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 	now := n.now()
 	n.songs.om.Lock()
 	defer n.songs.om.Unlock()
-	for id, expires := range n.songs.offered {
-		if !now.Before(expires) {
+	for id, o := range n.songs.offered {
+		if !now.Before(o.until) {
 			delete(n.songs.offered, id)
 		}
 	}
 	if n.songs.offered == nil || len(n.songs.offered) > 2000 {
-		n.songs.offered = make(map[string]time.Time)
+		n.songs.offered = make(map[string]offer)
 	}
 	seen := map[string]bool{}
 	out := []song{}
@@ -104,8 +112,9 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 			continue
 		}
 		seen[e.ID] = true
-		n.songs.offered[e.ID] = now.Add(24 * time.Hour) // a queue built from results can play much later
-		out = append(out, song{e.ID, title, clip(firstSet(e.Artist, e.Uploader, e.Channel), 120)})
+		artist := clip(firstSet(e.Artist, e.Uploader, e.Channel), 120)
+		n.songs.offered[e.ID] = offer{now.Add(24 * time.Hour), title, artist} // a queue built from results can play much later
+		out = append(out, song{e.ID, title, artist})
 		if len(out) == 20 {
 			break
 		}
@@ -117,14 +126,14 @@ func (n *Node) saveSong(ctx context.Context, id string) (map[string]string, erro
 	if !songID.MatchString(id) {
 		return nil, sol.Errorf("bad_request", "Not a Songs result.")
 	}
-	if !n.songs.TryLock() {
-		return nil, sol.Errorf("busy", "Another song request is running.")
+	if err := n.waitSongs(ctx); err != nil {
+		return nil, err
 	}
 	defer n.songs.Unlock()
 	n.songs.om.Lock()
 	offered := n.songs.offered[id]
 	n.songs.om.Unlock()
-	if !n.now().Before(offered) {
+	if !n.now().Before(offered.until) {
 		return nil, sol.Errorf("forbidden", "Search again before saving a song.")
 	}
 	source := "youtube:" + id
@@ -143,6 +152,11 @@ func (n *Node) saveSong(ctx context.Context, id string) (map[string]string, erro
 			}
 		}
 		return nil, sol.Errorf("conflict", "Saved audio changed. Check the host library before importing again.")
+	}
+	// The same song from another upload (an official video, a Topic track) is one song:
+	// play the copy already saved instead of keeping two.
+	if l, ok := n.localSong(offered.title, offered.artist); ok {
+		return result(l), nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
@@ -211,7 +225,7 @@ func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]so
 	n.songs.om.Lock()
 	defer n.songs.om.Unlock()
 	if n.songs.offered == nil || len(n.songs.offered) > 2000 {
-		n.songs.offered = make(map[string]time.Time)
+		n.songs.offered = make(map[string]offer)
 	}
 	seen := map[string]bool{video: true}
 	out := []song{}
@@ -221,11 +235,57 @@ func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]so
 			continue
 		}
 		seen[e.ID] = true
-		n.songs.offered[e.ID] = now.Add(24 * time.Hour)
-		out = append(out, song{e.ID, title, clip(strings.TrimSuffix(firstSet(e.Artist, e.Uploader, e.Channel), " - Topic"), 120)})
+		artist := clip(strings.TrimSuffix(firstSet(e.Artist, e.Uploader, e.Channel), " - Topic"), 120)
+		n.songs.offered[e.ID] = offer{now.Add(24 * time.Hour), title, artist}
+		out = append(out, song{e.ID, title, artist})
 		if len(out) == 25 {
 			break
 		}
 	}
 	return out, nil
+}
+
+// localSong finds a saved, available song with this title and artist, ignoring case,
+// accents, punctuation and notes in brackets such as "(Official Video)".
+func (n *Node) localSong(title, artist string) (string, bool) {
+	t, a := searchKey(cleanVideoTitle(title, artist)), searchKey(strings.TrimSuffix(artist, " - Topic"))
+	if t == "" || a == "" {
+		return "", false
+	}
+	for _, l := range n.Locals() {
+		if searchKey(l.Title) == t && searchKey(l.Artist) == a {
+			if info, err := os.Stat(filepath.Join(n.LibraryDir(), l.Path)); err == nil && info.Size() == l.Size {
+				return l.ID, true
+			}
+		}
+	}
+	return "", false
+}
+
+// cleanVideoTitle drops a leading "Artist - " that music videos put in their titles.
+func cleanVideoTitle(title, artist string) string {
+	a := strings.TrimSuffix(strings.TrimSpace(artist), " - Topic")
+	for _, sep := range []string{" - ", " – ", " — "} {
+		if pre, rest, ok := strings.Cut(title, sep); ok && strings.EqualFold(strings.TrimSpace(pre), a) {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return title
+}
+
+// waitSongs takes the download lock, waiting for a download already running (the next
+// song being fetched ahead, say) instead of failing the tap.
+func (n *Node) waitSongs(ctx context.Context) error {
+	deadline := time.Now().Add(90 * time.Second)
+	for !n.songs.TryLock() {
+		if time.Now().After(deadline) {
+			return sol.Errorf("busy", "Another song is still downloading. Try again in a moment.")
+		}
+		select {
+		case <-ctx.Done():
+			return sol.Errorf("busy", "Another song is still downloading. Try again in a moment.")
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	return nil
 }

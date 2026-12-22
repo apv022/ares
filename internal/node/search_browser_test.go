@@ -162,6 +162,18 @@ func TestIndexSearchPlayAndPagesInBrowser(t *testing.T) {
 			run(`document.querySelector('#q').value='drake';document.querySelector('#search-form').requestSubmit()`)
 			check(`!document.querySelector('#results').dataset.loading && [...document.querySelectorAll('#results .trow.result')].some(r=>r.querySelector('.t1').textContent==='Hotline Bling' && r.querySelector('.t2').textContent.startsWith('YouTube Music'))`)
 			shot("youtube")
+			// A heart on a song that isn't saved yet saves it and likes that one copy.
+			run(`[...document.querySelectorAll('#results .trow.result')].find(r=>r.querySelector('.t1').textContent==='Gods Plan').querySelector('.like').click()`)
+			liked := false
+			for i := 0; i < 50 && !liked; i++ {
+				time.Sleep(100 * time.Millisecond)
+				for _, l := range n.Locals() {
+					liked = liked || l.Source == "youtube:eeeeeeeeeee" && l.Liked
+				}
+			}
+			if !liked {
+				t.Fatal("liking an unsaved song did not save and like it", n.Locals())
+			}
 			run(`[...document.querySelectorAll('#results .trow.result')].find(r=>r.querySelector('.t1').textContent==='Hotline Bling').querySelector('.trow-main').click()`)
 			check(`!document.querySelector('#audio').paused && document.querySelector('#audio').src.includes('/api/owned/') && document.querySelector('#now-title')?.textContent.includes('Hotline Bling')`)
 			// When Up next runs out, autoplay continues with YouTube Music's radio for the song.

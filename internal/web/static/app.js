@@ -70,7 +70,7 @@
   const libItem = (e) => e && lib.get(tkey(e.artist, e.track));
   // Library rows can be liked, imported files and saved Studio tracks included; an unsaved
   // Studio preview cannot.
-  const likable = (e) => !!e && !e.pending && (!e.draftHash || !!libItem(e));
+  const likable = (e) => !!e && (e.pending ? !!(e.yt || e.idx) : (!e.draftHash || !!libItem(e)));
   const svg = (id, size = 22) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('width', size); s.setAttribute('height', size); s.setAttribute('aria-hidden', 'true'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#' + id); s.append(u); return s; };
   function iconButton(id, label, fn, cls = 'icon-btn ghost') { const b = el('button', cls); b.type = 'button'; b.setAttribute('aria-label', label); b.title = label; b.append(svg(id, 20)); b.addEventListener('click', guard(fn)); return b; }
   function button(label, cls, fn) { const b = el('button', cls, label); b.type = 'button'; b.addEventListener('click', guard(fn)); return b; }
@@ -123,6 +123,8 @@
   }
   async function toggleLike(e) {
     if (!likable(e)) { toast('Save this track to the Library to like it', true); return; }
+    // Liking a song that isn't saved yet saves it first, so the heart belongs to one copy.
+    if (e.pending) { toast('Saving ' + e.title + '…'); e = await resolveEntry(e); }
     const it = libItem(e);
     const liked = !(it && it.liked);
     await act('ares.like', { artist: e.artist, track: e.track, liked });

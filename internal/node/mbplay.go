@@ -148,8 +148,12 @@ func (n *Node) PlayIndexSong(ctx context.Context, id string) (map[string]string,
 			return result(l.ID), nil
 		}
 	}
-	if !n.songs.TryLock() {
-		return nil, sol.Errorf("busy", "Another song is being fetched. Try again in a moment.")
+	if l, ok := n.localSong(s.Title, s.Artist); ok {
+		n.linkLocalRecording(l, id)
+		return result(l), nil
+	}
+	if err := n.waitSongs(ctx); err != nil {
+		return nil, err
 	}
 	defer n.songs.Unlock()
 	vid := s.Video
