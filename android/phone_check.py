@@ -1,5 +1,6 @@
 """Disposable Android CI only: phone-only mode starts Ares on the device, and its bundled
 yt-dlp runs there. Run after the APK is installed on a booted emulator."""
+import os
 import re
 import shlex
 import subprocess as sp
@@ -89,8 +90,58 @@ def main():
     wait("Ares page on this phone", find_label("Home|Search|Library"), 60)
     (out / "phone-mode.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     print("PASS phone-only mode", flush=True)
+    song_end_to_end()
     shell("am", "force-stop", "io.solarae.ares")
     shell("pm", "clear", "io.solarae.ares")
+
+
+def playing(title, seconds=120):
+    """Waits until Android's media session shows Ares playing the title."""
+    def probe():
+        dump = shell("dumpsys", "media_session")
+        block = re.search(r"io\.solarae\.ares/[^\n]*\n(.*?)(?=\n *\S+/\S+ \(userId=|\Z)", dump, re.S)
+        if block and title in block[1] and re.search(r"state=PlaybackState \{state=PLAYING\(3\), position=([1-9]\d*)", block[1]):
+            return True
+    try:
+        return wait("playing " + title, probe, seconds)
+    except RuntimeError:
+        for line in shell("dumpsys", "media_session").splitlines():
+            if "io.solarae.ares/" in line or "state=PlaybackState" in line or "metadata" in line:
+                print(line.strip()[:200])
+        raise
+
+
+def search_and_play():
+    tap("Search")
+    tap("Search music.*")
+    shell("input", "text", "Fixture")
+    shell("input", "keyevent", "KEYCODE_ENTER")
+    tap("Play Fixture Song by Fixture Artist")
+
+
+def song_end_to_end():
+    """One song all the way, as the app's own process with SELinux on: search, tap, the
+    bundled yt-dlp downloads a YouTube-style m4a from the runner (android/song_fixture.py,
+    reached through adb reverse), the import saves it, and it plays. Then, after the app is
+    stopped, it plays again from the library without another download."""
+    log = Path(os.environ["ARES_SONG_FIXTURE_LOG"])
+    adb("reverse", "tcp:8971", "tcp:8971")
+    search_and_play()
+    playing("Fixture Song")
+    (out / "phone-song.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+    downloads = log.read_text().count("media") if log.exists() else 0
+    if downloads == 0:
+        raise RuntimeError("the song played without being downloaded from the fixture")
+    print("PASS downloaded, saved and played one song", flush=True)
+    shell("am", "force-stop", "io.solarae.ares")
+    shell("am", "start", "-n", "io.solarae.ares/.MainActivity")
+    wait("Ares page after restart", find_label("Home|Search|Library"), 90)
+    search_and_play()
+    playing("Fixture Song")
+    again = log.read_text().count("media")
+    if again != downloads:
+        raise RuntimeError("replay downloaded the song again (%d requests, was %d)" % (again, downloads))
+    print("PASS played again from the library", flush=True)
 
 
 if __name__ == "__main__":

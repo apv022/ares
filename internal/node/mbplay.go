@@ -201,15 +201,14 @@ func (n *Node) PlayIndexSong(ctx context.Context, id string) (map[string]string,
 // downloadVideo saves one YouTube recording into the library. With an index song, its labels
 // replace the video's. The caller holds n.songs.
 func (n *Node) downloadVideo(ctx context.Context, vid string, s *IndexSong) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	dir, err := os.MkdirTemp(n.dir, ".song-")
 	if err != nil {
 		return "", sol.Errorf("source_failed", "Host storage unavailable.")
 	}
 	defer os.RemoveAll(dir)
-	args := audioOutputArgs(n.Config().KeepFormat, dir, "https://music.youtube.com/watch?v="+vid)
-	data, err := n.songTool(ctx, dir, append([]string{"--no-playlist", "--no-simulate", "--no-progress", "--print", "after_move:%(id)s"}, args...)...)
+	data, err := n.ytDownload(ctx, dir, vid)
 	if err != nil {
 		return "", err
 	}
@@ -219,11 +218,7 @@ func (n *Node) downloadVideo(ctx context.Context, vid string, s *IndexSong) (str
 	if s != nil {
 		relabel(dir, s)
 	}
-	r, err := n.ImportFolder(ctx, dir, "youtube:"+vid)
-	if err != nil || len(r.Imported) != 1 {
-		return "", sol.Errorf("source_failed", "No new supported audio came back.")
-	}
-	return r.Imported[0].ID, nil
+	return n.importDownloaded(ctx, dir, "youtube:"+vid)
 }
 
 // relabel writes the index song's labels over the downloader's .info.json files in dir.

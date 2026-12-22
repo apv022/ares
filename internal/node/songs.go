@@ -80,7 +80,7 @@ func (n *Node) songTool(ctx context.Context, dir string, args ...string) ([]byte
 	if n.bundled == "" {
 		return nil, sol.Errorf("not_configured", "Playing songs needs a Linux x86-64 host with the bundled audio helper.")
 	}
-	proxy, closeProxy, err := netx.OpenImportProxy(ctx, record.NewTrackID(), false)
+	proxy, closeProxy, err := netx.OpenImportProxy(ctx, record.NewTrackID(), fixtureMediaURL != "")
 	if err != nil {
 		return nil, sol.Errorf("source_failed", "Host network unavailable.")
 	}
@@ -208,26 +208,126 @@ func (n *Node) saveSong(ctx context.Context, id string) (map[string]string, erro
 	if l, ok := n.localSong(offered.title, offered.artist); ok {
 		return result(l), nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	// A phone on a slow connection needs a while for a long song, and a refused link is
+	// tried again (see ytDownload).
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	dir, err := os.MkdirTemp(n.dir, ".song-")
 	if err != nil {
 		return nil, sol.Errorf("source_failed", "Host storage unavailable.")
 	}
 	defer os.RemoveAll(dir)
-	args := audioOutputArgs(n.Config().KeepFormat, dir, "https://music.youtube.com/watch?v="+id)
-	data, err := n.songTool(ctx, dir, append([]string{"--no-playlist", "--no-simulate", "--no-progress", "--print", "after_move:%(id)s"}, args...)...)
+	data, err := n.ytDownload(ctx, dir, id)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(string(data)) != id {
 		return nil, sol.Errorf("source_failed", "Source identity changed. Nothing imported.")
 	}
-	r, err := n.ImportFolder(ctx, dir, source)
-	if err != nil || len(r.Imported) != 1 {
-		return nil, sol.Errorf("source_failed", "No new supported audio. Check the Library or open in YouTube.")
+	fillLabels(dir, offered.title, offered.artist)
+	track, err := n.importDownloaded(ctx, dir, source)
+	if err != nil {
+		return nil, err
 	}
-	return result(r.Imported[0].ID), nil
+	return result(track), nil
+}
+
+// fillLabels gives a download whose info names no artist (a plain video rather than a
+// music track) the title and artist YouTube Music showed for it.
+func fillLabels(dir, title, artist string) {
+	if title == "" || artist == "" {
+		return
+	}
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".info.json") {
+			return nil
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil || len(raw) > 8<<20 {
+			return nil
+		}
+		var info sidecarInfo
+		var all map[string]any
+		if json.Unmarshal(raw, &info) != nil || json.Unmarshal(raw, &all) != nil {
+			return nil
+		}
+		if _, a, _, _ := info.labels(); a != "" {
+			return nil
+		}
+		all["track"], all["artist"] = title, artist
+		if b, err := json.Marshal(all); err == nil {
+			_ = os.WriteFile(p, b, 0o600)
+		}
+		return nil
+	})
+}
+
+// fixtureMediaURL is set only in Android CI's build (with -ldflags -X): songs then download
+// from a local test server as plain files, through the same yt-dlp, import and player.
+var fixtureMediaURL string
+
+// ytDownload saves one YouTube song's audio, cover and info into dir and returns what
+// yt-dlp printed (the id). YouTube sometimes refuses an audio link (HTTP 403); yt-dlp's
+// own retries reuse that link, so a refusal is tried again with a fresh lookup, then with
+// another player client. Ares runs yt-dlp without a JavaScript runtime, so only clients
+// that need none are used: visionos (yt-dlp's default then), then ios_producer; neither
+// asks for a proof-of-origin token in yt-dlp 2026.12.12.
+func (n *Node) ytDownload(ctx context.Context, dir, id string) ([]byte, error) {
+	attempts := [][]string{nil, nil, {"--extractor-args", "youtube:player_client=ios_producer"}}
+	var err error
+	for i, extra := range attempts {
+		if i > 0 {
+			entries, _ := os.ReadDir(dir)
+			for _, e := range entries {
+				_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+			}
+		}
+		args := append([]string{"--no-playlist", "--no-simulate", "--no-progress", "--print", "after_move:%(id)s"}, extra...)
+		link := "https://music.youtube.com/watch?v=" + id
+		if fixtureMediaURL != "" {
+			link = fixtureMediaURL + id + ".m4a"
+		}
+		args = append(args, audioOutputArgs(n.Config().KeepFormat, dir, link)...)
+		var data []byte
+		data, err = n.songTool(ctx, dir, args...)
+		if err == nil || ctx.Err() != nil || !refusedLink(err) {
+			return data, err
+		}
+		n.logf("ares: YouTube refused %s (try %d): %v", id, i+1, err)
+	}
+	return nil, err
+}
+
+// refusedLink says whether yt-dlp failed because YouTube turned down the audio link or
+// offered no usable format, which another lookup or client may get past.
+func refusedLink(err error) bool {
+	m := err.Error()
+	return strings.Contains(m, "403") || strings.Contains(m, "Forbidden") || strings.Contains(m, "Requested format is not available") ||
+		strings.Contains(m, "unable to download video data") || strings.Contains(m, "available to download from YouTube")
+}
+
+// importDownloaded imports the one song yt-dlp saved in dir and returns its track. Audio
+// the library already holds plays as that song. Any other reason it was not imported is
+// logged and said plainly.
+func (n *Node) importDownloaded(ctx context.Context, dir, source string) (string, error) {
+	r, err := n.ImportFolder(ctx, dir, source)
+	if err != nil {
+		n.logf("ares: import of %s: %v", source, err)
+		return "", sol.Errorf("source_failed", "The song downloaded but couldn’t be saved: "+clip(err.Error(), 160))
+	}
+	if len(r.Imported) == 1 {
+		return r.Imported[0].ID, nil
+	}
+	if len(r.Imported) == 0 && len(r.Existing) == 1 {
+		return r.Existing[0].ID, nil
+	}
+	n.logf("ares: import of %s: imported %d, skipped %q", source, len(r.Imported), r.Skipped)
+	for _, why := range r.Skipped {
+		if _, reason, ok := strings.Cut(why, ": "); ok {
+			return "", sol.Errorf("source_failed", "The song downloaded but couldn’t be saved: "+clip(reason, 160))
+		}
+	}
+	return "", sol.Errorf("source_failed", "The song downloaded but no audio file came with it. Try Open in YouTube.")
 }
 
 // songRadio lists songs YouTube Music plays after the given one (its "radio" mix),
@@ -332,7 +432,7 @@ func cleanVideoTitle(title, artist string) string {
 // waitSongs takes the download lock, waiting for a download already running (the next
 // song being fetched ahead, say) instead of failing the tap.
 func (n *Node) waitSongs(ctx context.Context) error {
-	deadline := time.Now().Add(90 * time.Second)
+	deadline := time.Now().Add(5 * time.Minute)
 	for !n.songs.TryLock() {
 		if time.Now().After(deadline) {
 			return sol.Errorf("busy", "Another song is still downloading. Try again in a moment.")

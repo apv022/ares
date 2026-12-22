@@ -274,3 +274,43 @@ func TestFailingSongsStopWithAReason(t *testing.T) {
 	}
 	t.Logf("player says: %s", sub)
 }
+
+// YouTube refusing the audio link (HTTP 403) gets a fresh lookup, then another player
+// client, before the song counts as failed.
+func TestRefusedLinkIsTriedAgain(t *testing.T) {
+	t.Setenv("SOL_FILES", t.TempDir())
+	n := openTestNode(t)
+	n.mbIndex().base = "http://127.0.0.1:9"
+	src, _ := filepath.Abs("../../fixtures/audio/low-tide.flac")
+	calls := filepath.Join(t.TempDir(), "calls")
+	n.bundled = filepath.Join(t.TempDir(), "fixture")
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+for last; do :; done
+case "$last" in
+ 'https://music.youtube.com/search?q=Refused#songs') echo '{"entries":[{"id":"refusedAAAA","title":"Low Tide","artist":"Ares fixture"}]}' ;;
+ 'https://music.youtube.com/watch?v=refusedAAAA')
+   echo "$*" >> '%s'
+   case "$*" in *player_client=ios_producer*) ;; *) echo 'ERROR: [download] Got error: HTTP Error 403: Forbidden' >&2; exit 1 ;; esac
+   cp '%s' 'Low Tide.flac'; echo refusedAAAA ;;
+ *) exit 2 ;;
+esac
+`, calls, src)
+	if err := os.WriteFile(n.bundled, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := n.searchSongs(ctx, "Refused"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.saveSong(ctx, "refusedAAAA"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(calls)
+	if lines := strings.Split(strings.TrimSpace(string(b)), "\n"); len(lines) != 3 || !strings.Contains(lines[2], "ios_producer") {
+		t.Fatalf("tries: %q", lines)
+	}
+	if len(n.Locals()) != 1 {
+		t.Fatal("not saved")
+	}
+}

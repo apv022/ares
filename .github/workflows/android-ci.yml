@@ -1,7 +1,7 @@
 name: Android APK checks
 on:
   push:
-    branches: [master]
+    branches: [master, 'ci/**']  # ci/ branches run these checks before a change reaches master and releases
     paths: ['cmd/ares/**', 'scripts/stage-audio-helper.sh', 'scripts/audio/**', 'docs/payload.md', '.github/workflows/android-release.yml', 'android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
   pull_request:
     paths: ['cmd/ares/**', 'scripts/stage-audio-helper.sh', 'scripts/audio/**', 'docs/payload.md', '.github/workflows/android-release.yml', 'android/**', 'internal/**', 'go.mod', 'go.sum', 'ares.go', 'Makefile', '.github/workflows/android-ci.yml', 'install.sh', 'scripts/test-install.sh', 'scripts/build-desktop-release.sh', '!android/**/*.md']
@@ -26,7 +26,11 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: android/setup-ci-sdk.sh 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+      # The test APK searches and downloads from android/song_fixture.py on the runner, so a
+      # song can go all the way through the phone's own yt-dlp, import and player.
       - run: android/build.sh 0.1.13 build/ares-unsigned.apk
+        env:
+          ARES_GO_X: -X github.com/apv022/ares/internal/node.fixtureYTMURL=http://127.0.0.1:8971/youtubei/v1/ -X github.com/apv022/ares/internal/node.fixtureMediaURL=http://127.0.0.1:8971/media/
       - run: |
           BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/zipalign" -c -P 16 4 build/ares-unsigned.apk
@@ -91,6 +95,8 @@ jobs:
           "$BT/apksigner" verify build/ares-test.apk
           adb install build/ares-test.apk
           sha256sum build/ares-test.apk | tee build/acceptance/sha256.txt
+          export ARES_SONG_FIXTURE_LOG="$RUNNER_TEMP/song-fixture.log"
+          python3 android/song_fixture.py 8971 fixtures/audio/youtube-style.m4a "$ARES_SONG_FIXTURE_LOG" &
           python3 -u android/phone_check.py 2>&1 | tee build/acceptance/phone.log
           python3 -u android/paired.py "$(cat "$RUNNER_TEMP/paired-path")" 2>&1 | tee build/acceptance/device.log
       - uses: actions/upload-artifact@v4

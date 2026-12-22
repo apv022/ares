@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -215,5 +216,78 @@ func TestSearchTrustAndIdentity(t *testing.T) {
 	n.mergeLibrary(res)
 	if len(res.Hits) != 2 {
 		t.Fatal("mirror or identity collision")
+	}
+}
+
+// Android refuses hard links to apps. Saving falls back to claiming the name and renaming
+// over the claim, still never replacing a file that is already there.
+func TestPlaceFileWithoutHardLinks(t *testing.T) {
+	old := linkFile
+	linkFile = func(*os.Root, string, string) error { return &os.LinkError{Op: "link", Err: syscall.EACCES} }
+	noHardLinks.Store(false)
+	defer func() { linkFile = old; noHardLinks.Store(false) }()
+	root := t.TempDir()
+	src := filepath.Join(t.TempDir(), "a.wav")
+	b, _ := os.ReadFile("../../fixtures/audio/beep.wav")
+	if err := os.WriteFile(src, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := placeFile(root, "Artist/Album/song.wav", src, false)
+	if err != nil || first != "Artist/Album/song.wav" {
+		t.Fatal(first, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "Artist/Album/song (2).wav"), []byte("someone else's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	third, err := placeFile(root, "Artist/Album/song.wav", src, true)
+	if err != nil || third != "Artist/Album/song (3).wav" {
+		t.Fatal(third, err)
+	}
+	for name, want := range map[string]string{"song.wav": string(b), "song (2).wav": "someone else's", "song (3).wav": string(b)} {
+		if got, _ := os.ReadFile(filepath.Join(root, "Artist/Album", name)); string(got) != want {
+			t.Fatalf("%s changed", name)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, "Artist/Album", ".ares-*")); len(left) != 0 {
+		t.Fatal(left)
+	}
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Fatal("moved source still there")
+	}
+}
+
+// A YouTube-style download (fragmented DASH m4a, with its info file) imports on a device
+// that refuses hard links, and saving the same audio again plays the saved song.
+func TestYouTubeStyleImportWithoutHardLinks(t *testing.T) {
+	old := linkFile
+	linkFile = func(*os.Root, string, string) error { return &os.LinkError{Op: "link", Err: syscall.EACCES} }
+	noHardLinks.Store(false)
+	defer func() { linkFile = old; noHardLinks.Store(false) }()
+	t.Setenv("SOL_FILES", t.TempDir())
+	n := openTestNode(t)
+	song, err := os.ReadFile("../../fixtures/audio/youtube-style.m4a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func() string {
+		dir := t.TempDir()
+		sub := filepath.Join(dir, "NA - NA")
+		_ = os.MkdirAll(sub, 0o700)
+		_ = os.WriteFile(filepath.Join(sub, "NA fixtureAAAA.m4a"), song, 0o600)
+		_ = os.WriteFile(filepath.Join(sub, "NA fixtureAAAA.info.json"), []byte(`{"id":"fixtureAAAA","title":"fixtureAAAA","ext":"m4a"}`), 0o600)
+		fillLabels(dir, "Fixture Song", "Fixture Artist")
+		return dir
+	}
+	first, err := n.importDownloaded(context.Background(), put(), "youtube:fixtureAAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := n.Locals()
+	if len(l) != 1 || l[0].Title != "Fixture Song" || l[0].Artist != "Fixture Artist" || l[0].Type != "audio/mp4" || l[0].Size != int64(len(song)) {
+		t.Fatalf("%+v", l)
+	}
+	again, err := n.importDownloaded(context.Background(), put(), "youtube:fixtureBBBB")
+	if err != nil || again != first {
+		t.Fatal(again, first, err)
 	}
 }

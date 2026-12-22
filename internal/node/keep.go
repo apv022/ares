@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -216,6 +217,13 @@ func openLibraryRoot(path string) (*os.Root, error) {
 
 // placeFile moves or copies src to a free path under the library folder, never overwriting a
 // different file. It returns the relative path used.
+// linkFile makes a hard link; tests replace it to act like Android, which refuses links.
+var linkFile = func(dir *os.Root, from, to string) error { return dir.Link(from, to) }
+
+// noHardLinks is set once a link has been refused, so later files skip straight to the
+// claim-and-rename way.
+var noHardLinks atomic.Bool
+
 func placeFile(root, rel, src string, move bool) (string, error) {
 	if !filepath.IsLocal(rel) {
 		return "", errors.New("invalid library path")
@@ -256,7 +264,26 @@ func placeFile(root, rel, src string, move bool) (string, error) {
 			cand = fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(rel, ext), i, ext)
 		}
 		// Link is atomic and unlike Rename cannot replace a competing writer's file.
-		err := dir.Link(tmp, cand)
+		// Android doesn't let apps make hard links (SELinux), so there the name is claimed
+		// with an exclusive create first and the file renamed over that empty claim.
+		err := errors.ErrUnsupported
+		if !noHardLinks.Load() {
+			err = linkFile(dir, tmp, cand)
+			if err != nil && !errors.Is(err, os.ErrExist) {
+				noHardLinks.Store(true)
+			}
+		}
+		if err != nil && !errors.Is(err, os.ErrExist) {
+			var claim *os.File
+			claim, err = dir.OpenFile(cand, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			if err == nil {
+				_ = claim.Close()
+				if err = dir.Rename(tmp, cand); err != nil {
+					_ = dir.Remove(cand)
+					return "", err
+				}
+			}
+		}
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
@@ -517,6 +544,8 @@ var leadingNumber = regexp.MustCompile(`^\s*(\d{1,3})\s*[-._)\s]\s*(.+)$`)
 type ImportResult struct {
 	Imported []LocalTrack `json:"imported"`
 	Skipped  []string     `json:"skipped,omitempty"`
+	// Existing lists library songs whose audio matched a file skipped as already there.
+	Existing []LocalTrack `json:"existing,omitempty"`
 }
 
 // ImportFolder moves audio files from dir (the incoming folder or a finished torrent) into the
@@ -578,7 +607,12 @@ func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportRes
 			skip(err.Error())
 			continue
 		}
-		if n.localByHash(hash) != nil || n.keptPath(hash) != "" {
+		if l := n.localByHash(hash); l != nil {
+			res.Existing = append(res.Existing, *l)
+			skip("already in the library")
+			continue
+		}
+		if n.keptPath(hash) != "" {
 			skip("already in the library")
 			continue
 		}

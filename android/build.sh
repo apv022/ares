@@ -15,10 +15,12 @@ src=android/app/src/main
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 mkdir -p "$temp"/{class,dex,lib/arm64-v8a,lib/x86_64}
+# ARES_GO_X adds -X settings to the Go build; CI uses it only for its test APK (see
+# android-ci.yml), never for a release.
 CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$clang/aarch64-linux-android23-clang" \
-  go build -trimpath -ldflags="-s -w" -buildmode=c-shared -o "$temp/lib/arm64-v8a/libares.so" ./android/runtime
+  go build -trimpath -ldflags="-s -w ${ARES_GO_X:-}" -buildmode=c-shared -o "$temp/lib/arm64-v8a/libares.so" ./android/runtime
 CGO_ENABLED=1 GOOS=android GOARCH=amd64 CC="$clang/x86_64-linux-android23-clang" \
-  go build -trimpath -ldflags="-s -w" -buildmode=c-shared -o "$temp/lib/x86_64/libares.so" ./android/runtime
+  go build -trimpath -ldflags="-s -w ${ARES_GO_X:-}" -buildmode=c-shared -o "$temp/lib/x86_64/libares.so" ./android/runtime
 # Phone-only mode: yt-dlp with its interpreter (see android/python.sh). ARES_ANDROID_PYTHON=0
 # builds the listener-only app.
 assets=()
