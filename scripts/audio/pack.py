@@ -1,4 +1,5 @@
-"""Build an isolated, source-only import path. No pyc, wheels, plugins or pip."""
+"""Build an isolated, source-only import path. No pyc, plugins or pip. The one wheel used,
+yt-dlp-ejs, is pure source: its .py and .js files are copied as they are."""
 import hashlib
 import pathlib
 import shutil
@@ -7,6 +8,8 @@ import zipfile
 
 root = pathlib.Path("Python-3.13.18")
 yt = pathlib.Path("yt_dlp-2026.12.12")
+ejs = pathlib.Path("ejs")  # yt_dlp_ejs-0.9.0-py3-none-any.whl, unzipped
+qjs = pathlib.Path("quickjs-0.18.0")
 out = pathlib.Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
 shutil.copyfile(root / "python", out / "python")
@@ -22,6 +25,12 @@ with zipfile.ZipFile(out / "modules.zip", "w") as archive:
                 continue
             info = zipfile.ZipInfo(rel.as_posix())
             archive.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+    # yt-dlp's YouTube challenge solver: its Python module and the scripts QuickJS runs.
+    for path in sorted(p for p in (ejs / "yt_dlp_ejs").rglob("*") if p.suffix in (".py", ".js")):
+        info = zipfile.ZipInfo(path.relative_to(ejs).as_posix())
+        archive.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+shutil.copyfile(qjs / "qjs", out / "qjs")
+(out / "qjs").chmod(0o700)
 
 with (out / "NOTICES").open("wb") as notices:
     notices.write(b"Isolated CPython runtime with selected static modules and source-only standard library.\n"
@@ -34,8 +43,12 @@ with (out / "NOTICES").open("wb") as notices:
         if b"Copyright" in block and block not in found:
             notices.write(b"\n" + block + b"*/\n")
             found.add(block)
+    notices.write(b"\nyt-dlp-ejs 0.9.0 from its official PyPI wheel (Python module and solver scripts only).\n"
+                  b"QuickJS (quickjs-ng 0.18.0) from its official GitHub source, built unchanged as qjs.\n")
+    for path in (ejs / "yt_dlp_ejs-0.9.0.dist-info/licenses/LICENSE", qjs / "LICENSE"):
+        notices.write(f"\n--- {path} ---\n".encode() + path.read_bytes())
 
 with (out / "SHA256SUMS").open("w") as sums:
-    for name in ("python", "python._pth", "modules.zip", "NOTICES"):
+    for name in ("python", "python._pth", "modules.zip", "NOTICES", "qjs"):
         digest = hashlib.sha256((out / name).read_bytes()).hexdigest()
         print(digest, name, sep="  ", file=sums)

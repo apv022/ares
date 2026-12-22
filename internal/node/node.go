@@ -41,6 +41,9 @@ type Options struct {
 	HelperEnv  []string
 	// JSRuntime is a QuickJS command line for yt-dlp's YouTube challenge solver.
 	JSRuntime string
+	// Place names where this Ares runs, for people ("this phone"). Empty means the Sol
+	// device's name, or the computer's host name outside Sol.
+	Place string
 	// Dir is the node's private data directory (0700).
 	Dir string
 	// Sol is the Sol API when Ares runs as a Sol app; nil when standalone.
@@ -60,6 +63,8 @@ type Node struct {
 	pythonHome string
 	helperEnv  []string
 	jsRuntime  string
+	place      string
+	placeMu    sync.Mutex
 	dir        string
 	sol        sol.API
 	logf       func(string, ...any)
@@ -106,7 +111,7 @@ func Open(opts Options) (*Node, error) {
 		return nil, err
 	}
 	_ = os.Chmod(opts.Dir, 0o700)
-	n := &Node{bundled: opts.Bundled, pythonHome: opts.PythonHome, helperEnv: opts.HelperEnv, jsRuntime: opts.JSRuntime, dir: opts.Dir, sol: opts.Sol, logf: opts.Logf, now: opts.Now,
+	n := &Node{bundled: opts.Bundled, pythonHome: opts.PythonHome, helperEnv: opts.HelperEnv, jsRuntime: opts.JSRuntime, place: opts.Place, dir: opts.Dir, sol: opts.Sol, logf: opts.Logf, now: opts.Now,
 		follows: map[string]*Follow{}, records: map[string]*cachedRecord{}, bad: map[string]time.Time{},
 		fetching: map[string]chan struct{}{}}
 	if n.logf == nil {

@@ -2,23 +2,33 @@
 
 | Target | Authorized link import |
 |---|---|
-| Linux x86-64 glibc, OpenSSL 3, zlib, system CA roots, executable private storage | Source-built yt-dlp and private interpreter inside Ares. Tested on Debian 13. This build references glibc 2.38 symbols. |
+| Linux x86-64 glibc, OpenSSL 3, zlib, system CA roots, executable private storage | Source-built yt-dlp, private interpreter and QuickJS inside Ares. Tested on Debian 13. This build references glibc 2.38 symbols. |
 | Linux arm64, macOS amd64/arm64 and other targets | No bundled helper. Import audio files in Studio or explicitly configure a compatible local tool. |
-| Android | Phone-only mode runs yt-dlp 2026.12.12 on CPython 3.13.16 for Android (Chaquopy target build, MIT) through Ares's launcher. See android/licenses. Connecting to a host keeps working. |
+| Android | Phone-only mode runs yt-dlp 2026.12.12 on CPython 3.13.16 for Android (Chaquopy target build, MIT) through Ares's launcher, with the same QuickJS and challenge solver. See android/licenses. Connecting to a host keeps working. |
 
 The sole Linux x86-64 desktop executable contains an independent process
 payload. At startup it checks and restores versioned private files by SHA-256.
-The interpreter only imports modules from the adjacent source zip. No Python
-installation, pip, JavaScript runtime, FFmpeg, account, cookies or automatic
-dependency download is needed for supported inputs. Sources needing extra
-tools, including some YouTube links, may fail. There is no conversion fallback.
+The interpreter only imports modules from the adjacent source zip. A QuickJS
+command line (qjs) sits beside it: yt-dlp runs YouTube's JavaScript challenges
+with it, because without a JavaScript runtime yt-dlp is limited to one player
+client that YouTube refuses (HTTP 403). No Python installation, pip, Node,
+FFmpeg, account, cookies or automatic dependency download is needed for
+supported inputs. There is no conversion fallback.
 
 ## Provenance and component separation
 
 * [Official yt-dlp 2026.12.12 PyPI source](https://pypi.org/project/yt-dlp/2026.12.12/#files)
   SHA-256 `972667be758bdcecc53a45bd8cadd16b90f36acc8d8e3678bda3edbb7fe44b0a`.
   PKG-INFO declares Unlicense. Only yt_dlp Python modules are selected, excluding
-  PyInstaller hooks. No wheels, optional downloads or JavaScript components.
+  PyInstaller hooks. No optional downloads.
+* [Official yt-dlp-ejs 0.9.0 PyPI wheel](https://pypi.org/project/yt-dlp-ejs/0.9.0/#files)
+  SHA-256 `26645e3c6ef8cf9fe1ecd99fbbc56c4e2571ee00d0e405bf042b8ceeed55659b`.
+  yt-dlp's YouTube challenge solver. The wheel is pure source: its yt_dlp_ejs
+  .py and .js files are added to the source zip unchanged. Its license file
+  (Unlicense, with the MIT and ISC terms of the bundled JavaScript) is in NOTICES.
+* [QuickJS (quickjs-ng) 0.18.0 source](https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.18.0.tar.gz)
+  SHA-256 `28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd`.
+  MIT. Built unchanged as qjs by scripts/audio/qjs.sh, needing only libc and libm.
 * [CPython 3.13.18 source](https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz)
   SHA-256 `abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68`.
   PSF and included terms apply. The build selects static modules, disables
@@ -28,7 +38,7 @@ tools, including some YouTube links, may fail. There is no conversion fallback.
   own Expat and HACL code. The kit and `ares notices` include their notices,
   Python's LICENSE and Doc/license.rst, and the yt-dlp license.
 * The ELF dependency check requires exactly libc, libm, libz, libcrypto and
-  libssl as host libraries. Those operating system libraries are not bundled.
+  libssl as host libraries for the interpreter, and libc and libm for qjs. Those operating system libraries are not bundled.
   The version floor may change with the build toolchain. Check the kit before
   deployment. Ares's own Apache-2.0 license does not replace component terms.
 * Rejected artifact: [PyInstaller yt-dlp_linux](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12)
@@ -51,7 +61,7 @@ ARES_AUDIO_SOURCES="$PWD" bash scripts/stage-audio-helper.sh
 ```
 
 Use the same toolchain (toolchain.txt) to compare byte-for-byte. The kit
-contains both original source archives, build scripts, notices and the tested
+contains all four original source archives, build scripts, notices and the tested
 manifest. No patches are needed. Generated files are under cmd/ares/audio/runtime.
 To stage from an extracted kit inside a checkout, set ARES_AUDIO_SOURCES to
 the absolute kit directory before running the checkout's script.

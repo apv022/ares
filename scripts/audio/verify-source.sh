@@ -10,14 +10,14 @@ kit=build/ares-helper-sources.tar.gz
 payload=cmd/ares/audio/runtime
 test -s "$kit"
 mkdir -p "$scratch/scripts/audio" "$scratch/docs"
-for item in NEEDED NOTICES README.md SHA256SUMS toolchain.txt docs/payload.md \
-            Python-3.13.18.tar.xz yt_dlp-2026.12.12.tar.gz \
-            scripts/audio/{pack.py,python.sh} scripts/stage-audio-helper.sh; do
+for item in NEEDED NEEDED-qjs NOTICES README.md SHA256SUMS toolchain.txt docs/payload.md \
+            Python-3.13.18.tar.xz yt_dlp-2026.12.12.tar.gz v0.18.0.tar.gz yt_dlp_ejs-0.9.0-py3-none-any.whl \
+            scripts/audio/{pack.py,python.sh,qjs.sh} scripts/stage-audio-helper.sh; do
   tar -xOzf "$kit" "./$item" > "$scratch/$item"
   test -s "$scratch/$item"
 done
 (cd "$scratch" && sha256sum --strict -c "$root/scripts/audio/reviewed.sha256")
-for item in docs/payload.md scripts/audio/{pack.py,python.sh} scripts/stage-audio-helper.sh; do
+for item in docs/payload.md scripts/audio/{pack.py,python.sh,qjs.sh} scripts/stage-audio-helper.sh; do
   cmp "$scratch/$item" "$item"
 done
 cmp "$scratch/README.md" docs/payload.md
@@ -27,7 +27,7 @@ chmod +x "$scratch/scripts/stage-audio-helper.sh"
 # Rebuild from only the supplied source kit. The staging script's local mode
 # checks each archive digest and never falls back to a network download.
 (cd "$scratch" && ARES_AUDIO_SOURCES="$scratch" bash scripts/stage-audio-helper.sh)
-for item in python python._pth modules.zip NOTICES SHA256SUMS; do
+for item in python python._pth modules.zip NOTICES SHA256SUMS qjs; do
   cmp "$scratch/$payload/$item" "$payload/$item"
 done
 # This also checks the exact inventory, recipe, toolchain record and notices.
@@ -39,7 +39,7 @@ import tarfile
 payload = Path(sys.argv[1])
 with tarfile.open('build/ares-linux-amd64.tar.gz') as archive:
     binary = archive.extractfile('ares').read()
-for name in ('python', 'python._pth', 'modules.zip', 'NOTICES', 'SHA256SUMS'):
+for name in ('python', 'python._pth', 'modules.zip', 'NOTICES', 'SHA256SUMS', 'qjs'):
     data = (payload / name).read_bytes()
     if not data or data not in binary:
         raise SystemExit('Linux archive lacks verified ' + name)

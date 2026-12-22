@@ -35,7 +35,19 @@ func TestIsolatedAudioPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	run()
-	for _, name := range []string{"python", "python._pth", "modules.zip", "NOTICES"} {
+	js := func() {
+		script := filepath.Join(dir, "t.js")
+		if err := os.WriteFile(script, []byte("console.log(6*7)"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(filepath.Join(filepath.Dir(p), "qjs"), "--script", script)
+		cmd.Env = []string{"PATH="}
+		if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "42" {
+			t.Fatalf("bundled QuickJS failed: %s %v", out, err)
+		}
+	}
+	js()
+	for _, name := range []string{"python", "python._pth", "modules.zip", "NOTICES", "qjs"} {
 		file := filepath.Join(filepath.Dir(p), name)
 		if err := os.WriteFile(file, []byte("damaged"), 0600); err != nil {
 			t.Fatal(err)
@@ -45,4 +57,5 @@ func TestIsolatedAudioPayload(t *testing.T) {
 		t.Fatal(repaired, err)
 	}
 	run()
+	js()
 }

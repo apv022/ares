@@ -184,3 +184,11 @@ func TestSongPlaysFromTheAnchor(t *testing.T) {
 	}
 	dev.sol = real
 }
+
+// Under Sol, an Ares names itself by its Sol device.
+func TestAboutUsesSolDeviceName(t *testing.T) {
+	_, anchor, _, _ := anchorPair(t)
+	if w := anchor.About(context.Background())["where"]; w != "anchor" {
+		t.Fatalf("where = %q, want the Sol device name", w)
+	}
+}

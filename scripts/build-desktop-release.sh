@@ -7,7 +7,8 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 # Build from the committed source, changing only the embedded release version in a disposable copy.
 git archive HEAD | tar -x -C "$scratch"
-sed -i "s/^const Version = \"[^\"]*\"$/const Version = \"$version\"/" "$scratch/ares.go"
+sed -i "s/^var Version = \"[^\"]*\"$/var Version = \"$version\"/" "$scratch/ares.go"
+grep -qx "var Version = \"$version\"" "$scratch/ares.go"
 sed -i "s/^  \"version\": \"[^\"]*\"/  \"version\": \"$version\"/" "$scratch/app.json"
 mkdir -p build
 out=$(realpath build)

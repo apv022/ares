@@ -107,7 +107,7 @@ func (n *Node) newDownloadReport(id string) *downloadReport {
 	if n.jsRuntime != "" {
 		runtime = "QuickJS, bundled"
 	}
-	r.text = append(r.text, "Song: youtube "+id, "When: "+r.started.UTC().Format("2006-01-02 15:04 UTC"), "JavaScript runtime: "+runtime)
+	r.text = append(r.text, n.aboutLine(context.Background()), "Song: youtube "+id, "When: "+r.started.UTC().Format("2006-01-02 15:04 UTC"), "JavaScript runtime: "+runtime)
 	n.songs.rm.Lock()
 	if n.songs.reports == nil {
 		n.songs.reports = map[string]*downloadReport{}

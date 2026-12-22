@@ -26,7 +26,8 @@ func installHelper(dir string) (string, error) {
 		return "", err
 	}
 	lines := strings.Split(strings.TrimSuffix(string(manifest), "\n"), "\n")
-	names := []string{"python", "python._pth", "modules.zip", "NOTICES"}
+	// qjs is QuickJS, which yt-dlp runs YouTube's JavaScript challenges with.
+	names := []string{"python", "python._pth", "modules.zip", "NOTICES", "qjs"}
 	if len(lines) != len(names) {
 		return "", fmt.Errorf("incomplete embedded audio manifest")
 	}
@@ -45,7 +46,7 @@ func installHelper(dir string) (string, error) {
 		}
 		p := filepath.Join(folder, name)
 		mode := os.FileMode(0600)
-		if name == "python" {
+		if name == "python" || name == "qjs" {
 			mode = 0700
 		}
 		if info, e := os.Lstat(p); e == nil && info.Mode().IsRegular() && info.Mode().Perm() == mode && info.Size() == int64(len(b)) {

@@ -51,7 +51,7 @@ func Start(o Options) (*Running, error) {
 	if err := os.MkdirAll(o.Library, 0o700); err != nil {
 		return nil, err
 	}
-	opts := node.Options{Dir: o.Dir, Logf: o.Logf}
+	opts := node.Options{Dir: o.Dir, Logf: o.Logf, Place: "this phone"}
 	launcher := filepath.Join(o.NativeDir, "libpylaunch.so")
 	if o.NativeDir != "" && o.PythonHome != "" {
 		if _, err := os.Stat(launcher); err == nil {

@@ -956,13 +956,23 @@ func (c *CLI) serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	n, err := node.Open(node.Options{Dir: c.dir, Bundled: helper, Sol: api, Logf: logger.Printf})
+	// The staged helper carries QuickJS beside the interpreter, for YouTube's challenges.
+	var jsRuntime string
+	if helper != "" {
+		if info, err := os.Stat(filepath.Join(filepath.Dir(helper), "qjs")); err == nil && info.Mode().IsRegular() {
+			jsRuntime = filepath.Join(filepath.Dir(helper), "qjs")
+		}
+	}
+	n, err := node.Open(node.Options{Dir: c.dir, Bundled: helper, JSRuntime: jsRuntime, Sol: api, Logf: logger.Printf})
 	if err != nil {
 		return err
 	}
 	n.Start(ctx)
 	defer n.Stop()
 	go n.ServePublic(ctx)
+	if jsRuntime != "" {
+		go func() { logger.Printf("ares: helper JavaScript check: %s", n.HelperJSCheck(ctx)) }()
+	}
 
 	// The admin socket: a 0600 unix socket in the 0700 data directory, for the CLI.
 	sock := filepath.Join(c.dir, "admin.sock")

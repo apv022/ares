@@ -408,6 +408,9 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		if err := wait("document.getElementById('settings').open && document.getElementById('s-keep').checked && document.getElementById('s-fetchers').hidden && document.getElementById('s-torrents').hidden"); err != nil {
 			return err
 		}
+		if err := wait("/^Ares \\d+\\.\\d+\\.\\d+, running on .+\\.$/.test(document.getElementById('s-about').textContent)"); err != nil {
+			return fmt.Errorf("%v: %q", err, str("document.getElementById('s-about').textContent"))
+		}
 		if err := click("#s-format [data-format=lossless]"); err != nil {
 			return err
 		}

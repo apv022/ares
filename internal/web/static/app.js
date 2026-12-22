@@ -2683,6 +2683,9 @@
   async function loadSettings() {
     state = await api('/api/state');
     const c = state.config;
+    // Which Ares this page talks to: this phone's own, or the computer's it is connected to.
+    const about = state.about || {};
+    $('s-about').textContent = about.version ? 'Ares ' + about.version + ', running on ' + (about.where || 'this computer') + '.' : '';
     const phoneMode = !!(window.AresNative && typeof window.AresNative.phoneMode === 'function' && window.AresNative.phoneMode());
     $('choose-host').hidden = !(state.listener || phoneMode) || !window.AresNative;
     $('choose-host').textContent = phoneMode ? 'Use Ares on a computer instead' : 'Choose another Sol host';

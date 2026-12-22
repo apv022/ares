@@ -43,3 +43,19 @@ func TestDownloadDetailsLeaveOutLinksAndTokens(t *testing.T) {
 		t.Fatal("error lines lost")
 	}
 }
+
+// Settings and the download details say which Ares answered and where it runs.
+func TestAboutSaysVersionAndPlace(t *testing.T) {
+	n, err := Open(Options{Dir: t.TempDir(), Place: "this phone", Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := n.About(context.Background())
+	if a["where"] != "this phone" || a["version"] == "" {
+		t.Fatalf("about: %v", a)
+	}
+	r := n.newDownloadReport("abcdefghijk")
+	if first := strings.SplitN(r.String(), "\n", 2)[0]; first != "Ares "+a["version"]+" on this phone" {
+		t.Fatalf("first line %q", first)
+	}
+}

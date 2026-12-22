@@ -85,7 +85,7 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		if opt.Listener {
 			c := n.Config()
-			writeJSON(w, map[string]any{"listener": true, "status": map[string]string{"artist": n.ArtistID()}, "config": map[string]any{"mode": "listener", "discovery": c.Discovery, "gapless": c.Gapless, "crossfade_s": c.CrossfadeS, "normalize": c.Normalize, "autoplay": c.Autoplay, "keep_played": c.KeepPlayed, "keep_format": c.KeepFormat}})
+			writeJSON(w, map[string]any{"listener": true, "about": n.About(r.Context()), "status": map[string]string{"artist": n.ArtistID()}, "config": map[string]any{"mode": "listener", "discovery": c.Discovery, "gapless": c.Gapless, "crossfade_s": c.CrossfadeS, "normalize": c.Normalize, "autoplay": c.Autoplay, "keep_played": c.KeepPlayed, "keep_format": c.KeepFormat}})
 			return
 		}
 		cs := n.CreatorState()
@@ -93,7 +93,7 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 			cs.Tracks = []*Track{}
 		}
 		cs.Published = nil
-		writeJSON(w, map[string]any{"status": n.Status(), "creator": cs, "links": n.ShareLinks(), "config": n.Config(), "in_sol": n.sol != nil})
+		writeJSON(w, map[string]any{"status": n.Status(), "about": n.About(r.Context()), "creator": cs, "links": n.ShareLinks(), "config": n.Config(), "in_sol": n.sol != nil})
 	})
 	mux.HandleFunc("/api/upload", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
