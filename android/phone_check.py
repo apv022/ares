@@ -36,14 +36,29 @@ def wait(label, probe, seconds=90):
     raise RuntimeError(label)
 
 
-def find_label(label):
+def find_label(label, cls=None):
     def find():
         shell("uiautomator", "dump", "/data/local/tmp/phone.xml")
         tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/phone.xml"))
         for node in tree.iter("node"):
-            if node.get("enabled") == "true" and any(re.fullmatch(label, node.get(k, "").strip(), re.I) for k in ("text", "content-desc")):
+            if node.get("enabled") != "true":
+                continue
+            x, y, r, b = map(int, re.findall(r"-?\d+", node.get("bounds", "[0,0][0,0]")))
+            if r <= x or b <= y:  # off-screen WebView nodes report an empty box
+                continue
+            if cls and node.get("class") == cls:
+                return node.get("bounds")
+            if not cls and any(re.fullmatch(label, node.get(k, "").strip(), re.I) for k in ("text", "content-desc")):
                 return node.get("bounds")
     return find
+
+
+def on_screen():
+    try:
+        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/phone.xml"))
+        return [(n.get("text") or n.get("content-desc") or "").strip() for n in tree.iter("node") if (n.get("text") or n.get("content-desc") or "").strip()][:80]
+    except Exception as e:
+        return ["no dump: %s" % e]
 
 
 def tap(label):
@@ -113,10 +128,16 @@ def playing(title, seconds=120):
 
 def search_and_play():
     tap("Search")
-    tap("Search music.*")
+    bounds = wait("search field", find_label("", "android.widget.EditText"), 30)
+    x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
+    shell("input", "tap", str((x + r) // 2), str((y + b) // 2))
     shell("input", "text", "Fixture")
     shell("input", "keyevent", "KEYCODE_ENTER")
-    tap("Play Fixture Song by Fixture Artist")
+    try:
+        tap("Play Fixture Song by Fixture Artist")
+    except RuntimeError:
+        print("On screen:", on_screen(), flush=True)
+        raise
 
 
 def song_end_to_end():
