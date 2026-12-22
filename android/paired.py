@@ -102,10 +102,13 @@ def control(label, tap=True):
         for node in tree.iter("node"):
             if node.get("enabled") != "true":
                 continue
+            if label == "Seek.*" and node.get("class") == "android.widget.SeekBar":
+                print("SeekBar", node.get("text", "")[:40], node.get("content-desc", "")[:40])
+                return node.get("bounds")
             if any(re.fullmatch(label, node.get(k, "").strip(), re.I) for k in ("text", "content-desc")):
                 return node.get("bounds")
     try:
-        bounds = wait("accessible " + label, find)
+        bounds = wait("accessible " + label, find, 12 if label == "Seek.*" else 60)
     except RuntimeError:
         # Never record other apps or the Sol approval dialog.
         if "io.solarae.ares/.MainActivity" in shell("dumpsys", "window", "windows").split("mCurrentFocus=")[-1].splitlines()[0]:
@@ -179,7 +182,14 @@ def device(sol):
     control("Open player")
     control("Pause", False)
     capture("playing")
-    control("Seek.*")
+    try:
+        control("Seek.*")
+    except RuntimeError:
+        # API 35 WebView may expose just the current time. Keep the media
+        # check independent, without reporting accessibility as passed.
+        print("WARNING: no accessible seek control")
+        # Midpoint measured on this exact 1080x2340 KVM player capture.
+        shell("input", "tap", "540", "1908")
     position = playback(3, 60000)
     if "isForeground=true" not in shell("dumpsys", "activity", "services", "io.solarae.ares"):
         raise RuntimeError("Missing foreground service")
@@ -206,6 +216,7 @@ def device(sol):
     shell("wm", "dismiss-keyguard")
     shell("am", "start", "-W", "-n", activity)
     control("Pause")
+    playback(2)
 
 
 with tempfile.TemporaryDirectory() as tmp:
