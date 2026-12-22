@@ -1,6 +1,6 @@
-# Areēs
+# Ares
 
-Choose one authorized Areēs host in Sol. Use the same host from your laptop and
+Choose one authorized Ares host in Sol. Use the same host from your laptop and
 phone for one library, playback history and playlists. A laptop running Sol is
 enough. An always-on Anchor keeps that library available while the laptop sleeps.
 Open the selected host in Sol Apps on desktop. On Android approve Sol Mobile,
@@ -16,6 +16,33 @@ and [verification](TASKS.md).
 The optional [YouTube Music Songs search](docs/downloader.md#live-songs-on-an-authorized-host)
 runs only when requested on a supported Linux x86-64 host. Use Open in YouTube
 or explicitly save permitted audio to the private library.
+
+## Install
+
+Ares runs as a Sol app, so install and start [Sol](https://github.com/apv022/sol) first. Then, on Linux or macOS:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/apv022/ares/master/install.sh && sh install.sh
+```
+
+The installer needs no GitHub account, no GitHub CLI and no `sudo`. It downloads the newest stable release into a temporary folder, checks it against the release's `SHA256SUMS`, registers it with `sol app install`, and puts the `ares` command in `~/.local/bin`. The temporary folder is deleted afterwards; Sol keeps its own copy of the app.
+
+To do the same by hand (Linux x86-64 shown; the other archives are `ares-linux-arm64`, `ares-darwin-amd64` and `ares-darwin-arm64`):
+
+```sh
+cd "$(mktemp -d)"
+curl -fLO https://github.com/apv022/ares/releases/latest/download/ares-linux-amd64.tar.gz
+curl -fLO https://github.com/apv022/ares/releases/latest/download/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS      # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
+mkdir ares && tar -xzf ares-linux-amd64.tar.gz -C ares
+sol app install ./ares                         # Sol must be running
+install -D -m 0755 ares/ares ~/.local/bin/ares
+```
+
+The checksum catches a damaged or swapped download, but it is not a signature: it trusts the GitHub release it came from. The Android app is `ares.apk` on the same [releases page](https://github.com/apv022/ares/releases/latest).
+
+
+Ares downloads with yt-dlp on your behalf. You are responsible for complying with copyright law and with the terms of the sites you download from.
 
 ## Update the standalone CLI
 
@@ -116,7 +143,7 @@ make check          # gofmt, go vet (linux, darwin, windows), go test -race (inc
 
 ### Library location
 
-The selected host keeps verified tracks in `$SOL_FILES/Areēs/Music/Artist/Album/NN Title.ext`.
+The selected host keeps verified tracks in `$SOL_FILES/Ares/Music/Artist/Album/NN Title.ext`.
 An explicit library directory takes precedence. Existing host data under
 `<data>/library` and legacy `Ares/Music` folders are preserved. Inspect the
 active folder on the host before changing it. For a reversible move, stop the
@@ -182,4 +209,4 @@ Index listener: `GET /ares/v1/index`, `/ares/v1/index/search?q=`, `/ares/v1/inde
 
 ## License
 
-Original Areēs code is licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) and [component terms](docs/payload.md).
+Original Ares code is licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) and [component terms](docs/payload.md).

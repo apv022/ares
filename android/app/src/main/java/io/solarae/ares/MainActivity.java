@@ -71,16 +71,16 @@ public final class MainActivity extends Activity {
         title.setTextSize(28);
         title.setTextColor(0xfffafafa);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        title.setText(reply == null ? "Listen with Areēs" : "Choose your library");
+        title.setText(reply == null ? "Listen with Ares" : "Choose your library");
         title.setPadding(0,pad,0,pad/2);
         column.addView(title);
         TextView note = new TextView(this);
         note.setTextSize(16);
         note.setTextColor(0xffc9c9d0);
         note.setLineSpacing(0, 1.16f);
-        note.setText(reply == null ? "Pair this phone in Sol, then choose the computer running Areēs. Your music stays on that computer." :
-            (host.isEmpty() ? "Select a paired computer running Areēs. Your music stays on that host." :
-            "The selected host is unavailable. Check Sol and start Areēs there, then retry or choose another device."));
+        note.setText(reply == null ? "Pair this phone in Sol, then choose the computer running Ares. Your music stays on that computer." :
+            (host.isEmpty() ? "Select a paired computer running Ares. Your music stays on that host." :
+            "The selected host is unavailable. Check Sol and start Ares there, then retry or choose another device."));
         note.setPadding(0,0,0,pad);
         column.addView(note);
         if (reply != null) try {
@@ -193,15 +193,15 @@ public final class MainActivity extends Activity {
 
     private void connect() {
         new android.app.AlertDialog.Builder(this)
-            .setTitle("Connect Areēs to Sol?")
-            .setMessage("Allow Areēs to list your paired devices and stream music from the host you choose.")
+            .setTitle("Connect Ares to Sol?")
+            .setMessage("Allow Ares to list your paired devices and stream music from the host you choose.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Continue", (dialog, which) -> {
                 Intent intent = new Intent("app.sol.action.CONNECT")
                     .setPackage("app.sol")
                     .putExtra("app_id", "ares-mobile")
                     .putExtra("name", "Ares")
-                    .putExtra("description", "Stream audio from your selected Areēs host.")
+                    .putExtra("description", "Stream audio from your selected Ares host.")
                     .putExtra("scopes", new String[]{"people", "dial"});
                 try {
                     startActivityForResult(intent, CONNECT);
@@ -234,6 +234,18 @@ public final class MainActivity extends Activity {
                 start(prefs.getString("host",""));
             }
         }
+    }
+
+    /** Back closes what is open in the app, then returns to the page before; it leaves the
+     *  app (keeping playback running) only from the first screen. */
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (view == null) { super.onBackPressed(); return; }
+        view.evaluateJavascript("(window.aresBack && window.aresBack()) ? 'handled' : 'leave'", new android.webkit.ValueCallback<String>() {
+            @Override public void onReceiveValue(String value) {
+                if (value == null || !value.contains("handled")) moveTaskToBack(true);
+            }
+        });
     }
 
     @Override protected void onDestroy() {

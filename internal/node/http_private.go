@@ -186,6 +186,10 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 		}
 		n.mu.Unlock()
 		if m == nil {
+			if a := n.localArt(hash); a != nil {
+				n.serveLocalArt(w, r, a)
+				return
+			}
 			// An audio file imported into the library folder.
 			f, lt, err := n.openLocal(hash)
 			if err != nil {

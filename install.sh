@@ -1,14 +1,17 @@
 #!/bin/sh
-# Download (but do not run) the release artifact before authenticating it.
+# Install the latest Ares release into Sol, with no GitHub account or GitHub CLI needed.
 # Bootstrap: curl -fsSLO https://raw.githubusercontent.com/apv022/ares/master/install.sh && sh install.sh
+# The archive is checked against the release's SHA256SUMS. That catches a damaged or
+# swapped download on the way, but it is not a signature: it trusts the GitHub release.
 set -eu
 umask 077
 fail() { printf 'ares install: %s\n' "$*" >&2; exit 1; }
-for tool in curl gh tar install awk grep sort; do
+for tool in curl tar install awk grep sort; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"
 done
-gh attestation verify --help >/dev/null 2>&1 || fail 'a recent GitHub CLI with gh attestation verify is required'
-gh auth status --hostname github.com >/dev/null 2>&1 || fail 'sign in to GitHub CLI first (gh auth login)'
+if command -v sha256sum >/dev/null 2>&1; then hash() { sha256sum "$1" | awk '{print $1}'; }
+elif command -v shasum >/dev/null 2>&1; then hash() { shasum -a 256 "$1" | awk '{print $1}'; }
+else fail 'sha256sum or shasum is required'; fi
 sol=$(command -v sol || true)
 if [ -z "$sol" ] && [ -x "$HOME/.local/bin/sol" ]; then sol=$HOME/.local/bin/sol; fi
 [ -n "$sol" ] || fail 'install and start Sol first'
@@ -29,27 +32,19 @@ repo=apv022/ares
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
-tag=$(gh release view --repo "$repo" --json isDraft,isPrerelease,tagName --jq 'select(.isDraft == false and .isPrerelease == false).tagName')
+get() { curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' "$@"; }
+# GitHub redirects releases/latest to the newest stable release's tag page.
+latest=$(get --head --output /dev/null --write-out '%{url_effective}' "https://github.com/$repo/releases/latest")
+tag=${latest##*/}
 printf '%s\n' "$tag" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || fail 'no stable release found'
-asset="$tmp/ares-$os-$arch.tar.gz"
-curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-  --output "$asset" "https://github.com/$repo/releases/download/$tag/${asset##*/}"
-# Fetch the inline bundle by digest. Do not depend on transient blob URLs.
-commit=$(gh api "repos/$repo/commits/$tag" --jq .sha)
-printf '%s\n' "$commit" | grep -Eq '^[0-9a-f]{40}$' || fail 'cannot resolve release commit'
-if command -v sha256sum >/dev/null 2>&1; then
-  digest=$(sha256sum "$asset" | awk '{print $1}')
-else
-  digest=$(shasum -a 256 "$asset" | awk '{print $1}')
-fi
-printf '%s\n' "$digest" | grep -Eq '^[0-9a-f]{64}$' || fail 'cannot hash release archive'
-bundle="$tmp/ares.sigstore.json"
-gh api "repos/$repo/attestations/sha256:$digest" --jq '.attestations[].bundle | select(. != null)' > "$bundle"
-[ -s "$bundle" ] || fail 'missing build attestation'
-gh attestation verify "$asset" --bundle "$bundle" --source-digest "$commit" --repo "$repo" --deny-self-hosted-runners \
-  --cert-identity "https://github.com/$repo/.github/workflows/android-release.yml@refs/heads/master" \
-  >/dev/null || fail 'release attestation did not match the official Ares build'
-[ "$(tar -tzf "$asset" | sort)" = "$(printf 'app.json\nares\nicon.svg\n')" ] || fail 'unexpected files in signed archive'
+name="ares-$os-$arch.tar.gz"
+asset="$tmp/$name"
+get --output "$asset" "https://github.com/$repo/releases/download/$tag/$name"
+get --output "$tmp/SHA256SUMS" "https://github.com/$repo/releases/download/$tag/SHA256SUMS"
+want=$(awk -v n="$name" '$2 == n || $2 == "*" n {print $1}' "$tmp/SHA256SUMS")
+printf '%s\n' "$want" | grep -Eq '^[0-9a-f]{64}$' || fail "SHA256SUMS has no checksum for $name"
+[ "$(hash "$asset")" = "$want" ] || fail 'the download does not match the release checksum; try again'
+[ "$(tar -tzf "$asset" | sort)" = "$(printf 'app.json\nares\nicon.svg\n')" ] || fail 'unexpected files in the release archive'
 mkdir "$tmp/bundle"
 tar -xzf "$asset" -C "$tmp/bundle"
 for item in ares app.json icon.svg; do

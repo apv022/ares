@@ -240,11 +240,11 @@ var Actions = []Action{
 			}
 			return n.searchSongs(ctx, in.Query)
 		}),
-	act("ares.song_save", "Save an authorized recent Songs result in the private host library.", sol.EffectWrite,
-		obj([]string{"id", "authorized"}, map[string]*sol.Schema{"id": str(), "authorized": boolean()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+	act("ares.song_save", "Save a recent Songs result, with its cover art and tags, in the private host library.", sol.EffectWrite,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str(), "authorized": boolean()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct {
 				ID         string
-				Authorized bool
+				Authorized bool // accepted from older clients; no longer required
 			}
 			if err := decode(c, &in); err != nil {
 				return nil, err
@@ -252,7 +252,7 @@ var Actions = []Action{
 			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
 				return nil, sol.Errorf("forbidden", "Only the listener can approve saving audio.")
 			}
-			return n.saveSong(ctx, in.ID, in.Authorized)
+			return n.saveSong(ctx, in.ID)
 		}),
 	act("ares.search", "Search the private library and signed catalogs, including optional indexes.", sol.EffectRead,
 		obj([]string{"query"}, map[string]*sol.Schema{"query": str()}),
@@ -782,9 +782,9 @@ func (n *Node) Call(ctx context.Context, name string, args json.RawMessage, dryR
 
 // Manifest builds the Sol app manifest from the action table.
 func Manifest(version string) *sol.Manifest {
-	m := &sol.Manifest{ID: "ares", Name: "Areēs", Version: version,
+	m := &sol.Manifest{ID: "ares", Name: "Ares", Version: version,
 		Description: "Music you host yourself: publish signed catalogs, play and follow artists, and Discover through independent indexes.",
-		Folders:     []sol.FolderAccess{{Path: "Areēs", Mode: "write"}}, Exec: "ares", UI: "/", Icon: "icon.svg", Scopes: []string{"feeds", "blobs", "actions"}, RunsOn: []string{"any"}}
+		Folders:     []sol.FolderAccess{{Path: "Ares", Mode: "write"}, {Path: "Areēs", Mode: "write"}}, Exec: "ares", UI: "/", Icon: "icon.svg", Scopes: []string{"feeds", "blobs", "actions"}, RunsOn: []string{"any"}}
 	for _, a := range Actions {
 		m.Actions = append(m.Actions, a.Spec)
 	}
@@ -898,6 +898,7 @@ func (n *Node) SetSettings(in SettingsInput) (map[string]any, error) {
 	if in.Autoplay != nil {
 		c.Autoplay = *in.Autoplay
 	}
+
 	if in.KeepPlayed != nil {
 		c.KeepPlayed = *in.KeepPlayed
 	}

@@ -22,7 +22,7 @@ system bars, font scaling and density of those historical images are unknown.
 The library promo and a playlist are context only. No direct queue reference
 or Claude capture was available. Reference material stays out of app assets.
 
-Areēs captures use Chromium touch emulation at 360 × 732 CSS pixels, DPR 3,
+Ares captures use Chromium touch emulation at 360 × 732 CSS pixels, DPR 3,
 default fonts and 24 logical pixels reserved at each end, normalized to the
 1080 × 2340 reference. The two earlier builds use the rich demo. The candidate
 uses the same fixture via `scripts/demo.sh -rich -listener`. Play Low Tide,

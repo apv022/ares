@@ -369,6 +369,16 @@ func (p *Page) Touch(ctx context.Context, x0, y0, x1, y1 float64) error {
 	return p.send(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchEnd", "touchPoints": []any{}}, nil)
 }
 
+// Tap sends one short touch at (x,y) in CSS pixels, as a finger tap.
+func (p *Page) Tap(ctx context.Context, x, y float64) error {
+	pt := []map[string]any{{"x": x, "y": y}}
+	if err := p.send(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": pt}, nil); err != nil {
+		return err
+	}
+	time.Sleep(40 * time.Millisecond)
+	return p.send(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchEnd", "touchPoints": []any{}}, nil)
+}
+
 // Key sends one key press (for example "ArrowRight" or " ").
 func (p *Page) Key(ctx context.Context, key, code string, keyCode int) error {
 	for _, t := range []string{"keyDown", "keyUp"} {

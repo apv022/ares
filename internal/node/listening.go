@@ -305,6 +305,12 @@ func (n *Node) resolveLocked(artist, track, draft string) TrackView {
 // Like marks a track liked (saving it to Library first) or removes the mark. Unliking keeps
 // the saved track.
 func (n *Node) Like(artist, track string, liked, dry bool) (*LibraryItem, error) {
+	// Files imported into the library folder (downloads, songs, uploads) keep their own mark.
+	if artist == n.ArtistID() {
+		if it, ok, err := n.likeLocal(track, liked, dry); ok {
+			return it, err
+		}
+	}
 	n.mu.Lock()
 	idx := -1
 	for i, it := range n.library {

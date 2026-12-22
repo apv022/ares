@@ -1,12 +1,15 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/apv022/ares/internal/media"
 
 	"github.com/apv022/sol/sdk/go/sol"
 )
@@ -36,7 +39,7 @@ func (n *Node) importDrafts(ctx context.Context, dir, source string) (*DraftImpo
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if d.IsDir() || !d.Type().IsRegular() || strings.HasSuffix(strings.ToLower(path), ".part") {
+		if d.IsDir() || !d.Type().IsRegular() || strings.HasSuffix(strings.ToLower(path), ".part") || isSidecar(path) {
 			return nil
 		}
 		total++
@@ -64,9 +67,34 @@ func (n *Node) importDrafts(ctx context.Context, dir, source string) (*DraftImpo
 		} else if t == nil {
 			result.Skipped = append(result.Skipped, filepath.Base(path)+": already in Studio")
 		} else {
-			result.Imported = append(result.Imported, t)
+			result.Imported = append(result.Imported, n.labelDraft(ctx, dir, path, t))
 		}
 		return nil
 	})
 	return result, err
+}
+
+// labelDraft applies the downloader's sidecar title and thumbnail to a new draft, when present.
+func (n *Node) labelDraft(ctx context.Context, dir, rel string, t *Track) *Track {
+	p := filepath.Join(dir, filepath.FromSlash(rel))
+	in := TrackInput{ID: t.ID}
+	if info, ok := readSidecarInfo(p); ok {
+		if title, _, _, _ := info.labels(); title != "" {
+			in.Title = &title
+		}
+	}
+	if pic := findCover(p, t.Media.Type); len(pic) > 0 {
+		if data, err := media.SquareCover(pic, 1000); err == nil {
+			if m, err := n.UploadArtwork(ctx, bytes.NewReader(data), "cover.jpg"); err == nil {
+				in.Artwork = &m.Hash
+			}
+		}
+	}
+	if in.Title == nil && in.Artwork == nil {
+		return t
+	}
+	if updated, err := n.UpdateTrack(in); err == nil && updated != nil {
+		return updated
+	}
+	return t
 }

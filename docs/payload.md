@@ -2,7 +2,7 @@
 
 | Target | Authorized link import |
 |---|---|
-| Linux x86-64 glibc, OpenSSL 3, zlib, system CA roots, executable private storage | Source-built yt-dlp and private interpreter inside Areēs. Tested on Debian 13. This build references glibc 2.38 symbols. |
+| Linux x86-64 glibc, OpenSSL 3, zlib, system CA roots, executable private storage | Source-built yt-dlp and private interpreter inside Ares. Tested on Debian 13. This build references glibc 2.38 symbols. |
 | Linux arm64, macOS amd64/arm64 and other targets | No bundled helper. Import audio files in Studio or explicitly configure a compatible local tool. |
 | Android | No downloader, transfers or Studio. |
 
@@ -30,7 +30,7 @@ tools, including some YouTube links, may fail. There is no conversion fallback.
 * The ELF dependency check requires exactly libc, libm, libz, libcrypto and
   libssl as host libraries. Those operating system libraries are not bundled.
   The version floor may change with the build toolchain. Check the kit before
-  deployment. Areēs's own Apache-2.0 license does not replace component terms.
+  deployment. Ares's own Apache-2.0 license does not replace component terms.
 * Rejected artifact: [PyInstaller yt-dlp_linux](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12)
   SHA-256 `57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a`.
   The previous candidate used that GPL-covered binary. Its matching complete

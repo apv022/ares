@@ -85,6 +85,9 @@ func audioOutputArgs(format, out, link string) []string {
 	} else {
 		args = append(args, "-f", "bestaudio[ext!=webm]/best[vcodec=none][ext!=webm]")
 	}
+	// The thumbnail becomes cover art and the info file supplies artist, album and track
+	// labels; both are read at import, so no converter program is needed.
+	args = append(args, "--write-thumbnail", "--write-info-json")
 	return append(args, "--max-filesize", "256M", "-o", filepath.Join(out, "%(artist,uploader)s - %(album,playlist_title)s", "%(track_number)02d %(title)s.%(ext)s"), "--", link)
 }
 
@@ -376,7 +379,7 @@ func (n *Node) PreviewDownload(ctx context.Context, link string) ([]SourceResult
 		c.Downloader = n.bundled
 	}
 	if c.Downloader == "" {
-		return nil, sol.Errorf("not_configured", "Use a Linux x86-64 glibc Areēs host for bundled link previews")
+		return nil, sol.Errorf("not_configured", "Use a Linux x86-64 glibc Ares host for bundled link previews")
 	}
 	if err := checkDownloader(c.Downloader); err != nil {
 		return nil, err

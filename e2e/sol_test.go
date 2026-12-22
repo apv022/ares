@@ -147,7 +147,7 @@ func TestPairedSol(t *testing.T) {
 	open := func(who string) string {
 		waitFor(t, who+" Ares child", func() bool { return cmd(who, "do", "ares.status", "--json").Run() == nil })
 		base := strings.TrimSuffix(run(who, "open", "--print", "ares"), "/")
-		if !bytes.Contains(request(base, "/", nil, nil, 200), []byte("<title>Areēs")) {
+		if !bytes.Contains(request(base, "/", nil, nil, 200), []byte("<title>Ares")) {
 			t.Fatal("missing Ares UI")
 		}
 		var status struct{ Sol bool }
@@ -265,16 +265,16 @@ func TestPairedSol(t *testing.T) {
 		!bytes.Equal(request(dst, path, nil, http.Header{"Range": {"bytes=0-3"}}, 206), []byte("fLaC")) {
 		t.Fatal("offline audio mismatch")
 	}
-	kept := filepath.Join(root, listener, "drive", "Areēs", "Music", "Signal", "Waves", "03 Pulse.flac")
+	kept := filepath.Join(root, listener, "drive", "Ares", "Music", "Signal", "Waves", "03 Pulse.flac")
 	waitFor(t, "one SolDrive copy", func() bool { b, e := os.ReadFile(kept); return e == nil && bytes.Equal(b, audio) })
-	t.Log("verified SolDrive/Areēs/Music/Signal/Waves/03 Pulse.flac")
+	t.Log("verified SolDrive/Ares/Music/Signal/Waves/03 Pulse.flac")
 	// Register only a thin external client on a joined sibling, with no host installation.
 	const phone = "Phone"
 	run(phone, "init", "--join", "--device", phone, "--files", filepath.Join(root, phone, "drive"), "--ui", freeAddr(t), "--listen", "127.0.0.1:0", "--transport", "clearnet")
 	start(phone)
 	run(phone, "pair", run(listener, "invite", "--join"))
 	reg := cmd(phone, "app", "connect")
-	reg.Stdin = strings.NewReader(`{"manifest":{"id":"ares-mobile","name":"Areēs","scopes":["people","dial"]}}`)
+	reg.Stdin = strings.NewReader(`{"manifest":{"id":"ares-mobile","name":"Ares","scopes":["people","dial"]}}`)
 	var grant struct{ API, Token string }
 	reply, e := reg.Output()
 	if e != nil || json.Unmarshal(reply, &grant) != nil {

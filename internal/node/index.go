@@ -303,59 +303,61 @@ func tokens(s string) []string {
 	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
-// MatchCatalog scores a catalog against a query and returns the IDs of matching tracks. An
-// artist-level match (name or bio) matches with no particular track.
+// MatchCatalog scores a catalog against a query and returns the IDs of matching tracks, best
+// first. Matching tolerates typos (see fuzzy.go): exact and prefix matches score above close
+// ones. An artist-level match (name or bio) matches with no particular track.
 func MatchCatalog(c *record.Catalog, q string) (int, []string) {
-	qt := tokens(q)
+	qt := searchWords(q)
 	if len(qt) == 0 {
 		return 0, nil
 	}
-	has := func(text string, t string) bool {
-		for _, w := range tokens(text) {
-			if strings.HasPrefix(w, t) {
-				return true
-			}
+	name := searchWords(c.Name)
+	weight := func(m, exact, prefix, close int) int {
+		switch m {
+		case matchExact:
+			return exact
+		case matchPrefix:
+			return prefix
+		case matchClose:
+			return close
 		}
-		return false
+		return 0
 	}
-	all := func(fields ...string) bool {
-		for _, t := range qt {
-			ok := false
-			for _, f := range fields {
-				if has(f, t) {
-					ok = true
-					break
-				}
-			}
-			if !ok {
-				return false
-			}
-		}
-		return true
+	score := weight(queryMatch(qt, name), 12, 10, 4)
+	type hit struct {
+		id    string
+		score int
 	}
-	score := 0
-	if all(c.Name) {
-		score += 10
-	}
-	var hits []string
+	var hits []hit
 	for _, t := range c.Tracks {
-		fields := []string{c.Name, t.Title}
+		title := searchWords(t.Title)
+		fields := [][]string{name, title}
 		for _, cr := range t.Credits {
-			fields = append(fields, cr.Name, cr.Role)
+			fields = append(fields, searchWords(cr.Name), searchWords(cr.Role))
 		}
-		if all(fields...) {
-			hits = append(hits, t.ID)
-			if all(t.Title) {
-				score += 5
-			} else {
-				score += 2
-			}
+		m := queryMatch(qt, fields...)
+		if m == matchNone {
+			continue
 		}
+		s := weight(queryMatch(qt, title), 6, 5, 3)
+		if s == 0 {
+			s = weight(m, 2, 2, 1)
+		}
+		hits = append(hits, hit{t.ID, s})
+		score += s
 	}
-	if score == 0 && all(c.Name, c.Bio) {
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
+	if score == 0 && queryMatch(qt, name, searchWords(c.Bio)) != matchNone {
 		score = 1
 	}
-	return score, hits
+	ids := make([]string, len(hits))
+	for i, h := range hits {
+		ids[i] = h.id
+	}
+	if len(ids) == 0 {
+		ids = nil
+	}
+	return score, ids
 }
 
 // Search returns listed artists matching q, best first.

@@ -1,9 +1,9 @@
-# Areēs for Android
+# Ares for Android
 
 Configure Sol Mobile and choose **Connect to Sol**. Approve access to your
-own devices and select a reachable host running Areēs. The APK uses a
+own devices and select a reachable host running Ares. The APK uses a
 random authenticated loopback origin to carry WebView requests over the
-selected Sol connection. It contains no Areēs host, artist key generation,
+selected Sol connection. It contains no Ares host, artist key generation,
 Studio backend, downloader or library service. A failed connection returns
 to host selection. Existing local profile data is left in app storage.
 Uninstalling can delete that data. Use a signed upgrade.

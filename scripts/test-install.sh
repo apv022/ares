@@ -7,34 +7,24 @@ trap 'rm -rf "$t"' EXIT
 export HOME="$t/home" MOCK="$t"
 mkdir -p "$HOME" "$t/bin" "$t/bundle"
 export PATH="$t/bin:$PATH"
-cat > "$t/bin/gh" <<'MOCK'
-#!/bin/sh
-case "$1 $2" in
-  'auth status') exit 0;;
-  'release view') printf 'v0.1.0\n';;
-  'api repos/apv022/ares/commits/v0.1.0')
-    printf '%s\n' 0123456789012345678901234567890123456789;;
-  'api repos/apv022/ares/attestations/sha256:'*)
-    [ "$2" = "repos/apv022/ares/attestations/sha256:$MOCK_DIGEST" ] || exit 1
-    [ "${MOCK_ATTEST:-}" != missing ] || exit 0
-    printf '%s\n' '{"fixture":true}';;
-  'attestation verify')
-    [ "${3:-}" = --help ] && exit 0
-    [ "$4" = --bundle ] && [ "$(cat "$5")" = '{"fixture":true}' ] || exit 1
-    [ "$6" = --source-digest ] && [ "$7" = 0123456789012345678901234567890123456789 ] || exit 1
-    [ "$8" = --repo ] && [ "$9" = apv022/ares ] && [ "${10}" = --deny-self-hosted-runners ] || exit 1
-    case "$*" in *'--cert-identity https://github.com/apv022/ares/.github/workflows/android-release.yml@refs/heads/master'*) ;; *) exit 1;; esac
-    [ "${MOCK_ATTEST:-}" = pass ];;
-  *) exit 1;;
-esac
-MOCK
 cat > "$t/bin/curl" <<'MOCK'
 #!/bin/sh
+# Answers like GitHub: releases/latest redirects to the tag; downloads come from $MOCK.
+out='' url=''
 while [ "$#" -gt 0 ]; do
-  if [ "$1" = --output ]; then cp "$MOCK/asset.tar.gz" "$2"; exit 0; fi
+  case "$1" in
+    --output) out=$2; shift;;
+    --write-out) ;;
+    https://*) url=$1;;
+  esac
   shift
 done
-exit 1
+case "$url" in
+  https://github.com/apv022/ares/releases/latest) printf 'https://github.com/apv022/ares/releases/tag/v0.1.0';;
+  */releases/download/v0.1.0/SHA256SUMS) cp "$MOCK/SHA256SUMS" "$out";;
+  */releases/download/v0.1.0/ares-*.tar.gz) cp "$MOCK/asset.tar.gz" "$out";;
+  *) exit 22;;
+esac
 MOCK
 cat > "$t/bin/sol" <<'MOCK'
 #!/bin/sh
@@ -56,20 +46,27 @@ printf '%s\n' '<svg/>' > "$t/bundle/icon.svg"
 chmod +x "$t/bin/"* "$t/bundle/ares"
 tar -czf "$t/asset.tar.gz" -C "$t/bundle" ares app.json icon.svg
 if command -v sha256sum >/dev/null 2>&1; then
-  MOCK_DIGEST=$(sha256sum "$t/asset.tar.gz" | awk '{print $1}')
+  digest=$(sha256sum "$t/asset.tar.gz" | awk '{print $1}')
 else
-  MOCK_DIGEST=$(shasum -a 256 "$t/asset.tar.gz" | awk '{print $1}')
+  digest=$(shasum -a 256 "$t/asset.tar.gz" | awk '{print $1}')
 fi
-export MOCK_DIGEST
-if MOCK_ATTEST=missing sh "$repo/install.sh" >/dev/null 2>&1; then
-  echo "installer accepted missing evidence" >&2; exit 1
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64|Linux-amd64) name=ares-linux-amd64.tar.gz;; Linux-*) name=ares-linux-arm64.tar.gz;;
+  Darwin-x86_64) name=ares-darwin-amd64.tar.gz;; *) name=ares-darwin-arm64.tar.gz;;
+esac
+# A wrong checksum and a missing line must both stop the install before Sol hears of it.
+printf '%s  %s\n' 0000000000000000000000000000000000000000000000000000000000000000 "$name" > "$t/SHA256SUMS"
+if sh "$repo/install.sh" >/dev/null 2>&1; then
+  echo "installer accepted a checksum mismatch" >&2; exit 1
 fi
-if MOCK_ATTEST=fail sh "$repo/install.sh" >/dev/null 2>&1; then
-  echo "installer accepted an unattested archive" >&2; exit 1
+printf '%s  %s\n' "$digest" ares.apk > "$t/SHA256SUMS"
+if sh "$repo/install.sh" >/dev/null 2>&1; then
+  echo "installer accepted a release with no checksum for its archive" >&2; exit 1
 fi
 test ! -e "$t/registrations"
 test ! -e "$HOME/.local/bin/ares"
-MOCK_ATTEST=pass sh "$repo/install.sh"
-MOCK_ATTEST=pass sh "$repo/install.sh"
+printf '%s  %s\n' "$digest" ares.apk "$digest" "$name" > "$t/SHA256SUMS"
+sh "$repo/install.sh"
+sh "$repo/install.sh"
 test -x "$HOME/.local/bin/ares"
 test "$(wc -l < "$t/registrations" | tr -d ' ')" = 2

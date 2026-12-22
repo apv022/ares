@@ -1,6 +1,4 @@
-github.com/apv022/sol v0.3.2 h1:B24koQwIVhpW4GEMk7zOsQx+rhZneLW501MniN8n5F4=
-github.com/apv022/sol v0.3.2/go.mod h1:qe/q9L39Kd59hetjCmBx/FozMSQVBFZQQLxW1JimoEA=
-github.com/apv022/sol v0.3.14-0.20261219023659-c5692bc6e2e8 h1:P2lBfT/PMJI7ktikCc6lQWBXaHzrGdUn0d5f3BI1Kqs=
-github.com/apv022/sol v0.3.14-0.20261219023659-c5692bc6e2e8/go.mod h1:iPJXNBQZc0uRrio0HkeBWiTcjApjiXPSUgkyJaE0hhI=
 github.com/apv022/sol v0.3.15-0.20261219025822-de5e9fbc8068 h1:TluQJRFBEn3HrKDXYGC4LODmXy3rNOX46FiubIi8pYw=
 github.com/apv022/sol v0.3.15-0.20261219025822-de5e9fbc8068/go.mod h1:iPJXNBQZc0uRrio0HkeBWiTcjApjiXPSUgkyJaE0hhI=
+golang.org/x/image v0.49.0 h1:Qtqdy1fMtVp/Lg1555q6Xv/m6KmImY62ehi5b+qsbxI=
+golang.org/x/image v0.49.0/go.mod h1:Z/n6QWDp5NMaE+pq/cGnoSYXTDNMrrvXbw32qa2azgM=

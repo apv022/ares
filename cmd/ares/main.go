@@ -205,7 +205,7 @@ func (c *CLI) Run(args []string) error {
 	case "ui":
 		b, err := os.ReadFile(filepath.Join(c.dir, "ui.json"))
 		if err != nil {
-			return errors.New("no standalone UI is running for this data directory (start Areēs in Sol Apps)")
+			return errors.New("no standalone UI is running for this data directory (start Ares in Sol Apps)")
 		}
 		var u struct{ Addr, Token string }
 		if json.Unmarshal(b, &u) != nil {
@@ -794,7 +794,7 @@ func (a *admin) doHeaders(method, path string, body io.Reader, headers map[strin
 	if err != nil {
 		var ne *net.OpError
 		if errors.As(err, &ne) {
-			return nil, errors.New("no Ares node is running for this data directory (start Areēs in Sol Apps, or pass --dir)")
+			return nil, errors.New("no Ares node is running for this data directory (start Ares in Sol Apps, or pass --dir)")
 		}
 		return nil, err
 	}
@@ -832,7 +832,7 @@ func (a *admin) action(name string, args map[string]any, dry bool) (json.RawMess
 	}
 	resp, err := a.client(10 * time.Minute).Do(req)
 	if err != nil {
-		return nil, errors.New("no Ares node is running for this data directory (start Areēs in Sol Apps, or pass --dir)")
+		return nil, errors.New("no Ares node is running for this data directory (start Ares in Sol Apps, or pass --dir)")
 	}
 	return readReply(resp)
 }
@@ -931,7 +931,7 @@ func (c *CLI) serve(args []string) error {
 	var api sol.API
 	underSol := os.Getenv("SOL_APP_LISTEN") != ""
 	if !underSol && fixtureMode != "test" {
-		return fmt.Errorf("start Areēs from Sol Apps on your authorized host")
+		return fmt.Errorf("start Ares from Sol Apps on your authorized host")
 	}
 	if underSol {
 		cl, err := sol.FromEnv()

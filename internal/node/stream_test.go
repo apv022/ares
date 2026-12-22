@@ -138,7 +138,7 @@ func TestTwoListenersOneLibrary(t *testing.T) {
 	if !bytes.Contains(laptop("/api/action/ares.listening", "{}", "", 200), []byte(`"private_until"`)) {
 		t.Fatal("private session not shared")
 	}
-	files, _ := filepath.Glob(filepath.Join(drive, "Areēs", "Music", "Tide Band", "Singles", "*"))
+	files, _ := filepath.Glob(filepath.Join(drive, "Ares", "Music", "Tide Band", "Singles", "*"))
 	if len(files) != 1 {
 		t.Fatal(files)
 	}
@@ -167,10 +167,10 @@ func TestRejectVideoAndEscapes(t *testing.T) {
 	}
 	drive := t.TempDir()
 	t.Setenv("SOL_FILES", drive)
-	if err := os.Symlink(out, filepath.Join(drive, "Areēs")); err != nil {
+	if err := os.Symlink(out, filepath.Join(drive, "Ares")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := placeFile(filepath.Join(drive, "Areēs", "Music"), "file", "../../fixtures/audio/beep.wav", false); err == nil {
+	if _, err := placeFile(filepath.Join(drive, "Ares", "Music"), "file", "../../fixtures/audio/beep.wav", false); err == nil {
 		t.Fatal("escaped SolDrive")
 	}
 	for _, rel := range []string{"../file", "link/file"} {

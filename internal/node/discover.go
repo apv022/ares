@@ -192,16 +192,33 @@ func (n *Node) mergeLibrary(res *SearchResult) {
 	res.Hits = unique
 	q := strings.ToLower(res.Query)
 	rows := n.Library()
-	sort.SliceStable(rows, func(i, j int) bool {
-		return strings.EqualFold(rows[i].Title, q) && !strings.EqualFold(rows[j].Title, q)
-	})
+	// Typo-tolerant, best matches first: exact title, then exact or prefix words, then close.
+	rank := map[*LibraryView]int{}
+	var matched []LibraryView
 	for _, row := range rows {
 		if row.Track == nil || !row.Available || seen[key{row.Artist, row.Track.ID}] {
 			continue
 		}
-		if !strings.Contains(strings.ToLower(row.Title+" "+row.Name+" "+row.Album), q) {
+		m := fuzzyContains(res.Query, row.Title, row.Name, row.Album)
+		if m == matchNone {
 			continue
 		}
+		if strings.EqualFold(row.Title, q) {
+			m = matchExact + 1
+		}
+		matched = append(matched, row)
+		rank[&matched[len(matched)-1]] = m
+	}
+	order := make([]int, len(matched))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool { return rank[&matched[order[i]]] > rank[&matched[order[j]]] })
+	rows = rows[:0]
+	for _, i := range order {
+		rows = append(rows, matched[i])
+	}
+	for _, row := range rows {
 		row.KeptPath = ""
 		row.Source = ""
 		res.Library = append(res.Library, row)

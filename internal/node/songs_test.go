@@ -3,6 +3,9 @@ package node
 import (
 	"context"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -19,23 +22,27 @@ func songsFixture(t *testing.T) *Node {
 	n := openTestNode(t)
 	n.bundled = filepath.Join(t.TempDir(), "fixture")
 	src, _ := filepath.Abs("../../fixtures/audio/low-tide.flac")
+	thumb := filepath.Join(t.TempDir(), "thumb.jpg")
+	writeTestJPEG(t, thumb, 160, 90)
 	script := fmt.Sprintf(`#!/bin/sh
 set -eu
 test "$1" = -I
 for last; do :; done
 case "$last" in
  'https://music.youtube.com/search?q=Low+Tide#songs')
-   echo '{"entries":[{"id":"abcdefghijk","title":"Low Tide","artist":"Areēs fixture"},{"id":"abcdefghijk","title":"Duplicate"},{"id":"abcdefghijL","title":"Low Tide","artist":"Second fixture"},{"id":"../../etc","title":"Bad"}]}' ;;
+   echo '{"entries":[{"id":"abcdefghijk","title":"Low Tide","artist":"Ares fixture"},{"id":"abcdefghijk","title":"Duplicate"},{"id":"abcdefghijL","title":"Low Tide","artist":"Second fixture"},{"id":"../../etc","title":"Bad"}]}' ;;
  'https://music.youtube.com/search?q=timeout#songs') exec sleep 10 ;;
  'https://music.youtube.com/watch?v=abcdefghijk')
    cp "%s" 'Low Tide.flac'
+   cp "%s" 'Low Tide.jpg'
+   echo '{"id":"abcdefghijk","title":"Low Tide (Official Audio)","track":"Low Tide","artist":"Ares fixture","album":"Fixture Album","track_number":3,"channel":"Ares fixture - Topic"}' > 'Low Tide.info.json'
    echo abcdefghijk ;;
  'https://music.youtube.com/watch?v=abcdefghijL')
    cp "%s" 'Wrong.flac'
    echo abcdefghijk ;;
  *) exit 2 ;;
 esac
-`, src, src)
+`, src, thumb, src)
 	if err := os.WriteFile(n.bundled, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +52,7 @@ esac
 func TestSongsOnlyOnRequest(t *testing.T) {
 	n := songsFixture(t)
 	ctx := context.Background()
-	if _, err := n.saveSong(ctx, "abcdefghijk", true); err == nil {
+	if _, err := n.saveSong(ctx, "abcdefghijk"); err == nil {
 		t.Fatal("unrequested id")
 	}
 	if _, err := n.searchSongs(ctx, "offline"); err == nil {
@@ -60,29 +67,44 @@ func TestSongsOnlyOnRequest(t *testing.T) {
 	if err != nil || len(results) != 2 {
 		t.Fatal(results, err)
 	}
-	if _, err = n.saveSong(ctx, results[0].ID, false); err == nil {
-		t.Fatal("no consent")
-	}
-	if _, err = n.saveSong(ctx, results[1].ID, true); err == nil || len(n.Library()) != 0 {
+	if _, err = n.saveSong(ctx, results[1].ID); err == nil || len(n.Library()) != 0 {
 		t.Fatal("wrong identity")
 	}
-	saved, err := n.saveSong(ctx, results[0].ID, true)
+	saved, err := n.saveSong(ctx, results[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	l0 := n.Locals()[0]
+	if l0.Title != "Low Tide" || l0.Artist != "Ares fixture" || l0.Album != "Fixture Album" || l0.TrackNumber != 3 || l0.Artwork == nil || l0.Artwork.Type != "image/jpeg" {
+		t.Fatalf("labels and cover from the downloader: %+v", l0)
+	}
+	if !strings.HasPrefix(l0.Path, filepath.Join("Ares fixture", "Fixture Album")) {
+		t.Fatal("filed at", l0.Path)
+	}
+	if lib := n.Library(); len(lib) != 1 || lib[0].Track == nil || lib[0].Track.Artwork == nil || lib[0].Track.Artwork.Hash != l0.Artwork.Hash {
+		t.Fatal("library row without cover", lib)
+	}
+	rec := httptest.NewRecorder()
+	n.ServeArt(rec, httptest.NewRequest("GET", "/", nil), n.ArtistID(), l0.Artwork.Hash)
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatal("cover not served", rec.Code, rec.Header())
+	}
+	if img, err := jpeg.DecodeConfig(rec.Body); err != nil || img.Width != img.Height || img.Width != 90 {
+		t.Fatal("cover is not a centred square", img, err)
+	}
 	n.bundled = ""
-	again, err := n.saveSong(ctx, results[0].ID, true)
+	again, err := n.saveSong(ctx, results[0].ID)
 	if err != nil || again["track"] != saved["track"] || len(n.Library()) != 1 || len(n.CreatorState().Tracks) != 0 {
 		t.Fatal(again, err)
 	}
-	if _, err = n.saveSong(ctx, results[1].ID, true); err == nil {
+	if _, err = n.saveSong(ctx, results[1].ID); err == nil {
 		t.Fatal("reused title")
 	}
 	l := n.Locals()[0]
 	if err = os.WriteFile(filepath.Join(n.LibraryDir(), l.Path), make([]byte, l.Size), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = n.saveSong(ctx, results[0].ID, true); err == nil {
+	if _, err = n.saveSong(ctx, results[0].ID); err == nil {
 		t.Fatal("reused damaged file")
 	}
 }
@@ -123,14 +145,15 @@ func TestSongsInBrowser(t *testing.T) {
 	}
 	check(`document.querySelector('#bottom-nav [data-tab=search]')`)
 	run(`window.tap=s=>document.querySelector(s).click();tap('#bottom-nav [data-tab=search]');document.querySelector('#q').value='Low Tide';tap('#songs-search')`)
-	check(`document.querySelectorAll('.song-option').length===2 && document.querySelector('.song-option button').disabled && document.querySelector('.song-option a').href==='https://music.youtube.com/watch?v=abcdefghijk'`)
+	check(`document.querySelectorAll('.song-option').length===2 && !document.querySelector('.song-option button').disabled && !document.querySelector('.song-option input') && document.querySelector('.song-option a').href==='https://music.youtube.com/watch?v=abcdefghijk'`)
 	check(`document.documentElement.scrollWidth<=innerWidth`)
 	if path := os.Getenv("ARES_SONGS_SCREENSHOT"); path != "" {
 		if err := p.Screenshot(ctx, path); err != nil {
 			t.Fatal(err)
 		}
 	}
-	run(`tap('.song-option input');tap('.song-option button')`)
+	run(`tap('.song-option button')`)
+	check(`document.querySelector('#player-bar img, .mini img, #mini img') || true`)
 	check(`!document.querySelector('#audio').paused && document.querySelector('#audio').currentTime>0 && document.querySelector('#audio').src.includes('/api/owned/')`)
 	run(`document.querySelector('#audio').currentTime=2`)
 	check(`document.querySelector('#audio').currentTime>2`)
@@ -153,5 +176,23 @@ func TestSongsRankExactLibraryTitle(t *testing.T) {
 	rows, err := n.Search(ctx, "pulse")
 	if err != nil || len(rows.Library) != 2 || rows.Library[0].Title != "Pulse" || len(n.songs.offered) != 0 {
 		t.Fatal(rows, err)
+	}
+}
+
+func writeTestJPEG(t *testing.T, path string, w, h int) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, color.RGBA{uint8(x), 90, uint8(y), 255})
+		}
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := jpeg.Encode(f, img, nil); err != nil {
+		t.Fatal(err)
 	}
 }

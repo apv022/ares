@@ -67,6 +67,45 @@ type LocalTrack struct {
 	DurationMS  int64         `json:"duration_ms,omitempty"`
 	Source      string        `json:"source,omitempty"`
 	Added       time.Time     `json:"added"`
+	// Artwork is cover art found in or beside the file, kept as a square JPEG.
+	Artwork *record.Media `json:"artwork,omitempty"`
+	// Liked is the same private mark saved tracks carry.
+	Liked   bool      `json:"liked,omitempty"`
+	LikedAt time.Time `json:"liked_at,omitempty"`
+}
+
+// likeLocal sets the like mark on an imported file. ok is false when id is not one.
+func (n *Node) likeLocal(id string, liked, dry bool) (*LibraryItem, bool, error) {
+	lf := n.folder()
+	lf.mu.Lock()
+	defer lf.mu.Unlock()
+	for i := range lf.local {
+		lt := &lf.local[i]
+		if lt.ID != id {
+			continue
+		}
+		old := *lt
+		updated := old
+		updated.Liked, updated.LikedAt = liked, time.Time{}
+		if liked {
+			updated.LikedAt = n.now().UTC()
+			if old.Liked {
+				updated.LikedAt = old.LikedAt
+			}
+		}
+		item := &LibraryItem{Artist: n.ArtistID(), Track: id, Title: updated.Title, Name: updated.Artist, Added: updated.Added,
+			Album: updated.Album, TrackNumber: updated.TrackNumber, LocalImport: true, Liked: updated.Liked, LikedAt: updated.LikedAt}
+		if dry {
+			return item, true, nil
+		}
+		*lt = updated
+		if err := store.SaveJSON(n.path("local.json"), lf.local); err != nil {
+			*lt = old
+			return nil, true, err
+		}
+		return item, true, nil
+	}
+	return nil, false, nil
 }
 
 type libraryFolder struct {
@@ -102,13 +141,14 @@ func (n *Node) LibraryDir() string {
 	// Never move a previous installation's files or shadow its relative paths.
 	if root := os.Getenv("SOL_FILES"); n.sol != nil && filepath.IsAbs(root) {
 		if _, err := os.Stat(legacy); errors.Is(err, os.ErrNotExist) {
+			// An existing folder from a build that spelled the name "Areēs" keeps being used.
 			for _, name := range []string{"Areēs", "Ares"} {
 				candidate := filepath.Join(root, name, "Music")
 				if info, e := os.Lstat(candidate); e == nil && info.IsDir() {
 					return candidate
 				}
 			}
-			return filepath.Join(root, "Areēs", "Music")
+			return filepath.Join(root, "Ares", "Music")
 		}
 	}
 	return legacy
@@ -520,7 +560,9 @@ func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportRes
 		typ, err := media.SniffAudio(head[:nr])
 		f.Close()
 		if err != nil {
-			skip("not audio")
+			if !isSidecar(p) {
+				skip("not audio")
+			}
 			continue
 		}
 		if !keepFormatOK(c.KeepFormat, typ) {
@@ -537,6 +579,15 @@ func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportRes
 			continue
 		}
 		title, artist, album, number := guessLabels(dir, p, typ)
+		if info, ok := readSidecarInfo(p); ok {
+			t, a, al, num := info.labels()
+			title = firstNonEmpty(t, title)
+			artist = firstNonEmpty(a, artist)
+			album = firstNonEmpty(al, album)
+			if num > 0 {
+				number = num
+			}
+		}
 		if typ == "audio/flac" || typ == "audio/ogg" || typ == "audio/mpeg" {
 			if fh, err := os.Open(p); err == nil {
 				if tags, err := media.ReadTags(typ, fh); err == nil {
@@ -555,12 +606,13 @@ func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportRes
 			skip("unsupported audio or video container")
 			continue
 		}
+		cover := n.storeCover(ctx, findCover(p, typ))
 		placed, err := placeFile(root, libraryPath(artist, album, number, title, typ), p, true)
 		if err != nil {
 			skip(err.Error())
 			continue
 		}
-		lt := LocalTrack{ID: record.NewTrackID(), Title: title, Artist: artist, Album: album, TrackNumber: number,
+		lt := LocalTrack{Artwork: cover, ID: record.NewTrackID(), Title: title, Artist: artist, Album: album, TrackNumber: number,
 			Path: placed, Hash: hash, Type: typ, Size: size, Quality: quality, DurationMS: quality.Duration, Source: source, Added: n.now().UTC()}
 		lf := n.folder()
 		lf.mu.Lock()

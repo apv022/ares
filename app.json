@@ -1,6 +1,6 @@
 {
   "id": "ares",
-  "name": "Areēs",
+  "name": "Ares",
   "version": "0.1.0",
   "description": "Music you host yourself: publish signed catalogs, play and follow artists, and Discover through independent indexes.",
   "exec": "ares",
@@ -15,6 +15,10 @@
     "any"
   ],
   "folders": [
+    {
+      "path": "Ares",
+      "mode": "write"
+    },
     {
       "path": "Areēs",
       "mode": "write"
@@ -319,12 +323,11 @@
     },
     {
       "name": "ares.song_save",
-      "description": "Save an authorized recent Songs result in the private host library.",
+      "description": "Save a recent Songs result, with its cover art and tags, in the private host library.",
       "input": {
         "type": "object",
         "required": [
-          "id",
-          "authorized"
+          "id"
         ],
         "properties": {
           "authorized": {

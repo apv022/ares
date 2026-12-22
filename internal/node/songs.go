@@ -109,9 +109,9 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 	return out, nil
 }
 
-func (n *Node) saveSong(ctx context.Context, id string, authorized bool) (map[string]string, error) {
-	if !authorized || !songID.MatchString(id) {
-		return nil, sol.Errorf("forbidden", "Permission to save this song is required.")
+func (n *Node) saveSong(ctx context.Context, id string) (map[string]string, error) {
+	if !songID.MatchString(id) {
+		return nil, sol.Errorf("bad_request", "Not a Songs result.")
 	}
 	if !n.songs.TryLock() {
 		return nil, sol.Errorf("busy", "Another song request is running.")

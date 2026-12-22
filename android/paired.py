@@ -40,7 +40,7 @@ def seed(sol):
 
     wait("Sol host", lambda: sol("status", "--json"))
     sol("app", "install", work / "host-app")
-    wait("managed Areēs", lambda: action("status"))
+    wait("managed Ares", lambda: action("status"))
     action("set", mode="creator")
     buf = io.BytesIO()
     with wave.open(buf, "wb") as f:
@@ -237,10 +237,9 @@ def device(sol, drive):
     capture("songs")
     if trace.read_text().splitlines() != ["search"]:
         raise RuntimeError("Expected one host query and no audio")
-    control(".*permission to save.*")
     control("Save and play Harbor|Save & play")
     playback(3, title="Harbor")
-    copies = list((drive / "Areēs" / "Music").rglob("*.wav"))
+    copies = list((drive / "Ares" / "Music").rglob("*.wav"))
     if len(copies) != 1 or copies[0].read_bytes() != (work / "original.wav").read_bytes():
         raise RuntimeError("Expected one byte-identical SolDrive recording")
     print("PASS verified private SolDrive audio")

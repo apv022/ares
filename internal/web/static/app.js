@@ -68,6 +68,9 @@
   const tkey = (artist, track) => artist + '/' + track;
   function indexLibrary() { lib.clear(); for (const it of savedTracks) lib.set(tkey(it.artist, it.track), it); }
   const libItem = (e) => e && lib.get(tkey(e.artist, e.track));
+  // Library rows can be liked, imported files and saved Studio tracks included; an unsaved
+  // Studio preview cannot.
+  const likable = (e) => !!e && (!e.draftHash || !!libItem(e));
   const svg = (id, size = 22) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('width', size); s.setAttribute('height', size); s.setAttribute('aria-hidden', 'true'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#' + id); s.append(u); return s; };
   function iconButton(id, label, fn, cls = 'icon-btn ghost') { const b = el('button', cls); b.type = 'button'; b.setAttribute('aria-label', label); b.title = label; b.append(svg(id, 20)); b.addEventListener('click', guard(fn)); return b; }
   function button(label, cls, fn) { const b = el('button', cls, label); b.type = 'button'; b.addEventListener('click', guard(fn)); return b; }
@@ -118,7 +121,7 @@
     }
   }
   async function toggleLike(e) {
-    if (!e || e.draftHash) { toast('Private imports can be saved, not liked', true); return; }
+    if (!likable(e)) { toast('Save this track to the Library to like it', true); return; }
     const it = libItem(e);
     const liked = !(it && it.liked);
     await act('ares.like', { artist: e.artist, track: e.track, liked });
@@ -131,7 +134,6 @@
     b.dataset.like = tkey(e.artist, e.track); b.dataset.title = e.title;
     b.append(svg('i-heart', size));
     b.addEventListener('click', guard(async (ev) => { ev.stopPropagation(); await toggleLike(e); }));
-    if (e.draftHash) b.disabled = true;
     return b;
   }
 
@@ -191,10 +193,8 @@
       e.draftHash ? null : { label: 'Start radio', icon: 'i-radio', fn: () => startRadio(e) },
       e.draftHash ? null : { label: 'Go to artist', icon: 'i-people', fn: () => openArtist(e.artist) },
     ];
-    if (!e.draftHash) {
-      if (!it) items.push({ label: 'Save to Library', icon: 'i-plus', fn: async () => { await act('ares.save', { artist: e.artist, track: e.track }); await loadLibraryData(); toast('Saved'); rerenderLibraryIfOpen(); } });
-      items.push({ label: it && it.liked ? 'Remove from Liked' : 'Add to Liked', icon: 'i-heart', fn: () => toggleLike(e) });
-    }
+    if (!e.draftHash && !it) items.push({ label: 'Save to Library', icon: 'i-plus', fn: async () => { await act('ares.save', { artist: e.artist, track: e.track }); await loadLibraryData(); toast('Saved'); rerenderLibraryIfOpen(); } });
+    if (likable(e)) items.push({ label: it && it.liked ? 'Remove from Liked' : 'Add to Liked', icon: 'i-heart', fn: () => toggleLike(e) });
     if (it) {
       items.push({label: 'Audio details',icon:'i-note',fn:() => {
         $('quality-text').textContent=qualityLabel(it.quality);
@@ -243,7 +243,7 @@
     }));
     row.append(main);
     if (opts.badges) for (const b of opts.badges) row.append(el('span', 'badge ' + (b.cls || ''), b.text));
-    if (!e.draftHash && opts.like !== false) row.append(likeButton(e));
+    if (likable(e) && opts.like !== false) row.append(likeButton(e));
     const more = iconButton('i-more', 'More for ' + e.title, () => openMenu(more, e.title, [...(opts.menu || []), ...trackMenuItems(e)]));
     row.append(more);
     if (P.current && tkey(P.current.artist, P.current.track) === row.dataset.key) row.classList.add('playing');
@@ -610,7 +610,7 @@
       if (!r.ok) { const b = await r.json(); throw new Error(b.error.message); }
     } catch (e) { toast(e.message, true); }
   });
-  let seeking = false, lastSave = 0;
+  let seeking = false, lastSave = 0, npOpenedAt = 0;
   function tick() {
     const d = audio.duration, c = audio.currentTime;
     for (const id of ['t-cur', 'np-cur']) $(id).textContent = fmt(c);
@@ -629,7 +629,7 @@
   audio.addEventListener('timeupdate', tick);
   for (const id of ['seek', 'np-seek']) {
     $(id).addEventListener('input', () => { seeking = true; const d = audio.duration; if (d) for (const t of ['t-cur', 'np-cur']) $(t).textContent = fmt(d * Number($(id).value) / 1000); });
-    $(id).addEventListener('change', () => { if (audio.duration) audio.currentTime = audio.duration * Number($(id).value) / 1000; seeking = false; positionState(); saveSoon(); });
+    $(id).addEventListener('change', () => { if (id === 'np-seek' && Date.now() - npOpenedAt < 400) { seeking = false; tick(); return; } if (audio.duration) audio.currentTime = audio.duration * Number($(id).value) / 1000; seeking = false; positionState(); saveSoon(); });
   }
 
   // The session resumes on this host after a reload, paused where it was.
@@ -698,7 +698,7 @@
     $('np-title').textContent = e.title;
     $('np-artist').textContent = e.name;
     $('np-from').textContent = P.from || 'Ares';
-    for (const b of [$('p-like'), $('np-like')]) { b.dataset.like = tkey(e.artist, e.track); b.dataset.title = e.title; b.disabled = !!e.draftHash; }
+    for (const b of [$('p-like'), $('np-like')]) { b.dataset.like = tkey(e.artist, e.track); b.dataset.title = e.title; b.disabled = !likable(e); }
     refreshLikes();
     const url = artURL(e.artist, e.artwork);
     for (const [id, cls] of [['p-cover', 'sm'], ['np-art', 'xl']]) {
@@ -815,8 +815,12 @@
       if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy)) {
         if (dx < 0) { if (!next()) toast('Nothing up next'); } else prev();
       } else if (onDown && dy > 80 && dy > Math.abs(dx)) onDown();
-      else if (onTap && Math.abs(dx) < 8 && Math.abs(dy) < 8 && Date.now() - t0 < 500 && e.type === 'pointerup') onTap(e);
+      // A tap acts on the click that follows, not on pointerup: anything opened at pointerup
+      // sits under the finger when that click lands (the full player's seek bar did).
+      else if (onTap && Math.abs(dx) < 8 && Math.abs(dy) < 8 && Date.now() - t0 < 500 && e.type === 'pointerup') tapPending = true;
     };
+    let tapPending = false;
+    target.addEventListener('click', (e) => { if (tapPending) { tapPending = false; onTap(e); } });
     target.addEventListener('pointerup', end);
     target.addEventListener('pointercancel', end);
   }
@@ -831,7 +835,7 @@
   let npPanel = '';
   function openPlayer(panel) {
     if (!P.current) return;
-    if (!np.open) np.showModal();
+    if (!np.open) { npOpenedAt = Date.now(); np.showModal(); }
     showNpPanel(panel || '');
   }
   function showNpPanel(name) {
@@ -1084,11 +1088,37 @@
 
   // ---------- Navigation ----------
   let tabNow = 'home', tabBefore = 'home';
+  // Back: every screen change is a history entry, so the browser's back button and Android's
+  // back gesture return to the page before. Open sheets and dialogs close first.
+  const navDepth = () => (history.state && history.state.depth) || 0;
+  function navTo(hash) {
+    if (location.hash === hash) { history.replaceState({ depth: navDepth() }, '', hash); return; }
+    history.pushState({ depth: navDepth() + 1 }, '', hash);
+  }
+  function closeTopOverlay() {
+    if (!menu.hidden) { closeMenu(); return true; }
+    const open = [...document.querySelectorAll('dialog[open]')];
+    if (open.length) { open[open.length - 1].close(); return true; }
+    return false;
+  }
+  // Called by the Android shell for the system back button and gesture. False means there is
+  // nothing to go back to, so the app moves to the background.
+  window.aresBack = () => {
+    if (closeTopOverlay()) return true;
+    if (navDepth() > 0) { history.back(); return true; }
+    return false;
+  };
+  window.addEventListener('popstate', guard(async () => {
+    if (closeTopOverlay()) { history.pushState({ depth: navDepth() + 1 }, '', location.hash); return; }
+    const tab = decodeURIComponent(location.hash.slice(1));
+    if (tab.startsWith('artist/')) await openArtist(tab.slice(7), true);
+    else show(['home', 'search', 'following', 'library', 'studio'].includes(tab) ? tab : 'home', true);
+  }));
   function show(tab, keepHash) {
     if (tab === 'studio' && !(state && ['creator', 'both'].includes(state.config.mode))) { tab = 'home'; keepHash = false; }
     if (tab !== 'artist') tabBefore = tab;
     tabNow = tab;
-    document.querySelector('.top .brand span').textContent = ({library:'Library', following:'Following', studio:'Studio'})[tab] || 'Areēs';
+    document.querySelector('.top .brand span').textContent = ({library:'Library', following:'Following', studio:'Studio'})[tab] || 'Ares';
     if (tab !== 'studio') stopFetchPoll();
     for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-current', String(b.dataset.tab === tab || (tab === 'artist' && b.dataset.tab === tabBefore)));
     for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== tab;
@@ -1097,7 +1127,7 @@
     if (tab === 'library') guard(loadLibrary)();
     if (tab === 'studio') guard(loadStudio)();
     if (tab === 'search') setTimeout(() => { if (!$('q').value) $('q').focus({ preventScroll: true }); }, 0);
-    if (!keepHash) history.replaceState(null, '', '#' + tab);
+    if (!keepHash) navTo('#' + tab);
     $('main').scrollTop = 0; scrollTo(0, 0);
   }
   for (const nav of [$('tabs'), $('bottom-nav')]) nav.addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) show(b.dataset.tab); });
@@ -1234,7 +1264,7 @@
     try { songs = await act('ares.songs', { query }); }
     catch (err) { if (seq === songSerial) box.lastChild.textContent = err.message; return; }
     if (seq !== songSerial) return;
-    box.lastChild.textContent = songs.length ? 'External results. Save only audio you have permission to download.' : 'No matching songs.';
+    box.lastChild.textContent = songs.length ? 'External results.' : 'No matching songs.';
     for (const song of songs) {
       const row = el('article', 'song-option');
       const link = el('a', 'tinted', 'Open in YouTube');
@@ -1242,27 +1272,20 @@
       link.referrerPolicy = 'no-referrer';
       const tools = el('div', 'row-actions');
       const save = button('Save & play', 'plain', async () => {
-        if (!permission.checked) return;
         save.disabled = true;
         try {
-          const saved = await act('ares.song_save', {id: song.id, authorized: true});
+          const saved = await act('ares.song_save', {id: song.id});
           await loadLibraryData();
           if (seq !== songSerial) return;
           const item = savedTracks.find(it => it.artist === saved.artist && it.track === saved.track);
           if (!item?.available) throw new Error('Check the saved track on the host.');
           await playNow(entryFromLib(item), 'Library');
-        } finally { save.disabled = !permission.checked; }
+        } finally { save.disabled = false; }
       });
-      const label = el('label', 'hint'), permission = el('input');
-      permission.type = 'checkbox';
-      permission.setAttribute('aria-label', 'I have permission to save ' + song.title);
       save.setAttribute('aria-label', 'Save and play ' + song.title);
       link.setAttribute('aria-label', 'Open ' + song.title + ' in YouTube');
-      save.disabled = true;
-      permission.onchange = () => { save.disabled = !permission.checked; };
-      label.append(permission, document.createTextNode(' I have permission to save this song privately'));
       tools.append(link, save);
-      row.append(el('strong', null, song.title), el('p', 'hint', song.artist || 'YouTube Music'), label, tools);
+      row.append(el('strong', null, song.title), el('p', 'hint', song.artist || 'YouTube Music'), tools);
       box.append(row);
     }
   }));
@@ -1378,15 +1401,16 @@
   $('open-form').addEventListener('submit', guard(async (e) => { e.preventDefault(); const l = $('link').value.trim(); if (l) await openArtist(l); }));
 
   // ---------- Artist page ----------
-  async function openArtist(link) {
+  async function openArtist(link, fromHistory) {
     const v = await act('ares.open', { link });
     renderArtist(v);
     show('artist', true);
-    history.replaceState(null, '', '#artist/' + v.artist);
+    if (fromHistory) history.replaceState({ depth: navDepth() }, '', '#artist/' + v.artist);
+    else navTo('#artist/' + v.artist);
   }
   function renderArtist(v) {
     const box = $('artist'); box.replaceChildren();
-    const back = button('Back', 'plain back', () => show(tabBefore)); back.prepend(svg('i-down', 18));
+    const back = button('Back', 'plain back', () => { if (navDepth() > 0) history.back(); else show(tabBefore); }); back.prepend(svg('i-down', 18));
     box.append(back);
     if (!v.catalog) { const e = el('div', 'empty'); e.append(el('h3', null, 'Withdrawn'), el('p', null, 'The artist withdrew this catalog.')); box.append(e); return; }
     const c = v.catalog;
@@ -2275,14 +2299,22 @@
 
   // Start: settings, Library, then the saved session (paused, never autoplaying).
   const trackKey = tkey;
+  const startHash = (() => {
+    const tab = decodeURIComponent(location.hash.slice(1));
+    if (tab.startsWith('artist/')) return location.hash;
+    return '#' + (['home', 'search', 'following', 'library', 'studio'].includes(tab) ? tab : tab === 'discover' ? 'search' : 'home');
+  })();
+  history.replaceState({ depth: 0 }, '', startHash);
   guard(async () => {
     await loadSettings();
     await loadLibraryData();
     try { await restoreSession(); } catch (e) { toast(e.message, true); }
     renderPlaying(); renderControls(); renderSleep();
-    const tab = decodeURIComponent(location.hash.slice(1));
+    // Someone who already moved on while this loaded keeps the page they chose.
+    if (navDepth() > 0 || location.hash !== startHash) return;
+    const tab = decodeURIComponent(startHash.slice(1));
     if (tab.startsWith('artist/')) {
-      try { await openArtist(tab.slice(7)); } catch (e) { show('home'); throw e; }
-    } else show(['home', 'search', 'following', 'library', 'studio'].includes(tab) ? tab : tab === 'discover' ? 'search' : 'home');
+      try { await openArtist(tab.slice(7), true); } catch (e) { show('home'); throw e; }
+    } else show(tab, true);
   })();
 })();

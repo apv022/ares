@@ -81,6 +81,12 @@ func (n *Node) ServePlay(w http.ResponseWriter, r *http.Request, artist, track s
 
 // ServeArt writes artwork the artist's catalog names (cover or a track's), verified first.
 func (n *Node) ServeArt(w http.ResponseWriter, r *http.Request, artist, hash string) {
+	if artist == n.ArtistID() {
+		if m := n.localArt(hash); m != nil {
+			n.serveLocalArt(w, r, m)
+			return
+		}
+	}
 	v := n.known(artist)
 	if v == nil || v.Catalog == nil {
 		writeErr(w, sol.Errorf("not_found", "unknown artist"))

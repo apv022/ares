@@ -670,10 +670,10 @@ func (n *Node) Library() []LibraryView {
 	for i := len(locals) - 1; i >= 0; i-- {
 		lt := locals[i]
 		lv := LibraryView{LibraryItem: LibraryItem{Artist: n.key.ID(), Track: lt.ID, Title: lt.Title, Name: lt.Artist, Added: lt.Added,
-			Album: lt.Album, TrackNumber: lt.TrackNumber, LocalImport: true}, Quality: lt.Quality, LocalFile: true, Source: lt.Source, KeptPath: lt.Path}
+			Album: lt.Album, TrackNumber: lt.TrackNumber, LocalImport: true, Liked: lt.Liked, LikedAt: lt.LikedAt}, Quality: lt.Quality, LocalFile: true, Source: lt.Source, KeptPath: lt.Path}
 		if info, err := os.Lstat(filepath.Join(root, lt.Path)); err == nil && info.Size() == lt.Size {
 			lv.Available = true
-			lv.Track = &record.Track{ID: lt.ID, Title: lt.Title, DurationMS: lt.DurationMS,
+			lv.Track = &record.Track{ID: lt.ID, Title: lt.Title, DurationMS: lt.DurationMS, Artwork: lt.Artwork,
 				Media: record.Media{Hash: lt.Hash, Type: lt.Type, Size: lt.Size}}
 		}
 		out = append(out, lv)
