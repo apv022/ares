@@ -65,6 +65,10 @@ type YTArtist struct {
 	Thumb string `json:"thumb,omitempty"`
 }
 
+// fixtureYTMURL is set only in the Android test peer's build (with -ldflags -X), so its
+// searches fall back to the yt-dlp fixture instead of the real YouTube Music API.
+var fixtureYTMURL string
+
 func (n *Node) ytmCall(ctx context.Context, endpoint string, body map[string]any) (map[string]any, error) {
 	body["context"] = map[string]any{"client": map[string]any{
 		"clientName": "WEB_REMIX", "clientVersion": "1." + time.Now().UTC().Format("20060102") + ".01.00", "hl": "en",
@@ -75,8 +79,12 @@ func (n *Node) ytmCall(ctx context.Context, endpoint string, body map[string]any
 	}
 	base := ytmBase
 	policy := netx.Policy{AllowClearnet: true}
-	if n.ytmURL != "" {
-		base, policy.AllowLocal = n.ytmURL, true
+	fake := n.ytmURL
+	if fake == "" {
+		fake = fixtureYTMURL
+	}
+	if fake != "" {
+		base, policy.AllowLocal = fake, true
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
@@ -86,7 +94,7 @@ func (n *Node) ytmCall(ctx context.Context, endpoint string, body map[string]any
 			"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
 			"Origin":     "https://music.youtube.com", "Referer": "https://music.youtube.com/",
 		})
-		if err == nil || ctx.Err() != nil || n.ytmURL != "" {
+		if err == nil || ctx.Err() != nil || fake != "" {
 			break
 		}
 		time.Sleep(time.Duration(attempt+1) * 400 * time.Millisecond)

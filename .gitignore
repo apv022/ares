@@ -5,3 +5,4 @@
 /cmd/ares/payload/yt-dlp_linux*
 /build/
 /cmd/ares/audio/runtime/
+__pycache__/

@@ -24,7 +24,8 @@ mkdir "$runtime"
   touch python._pth modules.zip NOTICES
   sha256sum python python._pth modules.zip NOTICES > SHA256SUMS
 )
-(cd "$work/src" && go build -trimpath -o "$work/host-app/ares" ./cmd/ares)
+# Searches skip the real YouTube Music API and use the yt-dlp fixture above.
+(cd "$work/src" && go build -trimpath -ldflags "-X github.com/apv022/ares/internal/node.fixtureYTMURL=http://127.0.0.1:9/" -o "$work/host-app/ares" ./cmd/ares)
 (cd "$s" && go build -trimpath -o "$work/sol" ./cmd/sol)
 ln -s "$JAVA_HOME" "$work/tc/jdk"
 ln -s "$ANDROID_HOME" "$work/tc/sdk"
