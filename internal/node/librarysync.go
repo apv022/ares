@@ -35,10 +35,16 @@ import (
 type syncEvent struct {
 	T        time.Time     `json:"t"`
 	Dev      string        `json:"dev"`
-	Op       string        `json:"op"` // "like", "playlist" or "playlist_delete"
+	Op       string        `json:"op"` // "like", "playlist", "playlist_delete", or (historysync.go) "play", "listen", "history", "private"
 	Hash     string        `json:"hash,omitempty"`
 	Liked    bool          `json:"liked,omitempty"`
 	Playlist *syncPlaylist `json:"playlist,omitempty"`
+	Ref      *syncRef      `json:"ref,omitempty"`     // play, listen
+	Secs     int           `json:"secs,omitempty"`    // listen
+	Counted  bool          `json:"counted,omitempty"` // listen: long enough to count as a play
+	Off      bool          `json:"off,omitempty"`     // history
+	Erase    bool          `json:"erase,omitempty"`   // history
+	Until    *time.Time    `json:"until,omitempty"`   // private
 }
 
 type syncPlaylist struct {
@@ -59,6 +65,16 @@ type librarySync struct {
 	mu      sync.Mutex // own log file
 	dev     string
 	applied map[string]time.Time // newest change applied per key ("like:<hash>", "pl:<id>")
+
+	sessionShape string // the song and Up next last written to <device>.session.json
+	sessionAt    time.Time
+	synced       time.Time // when this device last read the others' changes
+}
+
+func (s *librarySync) lastSync() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.synced
 }
 
 func (n *Node) libsync() *librarySync {
@@ -119,18 +135,18 @@ func (n *Node) share(e syncEvent) {
 	if info != nil && info.Size() > 1<<20 {
 		compactLog(path)
 	}
-	key := e.Op + ":" + e.Hash
-	if e.Playlist != nil {
-		key = "pl:" + e.Playlist.ID
-	}
-	s.applied[key] = e.T
+	s.applied[eventKey(e)] = e.T
 }
 
 // compactLog keeps only the newest change per song and playlist in one device's log.
 func compactLog(path string) {
 	events := readLog(path)
 	latest := map[string]syncEvent{}
+	old := time.Now().Add(-playEventMaxAge)
 	for _, e := range events {
+		if e.Op == "listen" && e.T.Before(old) {
+			continue
+		}
 		latest[eventKey(e)] = e
 	}
 	keep := make([]syncEvent, 0, len(latest))
@@ -153,6 +169,14 @@ func eventKey(e syncEvent) string {
 		if e.Playlist != nil {
 			return "pl:" + e.Playlist.ID
 		}
+	case "play":
+		if e.Ref != nil {
+			return "play:" + e.Ref.key()
+		}
+	case "listen": // every listen is its own
+		return "listen:" + e.Dev + ":" + e.T.Format(time.RFC3339Nano)
+	case "history", "private":
+		return e.Op
 	}
 	return "like:" + e.Hash
 }
@@ -182,7 +206,13 @@ func (n *Node) SyncLibrary(ctx context.Context) (adopted int, err error) {
 		return 0, nil
 	}
 	adopted, err = n.AdoptLibraryFolder(ctx)
+	n.backfillShared()
 	n.applyShared()
+	n.shareDeviceMeta(ctx)
+	s := n.libsync()
+	s.mu.Lock()
+	s.synced = n.now().UTC()
+	s.mu.Unlock()
 	return adopted, err
 }
 
@@ -212,6 +242,7 @@ func (n *Node) applyShared() {
 		fresh = append(fresh, e)
 	}
 	s.mu.Unlock()
+	defer func() { n.applyListens(dir, n.hashIndex()) }()
 	if len(fresh) == 0 {
 		return
 	}
@@ -234,6 +265,13 @@ func (n *Node) applyShared() {
 		_ = store.SaveJSON(n.path("local.json"), lf.local)
 	}
 	lf.mu.Unlock()
+	if waiting := n.applyListening(fresh, byHash); len(waiting) > 0 {
+		s.mu.Lock()
+		for _, e := range waiting {
+			delete(s.applied, eventKey(e))
+		}
+		s.mu.Unlock()
+	}
 	// Playlists, newest version wins.
 	me := n.key.ID()
 	n.mu.Lock()

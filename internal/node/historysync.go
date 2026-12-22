@@ -1,0 +1,521 @@
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	ares "github.com/apv022/ares"
+	"github.com/apv022/ares/internal/store"
+)
+
+// The same listening on every device of a Sol (laptop, phone, Anchor).
+//
+// History, listening stats, private sessions and the player (the song, where it was, Up
+// next) travel the same way likes and playlists do (librarysync.go): each device appends
+// its own changes to its own log in Sol Drive/Ares/.ares/devices, and reads the others'.
+//
+//   - "play": a song went into history. For each song the newest play wins, so applying
+//     the same play twice changes nothing.
+//   - "listen": seconds heard, for stats. Each counts once: a device remembers, per other
+//     device, the newest listen it has added (sync-marks.json).
+//   - "history": history turned off, on or erased. Erasing drops every play from before it,
+//     on every device.
+//   - "private": a private session started or ended.
+//
+// The player is not a log: each device keeps one small file (<device>.session.json) with
+// its last session, rewritten at most every 15 seconds unless the song or Up next changed,
+// so a playing song doesn't keep Sol's file sync busy. Opening Ares picks up the newest
+// session of any device (Listening). Nothing here starts, stops or moves a song already
+// playing on this device.
+//
+// Each device also leaves <device>.device.json (its name and Ares version), so Settings
+// can say which devices share the library and when each last changed something.
+
+const sessionShareEvery = 15 * time.Second
+
+// sharedSession is the player as other devices understand it: saved songs by their audio
+// hash, catalog tracks by artist and track.
+type sharedSession struct {
+	Saved      time.Time `json:"saved"`
+	Dev        string    `json:"dev"`
+	Name       string    `json:"name,omitempty"`
+	Current    *syncRef  `json:"current,omitempty"`
+	Queue      []syncRef `json:"queue"`
+	Played     []syncRef `json:"played"`
+	PositionMS int64     `json:"position_ms"`
+	Shuffle    bool      `json:"shuffle"`
+	Repeat     string    `json:"repeat"`
+	Speed      float64   `json:"speed"`
+}
+
+type deviceMeta struct {
+	Dev     string    `json:"dev"`
+	Name    string    `json:"name"`
+	Version string    `json:"version"`
+	Updated time.Time `json:"updated"`
+}
+
+// syncRefOf names a track for other devices; false for one only this device can play
+// (a Studio draft) or a saved song whose file is gone. The app names a saved song by this
+// device's artist key, the song's ID here and its audio hash as "draft".
+func (n *Node) syncRefOf(artist, track, draft string) (syncRef, bool) {
+	if draft != "" {
+		if lt := n.localByHash(draft); lt != nil && lt.ID == track {
+			return syncRef{Hash: draft}, true
+		}
+		return syncRef{}, false
+	}
+	if artist == n.key.ID() {
+		if lt := n.localByID(track); lt != nil {
+			return syncRef{Hash: lt.Hash}, true
+		}
+		return syncRef{}, false
+	}
+	if artist == "" || track == "" {
+		return syncRef{}, false
+	}
+	return syncRef{Artist: artist, Track: track}, true
+}
+
+// localRef turns another device's reference into this device's, if this device has it.
+func (n *Node) localRef(r syncRef, byHash map[string]string) (QueueRef, bool) {
+	switch {
+	case r.Hash != "":
+		if id := byHash[r.Hash]; id != "" {
+			return QueueRef{Artist: n.key.ID(), Track: id, Draft: r.Hash}, true
+		}
+	case r.Artist != "" && r.Track != "":
+		q := QueueRef{Artist: r.Artist, Track: r.Track}
+		return q, q.valid()
+	}
+	return QueueRef{}, false
+}
+
+func (r syncRef) key() string {
+	if r.Hash != "" {
+		return r.Hash
+	}
+	return r.Artist + "/" + r.Track
+}
+
+func (n *Node) hashIndex() map[string]string {
+	byHash := map[string]string{}
+	lf := n.folder()
+	lf.mu.Lock()
+	for _, lt := range lf.local {
+		byHash[lt.Hash] = lt.ID
+	}
+	lf.mu.Unlock()
+	return byHash
+}
+
+// sharePlay, shareListen, shareHistorySetting and sharePrivate tell the other devices.
+// Callers may hold n.mu: the work (sharedDir included, which reads the config) happens on
+// its own goroutine; share does nothing when the library isn't shared.
+func (n *Node) sharePlay(ref QueueRef, at time.Time) {
+	go func() {
+		if r, ok := n.syncRefOf(ref.Artist, ref.Track, ref.Draft); ok {
+			n.share(syncEvent{Op: "play", Ref: &r, T: at.UTC()})
+		}
+	}()
+}
+
+func (n *Node) shareListen(ref QueueRef, at time.Time, secs int, counted bool) {
+	go func() {
+		if r, ok := n.syncRefOf(ref.Artist, ref.Track, ref.Draft); ok {
+			n.share(syncEvent{Op: "listen", Ref: &r, T: at.UTC(), Secs: secs, Counted: counted})
+		}
+	}()
+}
+
+func (n *Node) shareHistorySetting(off, erase bool, at time.Time) {
+	go n.share(syncEvent{Op: "history", Off: off, Erase: erase, T: at.UTC()})
+}
+
+func (n *Node) sharePrivate(until time.Time, at time.Time) {
+	u := until.UTC()
+	go n.share(syncEvent{Op: "private", Until: &u, T: at.UTC()})
+}
+
+// applyListening applies other devices' plays, history settings and private sessions
+// (the newest change of each, from applyShared). It returns the plays whose song hasn't
+// reached this device yet, to try again on the next sync.
+func (n *Node) applyListening(fresh []syncEvent, byHash map[string]string) (waiting []syncEvent) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	h := n.loadHistory()
+	hchanged := false
+	for _, e := range fresh {
+		switch e.Op {
+		case "history":
+			if !e.T.After(h.Changed) {
+				continue
+			}
+			h.Changed, h.Off, hchanged = e.T, e.Off, true
+			if e.Off || e.Erase {
+				h.ClearedAt = e.T
+				kept := h.Entries[:0]
+				for _, x := range h.Entries {
+					if x.Played.After(e.T) {
+						kept = append(kept, x)
+					}
+				}
+				h.Entries = kept
+				n.erasePlaysBeforeLocked(e.T)
+			}
+		case "private":
+			if e.Until == nil {
+				continue
+			}
+			l := n.loadPlays()
+			if !e.T.After(l.PrivateSet) {
+				continue
+			}
+			l.PrivateUntil, l.PrivateSet = *e.Until, e.T
+			_ = store.SaveJSON(n.path("plays.json"), l)
+		}
+	}
+	for _, e := range fresh {
+		if e.Op != "play" || e.Ref == nil || h.Off || !e.T.After(h.ClearedAt) {
+			continue
+		}
+		ref, ok := n.localRef(*e.Ref, byHash)
+		if !ok {
+			if e.Ref.Hash != "" {
+				waiting = append(waiting, e)
+			}
+			continue
+		}
+		idx := -1
+		for i, x := range h.Entries {
+			if x.Artist == ref.Artist && x.Track == ref.Track {
+				idx = i
+			}
+		}
+		if idx >= 0 {
+			if !e.T.After(h.Entries[idx].Played) {
+				continue
+			}
+			h.Entries = append(h.Entries[:idx:idx], h.Entries[idx+1:]...)
+		}
+		h.Entries = append(h.Entries, HistoryEntry{Artist: ref.Artist, Track: ref.Track, Draft: ref.Draft, Played: e.T})
+		hchanged = true
+	}
+	if !hchanged {
+		return waiting
+	}
+	sort.SliceStable(h.Entries, func(i, j int) bool { return h.Entries[i].Played.Before(h.Entries[j].Played) })
+	if len(h.Entries) > maxHistory {
+		h.Entries = h.Entries[len(h.Entries)-maxHistory:]
+	}
+	_ = store.SaveJSON(n.path("history.json"), h)
+	return waiting
+}
+
+// applyListens adds other devices' listens to this device's stats, each once.
+func (n *Node) applyListens(dir string, byHash map[string]string) {
+	s := n.libsync()
+	marks := map[string]time.Time{}
+	_ = store.LoadJSON(n.path("sync-marks.json"), &marks)
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	changed := false
+	now := n.now()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	h := n.loadHistory()
+	l := n.loadPlays()
+	added := false
+	for _, p := range paths {
+		dev := strings.TrimSuffix(filepath.Base(p), ".jsonl")
+		if dev == s.dev {
+			continue
+		}
+		var listens []syncEvent
+		for _, e := range readLog(p) {
+			if e.Op == "listen" && e.Ref != nil && e.T.After(marks[dev]) {
+				listens = append(listens, e)
+			}
+		}
+		sort.Slice(listens, func(i, j int) bool { return listens[i].T.Before(listens[j].T) })
+		for _, e := range listens {
+			ref, ok := n.localRef(*e.Ref, byHash)
+			if !ok {
+				// The song's file hasn't reached this device yet: wait for it a day, then
+				// let the listen go rather than block the ones after it.
+				if now.Sub(e.T) < 24*time.Hour {
+					break
+				}
+				marks[dev], changed = e.T, true
+				continue
+			}
+			marks[dev], changed = e.T, true
+			if h.Off || !e.T.After(h.ClearedAt) || e.Secs <= 0 || e.Secs > 6*3600 {
+				continue
+			}
+			addPlay(&l, PlayEvent{Artist: ref.Artist, Track: ref.Track, Draft: ref.Draft, At: e.T.Unix(), Secs: e.Secs, Play: e.Counted}, now)
+			added = true
+		}
+	}
+	if added {
+		_ = store.SaveJSON(n.path("plays.json"), l)
+	}
+	if changed {
+		_ = store.SaveJSON(n.path("sync-marks.json"), marks)
+	}
+}
+
+// shareSession writes this device's player for the others, at most every 15 seconds
+// unless the song or Up next changed.
+func (n *Node) shareSession(sess Session) {
+	dir := n.sharedDir()
+	if dir == "" {
+		return
+	}
+	s := n.libsync()
+	conv := func(q QueueRef) (syncRef, bool) { return n.syncRefOf(q.Artist, q.Track, q.Draft) }
+	out := sharedSession{Saved: sess.Saved, Dev: s.dev, Name: n.where(context.Background()), Queue: []syncRef{}, Played: []syncRef{},
+		PositionMS: sess.PositionMS, Shuffle: sess.Shuffle, Repeat: sess.Repeat, Speed: sess.Speed}
+	if sess.Current != nil {
+		if r, ok := conv(*sess.Current); ok {
+			out.Current = &r
+		}
+	}
+	for _, q := range sess.Queue {
+		if r, ok := conv(q); ok {
+			out.Queue = append(out.Queue, r)
+		}
+	}
+	for _, q := range sess.Played {
+		if r, ok := conv(q); ok {
+			out.Played = append(out.Played, r)
+		}
+	}
+	shape, _ := json.Marshal([]any{out.Current, out.Queue})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if string(shape) == s.sessionShape && n.now().Sub(s.sessionAt) < sessionShareEvery {
+		return
+	}
+	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	if store.SaveJSON(filepath.Join(dir, s.dev+".session.json"), out) == nil {
+		s.sessionShape, s.sessionAt = string(shape), n.now()
+	}
+}
+
+// newestSharedSession is the newest session another device left, if it is newer than
+// after, in this device's terms.
+func (n *Node) newestSharedSession(after time.Time) (*Session, string) {
+	dir := n.sharedDir()
+	if dir == "" {
+		return nil, ""
+	}
+	s := n.libsync()
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.session.json"))
+	var best *sharedSession
+	for _, p := range paths {
+		var ss sharedSession
+		if store.LoadJSON(p, &ss) != nil || ss.Dev == s.dev || ss.Dev+".session.json" != filepath.Base(p) {
+			continue
+		}
+		if ss.Saved.After(after) && (best == nil || ss.Saved.After(best.Saved)) {
+			c := ss
+			best = &c
+		}
+	}
+	if best == nil {
+		return nil, ""
+	}
+	byHash := n.hashIndex()
+	conv := func(rs []syncRef) []QueueRef {
+		out := []QueueRef{}
+		for _, r := range rs {
+			if q, ok := n.localRef(r, byHash); ok && len(out) < maxSessionQueue {
+				out = append(out, q)
+			}
+		}
+		return out
+	}
+	sess := Session{Queue: conv(best.Queue), Played: conv(best.Played), PositionMS: best.PositionMS, Shuffle: best.Shuffle,
+		Repeat: best.Repeat, Speed: best.Speed, Saved: best.Saved}
+	if best.Current != nil {
+		if q, ok := n.localRef(*best.Current, byHash); ok {
+			sess.Current = &q
+		} else {
+			sess.PositionMS = 0 // its song hasn't reached this device: start the next one from its beginning
+			if len(sess.Queue) > 0 {
+				sess.Current, sess.Queue = &sess.Queue[0], sess.Queue[1:]
+			}
+		}
+	}
+	if sess.Repeat == "" {
+		sess.Repeat = "off"
+	}
+	if sess.Speed < 0.5 || sess.Speed > 2 {
+		sess.Speed = 1
+	}
+	if sess.PositionMS < 0 || sess.PositionMS > 48*3600*1000 {
+		sess.PositionMS = 0
+	}
+	return &sess, firstNonEmpty(best.Name, "another device")
+}
+
+// backfillShared tells the other devices, once, about the likes, playlists, history and
+// listens this device had before it shared them, so nothing from before is left behind.
+func (n *Node) backfillShared() {
+	if n.sharedDir() == "" {
+		return
+	}
+	mark := n.path("sync-backfill")
+	if _, err := os.Stat(mark); err == nil {
+		return
+	}
+	for _, lt := range n.Locals() {
+		if lt.Liked {
+			at := lt.LikedAt
+			if at.IsZero() {
+				at = lt.Added
+			}
+			n.share(syncEvent{Op: "like", Hash: lt.Hash, Liked: true, T: at.UTC()})
+		}
+	}
+	n.mu.Lock()
+	pls := append([]Playlist(nil), n.playlists...)
+	n.mu.Unlock()
+	for _, p := range pls {
+		if p.Updated.IsZero() {
+			p.Updated = n.now().UTC()
+		}
+		n.sharePlaylist(p, false)
+	}
+	// Listens this device already shared as they happened aren't shared twice.
+	sharedListens := map[string]bool{}
+	for _, e := range readLog(filepath.Join(n.sharedDir(), n.libsync().dev+".jsonl")) {
+		if e.Op == "listen" && e.Ref != nil {
+			sharedListens[fmt.Sprint(e.Ref.key(), e.T.Unix(), e.Secs)] = true
+		}
+	}
+	h := n.loadHistory()
+	if !h.Off {
+		for _, e := range h.Entries {
+			if r, ok := n.syncRefOf(e.Artist, e.Track, e.Draft); ok {
+				n.share(syncEvent{Op: "play", Ref: &r, T: e.Played.UTC()})
+			}
+		}
+		for _, e := range n.loadPlays().Events {
+			if r, ok := n.syncRefOf(e.Artist, e.Track, e.Draft); ok && !sharedListens[fmt.Sprint(r.key(), e.At, e.Secs)] {
+				n.share(syncEvent{Op: "listen", Ref: &r, T: time.Unix(e.At, 0).UTC(), Secs: e.Secs, Counted: e.Play})
+			}
+		}
+	}
+	var sess Session
+	if store.LoadJSON(n.path("session.json"), &sess) == nil && !sess.Saved.IsZero() {
+		n.shareSession(sess)
+	}
+	_ = os.WriteFile(mark, []byte(n.now().UTC().Format(time.RFC3339)+"\n"), 0o600)
+}
+
+// shareDeviceMeta leaves this device's name and version for the others' Settings.
+func (n *Node) shareDeviceMeta(ctx context.Context) {
+	dir := n.sharedDir()
+	if dir == "" {
+		return
+	}
+	s := n.libsync()
+	p := filepath.Join(dir, s.dev+".device.json")
+	var old deviceMeta
+	_ = store.LoadJSON(p, &old)
+	m := deviceMeta{Dev: s.dev, Name: n.where(ctx), Version: ares.Version, Updated: n.now().UTC()}
+	if old.Name == m.Name && old.Version == m.Version && n.now().Sub(old.Updated) < 6*time.Hour {
+		return
+	}
+	if os.MkdirAll(dir, 0o700) == nil {
+		_ = store.SaveJSON(p, m)
+	}
+}
+
+// SyncDevice is one device sharing the library, for Settings.
+type SyncDevice struct {
+	Name       string     `json:"name"`
+	Version    string     `json:"version,omitempty"`
+	LastChange *time.Time `json:"last_change,omitempty"`
+	This       bool       `json:"this,omitempty"`
+}
+
+// SyncStatus says whether this device shares its library and listening with the others,
+// through which folder, and when each device last changed something.
+func (n *Node) SyncStatus(ctx context.Context) map[string]any {
+	dir := n.sharedDir()
+	out := map[string]any{"library": n.LibraryDir(), "this": n.where(ctx), "version": ares.Version}
+	if dir == "" {
+		out["shared"] = false
+		out["reason"] = "This device's library folder isn't one Sol Drive shares, so its likes, playlists and history stay here."
+		if root := os.Getenv("SOL_FILES"); n.sol != nil && filepath.IsAbs(root) {
+			out["fix_folder"] = filepath.Join(root, "Ares", "Music")
+		}
+		return out
+	}
+	out["shared"] = true
+	out["folder"] = filepath.Dir(filepath.Dir(dir))
+	s := n.libsync()
+	devs := map[string]*SyncDevice{}
+	get := func(dev string) *SyncDevice {
+		if devs[dev] == nil {
+			devs[dev] = &SyncDevice{Name: "A device", This: dev == s.dev}
+		}
+		return devs[dev]
+	}
+	seen := func(dev string, t time.Time) {
+		d := get(dev)
+		if !t.IsZero() && (d.LastChange == nil || t.After(*d.LastChange)) {
+			tt := t
+			d.LastChange = &tt
+		}
+	}
+	metas, _ := filepath.Glob(filepath.Join(dir, "*.device.json"))
+	for _, p := range metas {
+		var m deviceMeta
+		if store.LoadJSON(p, &m) == nil && m.Dev+".device.json" == filepath.Base(p) {
+			d := get(m.Dev)
+			d.Name, d.Version = firstNonEmpty(m.Name, d.Name), m.Version
+		}
+	}
+	logs, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	for _, p := range logs {
+		dev := strings.TrimSuffix(filepath.Base(p), ".jsonl")
+		for _, e := range readLog(p) {
+			seen(dev, e.T)
+		}
+	}
+	sessions, _ := filepath.Glob(filepath.Join(dir, "*.session.json"))
+	for _, p := range sessions {
+		var ss sharedSession
+		if store.LoadJSON(p, &ss) == nil && ss.Dev+".session.json" == filepath.Base(p) {
+			seen(ss.Dev, ss.Saved)
+		}
+	}
+	me := get(s.dev)
+	me.Name, me.Version = n.where(ctx), ares.Version
+	list := make([]SyncDevice, 0, len(devs))
+	for _, d := range devs {
+		list = append(list, *d)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].This != list[j].This {
+			return list[i].This
+		}
+		return list[i].Name < list[j].Name
+	})
+	out["devices"] = list
+	if t := s.lastSync(); !t.IsZero() {
+		out["last_sync"] = t
+	}
+	return out
+}

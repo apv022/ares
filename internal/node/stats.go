@@ -51,6 +51,7 @@ type playLog struct {
 	Events       []PlayEvent            `json:"events"`
 	Totals       map[string]*trackTotal `json:"totals"`
 	PrivateUntil time.Time              `json:"private_until,omitempty"`
+	PrivateSet   time.Time              `json:"private_set,omitzero"` // when a private session last started or ended
 }
 
 func refKey(artist, track, draft string) string { return artist + "/" + track + "/" + draft }
@@ -78,8 +79,9 @@ func (n *Node) SetPrivate(on bool, dry bool) (map[string]any, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	l := n.loadPlays()
+	l.PrivateSet = n.now().UTC()
 	if on {
-		l.PrivateUntil = n.now().UTC().Add(privateHours * time.Hour)
+		l.PrivateUntil = l.PrivateSet.Add(privateHours * time.Hour)
 	} else {
 		l.PrivateUntil = time.Time{}
 	}
@@ -87,6 +89,7 @@ func (n *Node) SetPrivate(on bool, dry bool) (map[string]any, error) {
 		if err := store.SaveJSON(n.path("plays.json"), l); err != nil {
 			return nil, err
 		}
+		n.sharePrivate(l.PrivateUntil, l.PrivateSet)
 	}
 	out := map[string]any{"private": on}
 	if on {
@@ -120,33 +123,68 @@ func (n *Node) LogPlay(ref QueueRef, secs int, dry bool) (map[string]any, error)
 	}
 	play := secs >= playThresholdS || (v.DurationMS > 0 && int64(secs)*2000 >= v.DurationMS)
 	e := PlayEvent{Artist: ref.Artist, Track: ref.Track, Draft: ref.Draft, At: now.Unix(), Secs: secs, Play: play}
-	l.Events = append(l.Events, e)
+	addPlay(&l, e, now)
+	if dry {
+		return map[string]any{"recorded": false, "dry_run": true, "play": play}, nil
+	}
+	if err := store.SaveJSON(n.path("plays.json"), l); err != nil {
+		return nil, err
+	}
+	n.shareListen(ref, now, secs, play)
+	return map[string]any{"recorded": true, "play": play}, nil
+}
+
+// addPlay adds one listen to the log and its track's totals, keeping events in time order.
+func addPlay(l *playLog, e PlayEvent, now time.Time) {
+	i := len(l.Events)
+	for i > 0 && l.Events[i-1].At > e.At {
+		i--
+	}
+	l.Events = append(l.Events, PlayEvent{})
+	copy(l.Events[i+1:], l.Events[i:])
+	l.Events[i] = e
 	cut := 0
 	for cut < len(l.Events) && (len(l.Events)-cut > maxPlayEvents || now.Sub(time.Unix(l.Events[cut].At, 0)) > playEventMaxAge) {
 		cut++
 	}
 	l.Events = l.Events[cut:]
-	k := refKey(ref.Artist, ref.Track, ref.Draft)
+	if l.Totals == nil {
+		l.Totals = map[string]*trackTotal{}
+	}
+	k := refKey(e.Artist, e.Track, e.Draft)
 	t := l.Totals[k]
 	if t == nil {
-		t = &trackTotal{Artist: ref.Artist, Track: ref.Track, Draft: ref.Draft, First: e.At}
+		t = &trackTotal{Artist: e.Artist, Track: e.Track, Draft: e.Draft, First: e.At}
 		l.Totals[k] = t
 	}
-	t.Secs += int64(secs)
-	t.Last = e.At
-	if play {
+	t.Secs += int64(e.Secs)
+	if e.At > t.Last {
+		t.Last = e.At
+	}
+	if e.At < t.First {
+		t.First = e.At
+	}
+	if e.Play {
 		t.Plays++
 	}
-	if dry {
-		return map[string]any{"recorded": false, "dry_run": true, "play": play}, nil
+}
+
+// erasePlaysBeforeLocked drops listens from before t (history erased on another device).
+func (n *Node) erasePlaysBeforeLocked(t time.Time) {
+	l := n.loadPlays()
+	kept := playLog{Totals: map[string]*trackTotal{}, PrivateUntil: l.PrivateUntil, PrivateSet: l.PrivateSet}
+	for _, e := range l.Events {
+		if e.At > t.Unix() {
+			addPlay(&kept, e, n.now())
+		}
 	}
-	return map[string]any{"recorded": true, "play": play}, store.SaveJSON(n.path("plays.json"), l)
+	_ = store.SaveJSON(n.path("plays.json"), kept)
 }
 
 // clearPlaysLocked erases the play log (history turned off or cleared).
 func (n *Node) clearPlaysLocked() error {
 	l := n.loadPlays()
-	return store.SaveJSON(n.path("plays.json"), playLog{Totals: map[string]*trackTotal{}, PrivateUntil: l.PrivateUntil})
+	return store.SaveJSON(n.path("plays.json"), playLog{Totals: map[string]*trackTotal{}, PrivateUntil: l.PrivateUntil, PrivateSet: l.PrivateSet})
 }
 
 // StatTrack is one entry of a top-tracks list.

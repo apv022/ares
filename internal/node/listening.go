@@ -60,6 +60,10 @@ type HistoryEntry struct {
 type listeningState struct {
 	Off     bool           `json:"off,omitempty"`
 	Entries []HistoryEntry `json:"entries"`
+	// Changed is when history was last turned off, on or erased, here or on another device;
+	// ClearedAt when it was last erased (plays from before it are never added back).
+	Changed   time.Time `json:"changed,omitzero"`
+	ClearedAt time.Time `json:"cleared_at,omitzero"`
 }
 
 // TrackView is a track resolved against what this host currently knows, for history and radio.
@@ -136,6 +140,7 @@ func (n *Node) SaveSession(s Session, dry bool) (Session, error) {
 	if err := store.SaveJSON(n.path("session.json"), s); err != nil {
 		return Session{}, err
 	}
+	go n.shareSession(s)
 	return s, nil
 }
 
@@ -155,6 +160,11 @@ func (n *Node) Listening() map[string]any {
 	if s.Played == nil {
 		s.Played = []QueueRef{}
 	}
+	// The newest player of any device in the Sol: carry on where you left off elsewhere.
+	from := ""
+	if other, name := n.newestSharedSession(s.Saved); other != nil {
+		s, from = *other, name
+	}
 	h := n.loadHistory()
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -172,7 +182,7 @@ func (n *Node) Listening() map[string]any {
 	}
 	out := map[string]any{
 		"session": map[string]any{"current": cur, "queue": resolve(s.Queue), "played": resolve(s.Played),
-			"position_ms": s.PositionMS, "shuffle": s.Shuffle, "repeat": s.Repeat, "speed": s.Speed},
+			"position_ms": s.PositionMS, "shuffle": s.Shuffle, "repeat": s.Repeat, "speed": s.Speed, "saved": s.Saved, "from": from},
 		"history_enabled": !h.Off,
 	}
 	if u := n.privateUntil(); !u.IsZero() {
@@ -208,14 +218,19 @@ func (n *Node) AddHistory(ref QueueRef, dry bool) (map[string]any, error) {
 			kept = append(kept, e)
 		}
 	}
-	h.Entries = append(kept, HistoryEntry{Artist: ref.Artist, Track: ref.Track, Draft: ref.Draft, Played: n.now().UTC()})
+	at := n.now().UTC()
+	h.Entries = append(kept, HistoryEntry{Artist: ref.Artist, Track: ref.Track, Draft: ref.Draft, Played: at})
 	if len(h.Entries) > maxHistory {
 		h.Entries = h.Entries[len(h.Entries)-maxHistory:]
 	}
 	if dry {
 		return map[string]any{"recorded": false, "dry_run": true}, nil
 	}
-	return map[string]any{"recorded": true}, store.SaveJSON(n.path("history.json"), h)
+	if err := store.SaveJSON(n.path("history.json"), h); err != nil {
+		return nil, err
+	}
+	n.sharePlay(ref, at)
+	return map[string]any{"recorded": true}, nil
 }
 
 // SetHistory turns history on or off; turning it off erases it.
@@ -223,9 +238,11 @@ func (n *Node) SetHistory(enabled, clear, dry bool) (map[string]any, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	h := n.loadHistory()
-	h.Off = !enabled
+	at := n.now().UTC()
+	h.Off, h.Changed = !enabled, at
 	if clear || !enabled {
 		h.Entries = nil
+		h.ClearedAt = at
 	}
 	if !dry && (clear || !enabled) {
 		if err := n.clearPlaysLocked(); err != nil {
@@ -236,6 +253,7 @@ func (n *Node) SetHistory(enabled, clear, dry bool) (map[string]any, error) {
 		if err := store.SaveJSON(n.path("history.json"), h); err != nil {
 			return nil, err
 		}
+		n.shareHistorySetting(!enabled, clear, at)
 	}
 	return map[string]any{"enabled": enabled, "entries": len(h.Entries)}, nil
 }
