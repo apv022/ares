@@ -17,6 +17,13 @@ The optional [YouTube Music Songs search](docs/downloader.md#live-songs-on-an-au
 runs only when requested on a supported Linux x86-64 host. Use Open in YouTube
 or explicitly save permitted audio to the private library.
 
+## What works today
+
+- **No install:** open a share page that someone exported from Ares, and press play. It works in any browser.
+- **Needs Sol:** the desktop app. A clean Linux install of Sol and then Ares from the commands below took under 5 seconds on Dec 22, 2026. Search, artist and album pages, playing a song through yt-dlp, your library, likes and playlists all run on that host.
+- **Android:** install `ares.apk`. "Use this phone" runs Ares and yt-dlp on the phone itself and can copy your library to a folder in Sol Drive; checked on an Android emulator, not yet on a real phone. Pairing the phone with a Sol host also works.
+- **Untested:** how often yt-dlp picks the right YouTube video for real songs (tests use fixtures), macOS installs, and phone-only mode on real hardware.
+
 ## Install
 
 Ares runs as a Sol app, so install and start [Sol](https://github.com/apv022/sol) first. Then, on Linux or macOS:
