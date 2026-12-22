@@ -302,6 +302,42 @@
       "effect": "read"
     },
     {
+      "name": "ares.songs",
+      "description": "Send one explicit Songs query from your host to YouTube Music.",
+      "input": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.song_save",
+      "description": "Save an authorized recent Songs result in the private host library.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id",
+          "authorized"
+        ],
+        "properties": {
+          "authorized": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
       "name": "ares.search",
       "description": "Search the private library and signed catalogs, including optional indexes.",
       "input": {

@@ -132,6 +132,15 @@ public final class MainActivity extends Activity {
         view.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) {
                 Uri target = request.getUrl();
+                if (request.isForMainFrame() && request.hasGesture() &&
+                    target.toString().matches("https://music[.]youtube[.]com/watch[?]v=[A-Za-z0-9_-]{11}")) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, target));
+                    } catch (ActivityNotFoundException missing) {
+                        Toast.makeText(MainActivity.this, "Install a browser to open YouTube.", Toast.LENGTH_LONG).show();
+                    }
+                    return true;
+                }
                 return !("http".equals(target.getScheme()) && origin.getHost().equals(target.getHost())
                          && origin.getPort() == target.getPort());
             }

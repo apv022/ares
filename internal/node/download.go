@@ -74,6 +74,11 @@ func normalizeDownloadURL(raw string, allowLocal bool) (*url.URL, error) {
 
 func downloaderArgs(format, out, link string) []string {
 	args := []string{"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--fixup", "never", "--no-playlist", "--no-cache-dir", "--no-warnings", "--newline", "--progress", "--progress-template", "download:ares-progress:%(progress._percent_str)s"}
+	return append(args, audioOutputArgs(format, out, link)...)
+}
+
+func audioOutputArgs(format, out, link string) []string {
+	var args []string
 	if format == KeepLossless {
 		// Do not claim a converted lossy stream is lossless. Keep original FLAC or WAV.
 		args = append(args, "-f", "bestaudio[ext=flac]/bestaudio[ext=wav]/best[vcodec=none][ext=flac]/best[vcodec=none][ext=wav]")

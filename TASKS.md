@@ -1,5 +1,10 @@
 # Ares tasks
 
+## Live Songs follow-up
+
+- [x] Separate host-only extractor and explicit listener approval tested with a synthetic source response, private FLAC playback and seek through mobile Chromium. Exact ID, corrupted copies, unavailable service, timeout and library order covered.
+- [ ] Live service availability, direct audio permission and Android external browser handoff remain unverified. No public index or background requests.
+
 ## Sol listener candidate
 
 - [x] Local race suite and vet, Chromium listener and operator tests, synthetic

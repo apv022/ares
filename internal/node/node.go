@@ -47,6 +47,7 @@ type Options struct {
 
 // Node is one Ares node.
 type Node struct {
+	songs   songSession
 	bundled string
 	dir     string
 	sol     sol.API

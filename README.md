@@ -13,6 +13,10 @@ Only explicitly published music belongs there. See [Android](android/README.md),
 [phone measurements](docs/phone.md), [packaging and distribution hold](docs/payload.md)
 and [verification](TASKS.md).
 
+The optional [YouTube Music Songs search](docs/downloader.md#live-songs-on-an-authorized-host)
+runs only when requested on a supported Linux x86-64 host. Use Open in YouTube
+or explicitly save permitted audio to the private library.
+
 ## Update the standalone CLI
 
 On versions with this command, run `ares update --check` to check the latest stable build without replacing anything, then `ares update` to replace only the personal executable in `~/.local/bin`. Use a recent authenticated GitHub CLI with attestation support. Verification requires the official Ares workflow and release commit on Linux or macOS. A missing build attestation blocks replacement.

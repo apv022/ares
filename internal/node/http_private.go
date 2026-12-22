@@ -42,7 +42,7 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 			return
 		}
 		name := strings.TrimPrefix(r.URL.Path, "/api/action/")
-		if operatorAcquisition(name) && opt.Sol && sol.CallerOf(r).IsAgent() {
+		if (operatorAcquisition(name) || name == "ares.songs" || name == "ares.song_save") && opt.Sol && sol.CallerOf(r).IsAgent() {
 			writeErr(w, sol.Errorf("forbidden", "only your human node operator can acquire media"))
 			return
 		}

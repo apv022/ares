@@ -1216,12 +1216,63 @@
     }
     box.hidden = false;
   }
+  let songSerial = 0;
+  function clearSongs() {
+    ++songSerial;
+    $('songs-results').hidden = true;
+    $('songs-results').replaceChildren();
+  }
+  $('q').addEventListener('input', clearSongs);
+  $('songs-search').addEventListener('click', guard(async () => {
+    const query = $('q').value.trim();
+    if (!query) { $('q').focus(); return; }
+    $('search-form').requestSubmit();
+    const seq = ++songSerial, box = $('songs-results');
+    box.hidden = false;
+    box.replaceChildren(el('h2', null, 'YouTube Music · Songs'), el('p', 'hint', 'Searching from your host…'));
+    let songs;
+    try { songs = await act('ares.songs', { query }); }
+    catch (err) { if (seq === songSerial) box.lastChild.textContent = err.message; return; }
+    if (seq !== songSerial) return;
+    box.lastChild.textContent = songs.length ? 'External results. Save only audio you have permission to download.' : 'No matching songs.';
+    for (const song of songs) {
+      const row = el('article', 'song-option');
+      const link = el('a', 'tinted', 'Open in YouTube');
+      link.href = 'https://music.youtube.com/watch?v=' + encodeURIComponent(song.id);
+      link.referrerPolicy = 'no-referrer';
+      const tools = el('div', 'row-actions');
+      const save = button('Save & play', 'plain', async () => {
+        if (!permission.checked) return;
+        save.disabled = true;
+        try {
+          const saved = await act('ares.song_save', {id: song.id, authorized: true});
+          await loadLibraryData();
+          if (seq !== songSerial) return;
+          const item = savedTracks.find(it => it.artist === saved.artist && it.track === saved.track);
+          if (!item?.available) throw new Error('Check the saved track on the host.');
+          await playNow(entryFromLib(item), 'Library');
+        } finally { save.disabled = !permission.checked; }
+      });
+      const label = el('label', 'hint'), permission = el('input');
+      permission.type = 'checkbox';
+      permission.setAttribute('aria-label', 'I have permission to save ' + song.title);
+      save.setAttribute('aria-label', 'Save and play ' + song.title);
+      link.setAttribute('aria-label', 'Open ' + song.title + ' in YouTube');
+      save.disabled = true;
+      permission.onchange = () => { save.disabled = !permission.checked; };
+      label.append(permission, document.createTextNode(' I have permission to save this song privately'));
+      tools.append(link, save);
+      row.append(el('strong', null, song.title), el('p', 'hint', song.artist || 'YouTube Music'), label, tools);
+      box.append(row);
+    }
+  }));
   $('q').addEventListener('input', renderSuggest);
   $('q').addEventListener('focus', () => { if (!followCache.length) act('ares.follows').then(f => { followCache = f; }).catch(() => {}); renderSuggest(); });
   $('q').addEventListener('blur', () => setTimeout(() => { if (document.activeElement && $('search-suggest').contains(document.activeElement)) return; $('search-suggest').hidden = true; }, 150));
   $('search-form').addEventListener('submit', guard(async (e) => {
     e.preventDefault();
     const q = $('q').value.trim(); if (!q) return;
+    clearSongs();
     rememberSearch(q); $('search-suggest').hidden = true;
     const box = $('results'); box.replaceChildren(el('p', 'hint', 'Searching…'));
     const serial = ++searchSerial;
@@ -1278,7 +1329,10 @@
       box.append(grid);
       return;
     }
-    if (!hits.length && !tracks.length) { box.append(el('p', 'empty-note', 'Nothing found. Try an artist name, a title or a credited person.')); return; }
+    if (!hits.length && !tracks.length) {
+      box.append(el('p', 'empty-note', $('songs-results').hidden ? 'Nothing found. Try an artist name, a title or a credited person.' : 'No matches in your library or catalogs.'));
+      return;
+    }
     const artistTiles = [...artists.values()].map(h => {
       const tile = card({ artist: h.artist, title: h.name, name: '' }, { round: true, art: artURL(h.artist, h.artwork), sub: h.following ? 'Following' : 'Artist',
         label: 'Open ' + h.name, onClick: () => openArtist(h.artist) });

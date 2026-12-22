@@ -628,3 +628,8 @@ input[type="search"], .openlink input, .lib-controls select { border-radius: 999
   .np:not(.with-panel) .np-tool { padding-top: 10px; }
   .np:not(.with-panel) .np-titles h2 { font-size: 20px; }
 }
+
+#songs-search { margin: 4px 0 12px; min-height: 44px; }
+.song-option { padding: 16px 0; border-bottom: 1px solid #ffffff20; overflow-wrap: anywhere; }
+.song-option label, .song-option a { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.song-option .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }

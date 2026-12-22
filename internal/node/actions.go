@@ -229,6 +229,31 @@ var Actions = []Action{
 			}
 			return artistView(n, v, ""), nil
 		}),
+	act("ares.songs", "Send one explicit Songs query from your host to YouTube Music.", sol.EffectRead,
+		obj([]string{"query"}, map[string]*sol.Schema{"query": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Query string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can request an external search.")
+			}
+			return n.searchSongs(ctx, in.Query)
+		}),
+	act("ares.song_save", "Save an authorized recent Songs result in the private host library.", sol.EffectWrite,
+		obj([]string{"id", "authorized"}, map[string]*sol.Schema{"id": str(), "authorized": boolean()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				ID         string
+				Authorized bool
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can approve saving audio.")
+			}
+			return n.saveSong(ctx, in.ID, in.Authorized)
+		}),
 	act("ares.search", "Search the private library and signed catalogs, including optional indexes.", sol.EffectRead,
 		obj([]string{"query"}, map[string]*sol.Schema{"query": str()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {

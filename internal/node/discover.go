@@ -191,7 +191,11 @@ func (n *Node) mergeLibrary(res *SearchResult) {
 	}
 	res.Hits = unique
 	q := strings.ToLower(res.Query)
-	for _, row := range n.Library() {
+	rows := n.Library()
+	sort.SliceStable(rows, func(i, j int) bool {
+		return strings.EqualFold(rows[i].Title, q) && !strings.EqualFold(rows[j].Title, q)
+	})
+	for _, row := range rows {
 		if row.Track == nil || !row.Available || seen[key{row.Artist, row.Track.ID}] {
 			continue
 		}

@@ -49,7 +49,7 @@ func (n *Node) serveListenerStream(conn net.Conn) {
 
 func listenerAction(name string, args []byte) bool {
 	switch strings.TrimPrefix(name, "ares.") {
-	case "play_log", "library", "history", "history_add", "history_set", "listening", "session_save", "private_session", "stats", "playlists", "playlist_make", "playlist_append", "playlist_edit", "playlist_remove", "playlist_save", "radio", "open", "search", "follow", "follows", "unfollow", "refresh", "like", "save", "unsave", "library_edit":
+	case "songs", "song_save", "play_log", "library", "history", "history_add", "history_set", "listening", "session_save", "private_session", "stats", "playlists", "playlist_make", "playlist_append", "playlist_edit", "playlist_remove", "playlist_save", "radio", "open", "search", "follow", "follows", "unfollow", "refresh", "like", "save", "unsave", "library_edit":
 		return true
 	case "lyrics", "set":
 		var m map[string]json.RawMessage

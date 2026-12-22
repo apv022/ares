@@ -14,7 +14,7 @@ separately publish a signed catalog. The downloader does not prove rights.
 
 A staged Linux x86-64 host includes a [pinned helper](payload.md). Check
 `ares downloader show`. An existing explicit operator override takes priority.
-No discovery or keyword search runs through the helper.
+The listener Songs option below always uses the pinned host payload.
 
 Paste a link and choose **Review** to see up to the first 24 playlist entries
 that expose usable web links, then choose the tracks to queue. **Import one link**
@@ -106,3 +106,22 @@ Existing transfers are not stopped, deleted, or restarted as part of upgrading.
 Check any legacy torrent already running in Transmission before assuming it is
 paused or has the new seeding limit. The Library incoming-folder action does
 not sweep operator torrent/download folders.
+
+
+## Live Songs on an authorized host
+
+Enter a query in Search. Normal submission searches your library and configured
+catalogs. **Search YouTube Music** also sends that query from the host to
+YouTube Music. The pinned yt-dlp YoutubeMusicSearchURL extractor uses
+`https://music.youtube.com/search?q=…#songs` with flat metadata for up to 20
+songs. Only the offered IDs are retained in memory for up to ten minutes.
+There is no background query, public index, upload or listening history sent.
+
+Use **Open in YouTube** for playback there. Only if permitted, check permission
+for a single song and choose **Save & play**. The host requests original
+audio only, checks the returned ID, verifies the audio container and stores
+a private SolDrive copy. Replay reuses an exact source ID after hashing the
+copy. This explicit save is independent of automatic Keep. No publication or
+Studio draft is created. No cookies, optional runtimes or conversion tools are
+provided. Unsupported, restricted, timed-out or unavailable audio can fail.
+Search waits up to 15 seconds and saving up to 35 seconds on the host.
