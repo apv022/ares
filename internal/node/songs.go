@@ -39,6 +39,8 @@ type songSession struct {
 type offer struct {
 	until         time.Time
 	title, artist string
+	durationMS    int64  // the length YouTube Music listed, when it did
+	cover         string // the album cover, for a song offered from an album page
 }
 
 type song struct {
@@ -50,11 +52,14 @@ type song struct {
 	AlbumID    string `json:"album_id,omitempty"`
 	DurationMS int64  `json:"duration_ms,omitempty"`
 	Thumb      string `json:"thumb,omitempty"`
+	VideoType  string `json:"video_type,omitempty"`
+	// cover is the album's cover when the song came from an album page.
+	cover string
 }
 
 func songOf(y YTSong) song {
 	return song{ID: y.ID, Title: clip(y.Title, 200), Artist: clip(y.Artist, 120), ArtistID: y.ArtistID, Album: clip(y.Album, 200),
-		AlbumID: y.AlbumID, DurationMS: y.DurationMS, Thumb: y.Thumb}
+		AlbumID: y.AlbumID, DurationMS: y.DurationMS, Thumb: y.Thumb, VideoType: y.VideoType}
 }
 
 // offerSongs remembers results the host showed, so they can be saved later.
@@ -66,7 +71,7 @@ func (n *Node) offerSongs(list []song) {
 		n.songs.offered = make(map[string]offer)
 	}
 	for _, s := range list {
-		n.songs.offered[s.ID] = offer{now.Add(24 * time.Hour), s.Title, s.Artist}
+		n.songs.offered[s.ID] = offer{until: now.Add(24 * time.Hour), title: s.Title, artist: s.Artist, durationMS: s.DurationMS, cover: s.cover}
 	}
 }
 
@@ -198,7 +203,7 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 		}
 		seen[e.ID] = true
 		artist := clip(e.artist(), 120)
-		n.songs.offered[e.ID] = offer{now.Add(24 * time.Hour), title, artist} // a queue built from results can play much later
+		n.songs.offered[e.ID] = offer{until: now.Add(24 * time.Hour), title: title, artist: artist} // a queue built from results can play much later
 		out = append(out, song{ID: e.ID, Title: title, Artist: artist})
 		if len(out) == 20 {
 			break
@@ -255,7 +260,11 @@ func (n *Node) downloadSong(ctx context.Context, id string, watch func(dir strin
 	}
 	// The same song from another upload (an official video, a Topic track) is one song:
 	// play the copy already saved instead of keeping two.
-	if l, ok := n.localSong(offered.title, offered.artist); ok {
+	// A different length is a different version (a music video against the album track),
+	// and stays a song of its own. The copy found remembers this YouTube song, so its heart
+	// and the playing mark follow it (see LocalTrack.Aliases).
+	if l, ok := n.localSong(offered.title, offered.artist, offered.durationMS); ok {
+		n.addAlias(l, source)
 		return result(l), nil
 	}
 	// A phone on a slow connection needs a while for a long song, and a refused link is
@@ -275,11 +284,33 @@ func (n *Node) downloadSong(ctx context.Context, id string, watch func(dir strin
 		return nil, sol.Errorf("source_failed", "Source identity changed. Nothing imported.")
 	}
 	fillLabels(dir, offered.title, offered.artist)
+	if offered.cover != "" {
+		n.useAlbumCover(ctx, dir, offered.cover)
+	}
 	track, err := n.importDownloaded(ctx, dir, source)
 	if err != nil {
 		return nil, err
 	}
 	return result(track), nil
+}
+
+// useAlbumCover replaces the picture yt-dlp saved (for a music video, a still from it)
+// with the album's cover, for a song saved from an album page. If the cover can't be
+// fetched, yt-dlp's picture stays.
+func (n *Node) useAlbumCover(ctx context.Context, dir, cover string) {
+	data, err := n.YTThumb(ctx, cover)
+	if err != nil {
+		n.logf("ares: album cover: %v", err)
+		return
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		switch strings.ToLower(filepath.Ext(e.Name())) {
+		case ".jpg", ".jpeg", ".png", ".webp":
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+	_ = os.WriteFile(filepath.Join(dir, "cover.jpg"), data, 0o600)
 }
 
 // fillLabels gives a download whose info names no artist (a plain video rather than a
@@ -319,9 +350,8 @@ var fixtureMediaURL string
 // ytDownload saves one YouTube song's audio, cover and info into dir and returns what
 // yt-dlp printed (the id). YouTube sometimes refuses an audio link (HTTP 403); yt-dlp's
 // own retries reuse that link, so a refusal is tried again with a fresh lookup, then with
-// another player client. Ares runs yt-dlp without a JavaScript runtime, so only clients
-// that need none are used: visionos (yt-dlp's default then), then ios_producer; neither
-// asks for a proof-of-origin token in yt-dlp 2026.12.12.
+// another player client. With QuickJS bundled, yt-dlp uses its usual clients; the last
+// try uses clients that ask for no proof-of-origin token in yt-dlp 2026.12.12.
 func (n *Node) ytDownload(ctx context.Context, dir, id string, watch func(dir string) (stop func())) ([]byte, error) {
 	// The last try uses other clients that need no proof-of-origin token: tv_downgraded
 	// (with the JavaScript runtime) and ios_producer.
@@ -456,7 +486,7 @@ func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]so
 		}
 		seen[e.ID] = true
 		artist := clip(e.artist(), 120)
-		n.songs.offered[e.ID] = offer{now.Add(24 * time.Hour), title, artist}
+		n.songs.offered[e.ID] = offer{until: now.Add(24 * time.Hour), title: title, artist: artist}
 		out = append(out, song{ID: e.ID, Title: title, Artist: artist})
 		if len(out) == 25 {
 			break
@@ -467,13 +497,17 @@ func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]so
 
 // localSong finds a saved, available song with this title and artist, ignoring case,
 // accents, punctuation and notes in brackets such as "(Official Video)".
-func (n *Node) localSong(title, artist string) (string, bool) {
+// A length, when given, must be within 4 seconds of the saved copy's.
+func (n *Node) localSong(title, artist string, durationMS int64) (string, bool) {
 	t, a := searchKey(cleanVideoTitle(title, artist)), searchKey(strings.TrimSuffix(artist, " - Topic"))
 	if t == "" || a == "" {
 		return "", false
 	}
 	for _, l := range n.Locals() {
 		if searchKey(l.Title) == t && searchKey(l.Artist) == a {
+			if durationMS > 0 && l.DurationMS > 0 && absMS(durationMS-l.DurationMS) > 4000 {
+				continue
+			}
 			if info, err := os.Stat(filepath.Join(n.LibraryDir(), l.Path)); err == nil && info.Size() == l.Size {
 				return l.ID, true
 			}

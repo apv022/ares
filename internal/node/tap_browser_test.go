@@ -69,6 +69,20 @@ func TestFingerTapPlaysSongRowsInBrowser(t *testing.T) {
 	check(`!document.querySelector('#results').dataset.loading && ` + row("Hotline Bling") + `?.dataset.source==='yt'`)
 	tap(row("Hotline Bling") + `.querySelector('.t1')`)
 	check(`!document.querySelector('#audio').paused && document.querySelector('#now-title')?.textContent.includes('Hotline Bling')`)
+	// The row stays this song after it is saved: it shows as playing, and its heart and the
+	// player's heart are one heart, either way round.
+	check(row("Hotline Bling") + `.classList.contains('playing')`)
+	run(`document.getElementById('p-like').click()`)
+	check(row("Hotline Bling") + `.querySelector('.like').getAttribute('aria-pressed')==='true'`)
+	run(row("Hotline Bling") + `.querySelector('.like').click()`)
+	check(`document.getElementById('p-like').getAttribute('aria-pressed')==='false' && ` + row("Hotline Bling") + `.querySelector('.like').getAttribute('aria-pressed')==='false'`)
+	run(`document.getElementById('p-like').click()`)
+	check(row("Hotline Bling") + `.querySelector('.like').getAttribute('aria-pressed')==='true'`)
+	// Search again: the fresh rows know it too.
+	run(`document.querySelector('#search-form').requestSubmit()`)
+	check(`!document.querySelector('#results').dataset.loading && ` + row("Hotline Bling") + `?.querySelector('.like').getAttribute('aria-pressed')==='true' && ` + row("Hotline Bling") + `.classList.contains('playing')`)
+	// A search result plays with its radio after it, not the rest of the results.
+	check(`document.getElementById('np-from').textContent==='Radio · Hotline Bling'`)
 	tap(row("Gods Plan") + `.querySelector('.art')`)
 	check(`!document.querySelector('#audio').paused && document.querySelector('#now-title')?.textContent.includes('Gods Plan')`)
 }

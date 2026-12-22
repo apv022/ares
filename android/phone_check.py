@@ -166,11 +166,26 @@ def search_and_play():
     shell("input", "tap", str((x + r) // 2), str((y + b) // 2))
     shell("input", "text", "Fixture")
     shell("input", "keyevent", "KEYCODE_ENTER")
+    time.sleep(2)  # the keyboard closes and the page takes the whole screen
+    label = "Play Fixture Song by Fixture Artist"
     try:
-        tap("Play Fixture Song by Fixture Artist")
+        tap(label)
     except RuntimeError:
         print("On screen:", on_screen(), flush=True)
         raise
+    # The player says it is finding the song as soon as a tap lands. If not, the tap
+    # missed: say where the row is now (the screen reader's boxes can lag the page) and
+    # tap once more, as a person would.
+    def landed():
+        shell("uiautomator", "dump", "/data/local/tmp/phone.xml")
+        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/phone.xml"))
+        texts = [(n.get("text") or "").strip() for n in tree.iter("node")]
+        return any(t.startswith("Finding Fixture Song") for t in texts) or "Ares: playing" in adb("logcat", "-d", "-s", "chromium:I")
+    try:
+        wait("tap started the song", landed, 12)
+    except RuntimeError:
+        print("WARNING: the first tap on the song did not land; row now at", find_label(label)(), flush=True)
+        tap(label)
 
 
 def song_end_to_end():

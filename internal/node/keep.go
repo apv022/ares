@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -75,6 +76,32 @@ type LocalTrack struct {
 	// Liked is the same private mark saved tracks carry.
 	Liked   bool      `json:"liked,omitempty"`
 	LikedAt time.Time `json:"liked_at,omitempty"`
+	// Aliases are other sources ("youtube:<id>") that played as this saved file, such as
+	// another upload of the same song. The app treats them as this song for its heart,
+	// the playing mark and duplicates, so a like follows the song.
+	Aliases []string `json:"aliases,omitempty"`
+}
+
+// addAlias remembers that source plays as the saved file id.
+func (n *Node) addAlias(id, source string) {
+	lf := n.folder()
+	lf.mu.Lock()
+	defer lf.mu.Unlock()
+	for i := range lf.local {
+		lt := &lf.local[i]
+		if lt.ID != id {
+			continue
+		}
+		if lt.Source == source || slices.Contains(lt.Aliases, source) || len(lt.Aliases) >= 20 {
+			return
+		}
+		lt.Aliases = append(lt.Aliases, source)
+		if err := store.SaveJSON(n.path("local.json"), lf.local); err != nil {
+			lt.Aliases = lt.Aliases[:len(lt.Aliases)-1]
+			n.logf("ares: saving library: %v", err)
+		}
+		return
+	}
 }
 
 // likeLocal sets the like mark on an imported file. ok is false when id is not one.

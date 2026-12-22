@@ -260,16 +260,23 @@ func TestFailingSongsStopWithAReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(`document.querySelectorAll('#results .trow.result[data-source=yt]').length===3`)
-	if err := p.Eval(ctx, `document.querySelector('#results .trow.result[data-source=yt] .trow-main').click()`, nil); err != nil {
+	// Queue the second and third results (the second waits in the player), then press
+	// play: two songs that fail the same way.
+	for _, i := range []int{1, 2} {
+		if err := p.Eval(ctx, fmt.Sprintf(`document.querySelectorAll('#results .trow.result[data-source=yt]')[%d].querySelector('[aria-label^="More for"]').click(); [...document.querySelectorAll('#menu .menu-item')].find(b => b.textContent.startsWith('Add to queue')).click()`, i), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.Eval(ctx, `document.getElementById('pp').click()`, nil); err != nil {
 		t.Fatal(err)
 	}
-	check(`/^Couldn’t play: ./.test(document.querySelector('#now-sub').textContent) && document.querySelector('#now-title, .now-title').textContent.includes('Second Blocked')`)
+	check(`/^Couldn’t play: ./.test(document.querySelector('#now-sub').textContent) && document.querySelector('#now-title, .now-title').textContent.includes('Third Blocked')`)
 	var sub string
 	_ = p.Eval(ctx, `document.querySelector('#now-sub').textContent`, &sub)
 	time.Sleep(1500 * time.Millisecond)
 	var still string
 	_ = p.Eval(ctx, `document.querySelector('#now-title, .now-title').textContent + ' | ' + document.querySelector('#now-sub').textContent`, &still)
-	if !strings.Contains(still, "Second Blocked") || strings.Contains(still, "Finding") {
+	if !strings.Contains(still, "Third Blocked") || strings.Contains(still, "Finding") {
 		t.Fatalf("player moved on or kept searching: %q (was %q)", still, sub)
 	}
 	t.Logf("player says: %s", sub)

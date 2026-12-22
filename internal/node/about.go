@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/apv022/ares"
@@ -38,4 +39,14 @@ func (n *Node) where(ctx context.Context) string {
 		return h
 	}
 	return "this computer"
+}
+
+// shareableSource keeps a saved song's source for the app only when it is a YouTube song
+// ("youtube:<id>"), which the app needs to treat that song and its saved copy as one song.
+// Anything else (a file path, a link) stays on the host.
+func shareableSource(s string) string {
+	if id, ok := strings.CutPrefix(s, "youtube:"); ok && songID.MatchString(id) {
+		return s
+	}
+	return ""
 }

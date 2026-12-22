@@ -66,7 +66,7 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 				rows := n.Library()
 				for i := range rows {
 					rows[i].KeptPath = ""
-					rows[i].Source = ""
+					rows[i].Source = shareableSource(rows[i].Source)
 				}
 				writeJSON(w, rows)
 				return

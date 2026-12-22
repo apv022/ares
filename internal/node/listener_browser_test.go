@@ -151,7 +151,8 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 	}
 	title := func() string { return str("document.getElementById('now-title').textContent") }
 	queueTitles := func() string {
-		return str("[...document.querySelectorAll('#np-panel .qrow .t1')].map(e => e.textContent).join('|')")
+		// What the person queued; the song played from search also queues its radio.
+		return str("[...document.querySelectorAll('#np-panel .qrow:not(.auto) .t1')].map(e => e.textContent).join('|')")
 	}
 
 	step("load the player", func() error {
@@ -195,6 +196,11 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		return fmt.Errorf("like not stored on the host: %+v", listener.Library())
 	})
 	step("add to queue and play next from track menus", func() error {
+		// The song played from search started its radio; clear radio's picks first so Up
+		// next holds only what this step adds.
+		if err := js("document.getElementById('p-expand').click(); document.getElementById('np-queue').click(); document.querySelector('#np-panel .q-clear').click(); document.getElementById('now-playing').close()"); err != nil {
+			return err
+		}
 		if err := search("Harbor Drift"); err != nil {
 			return err
 		}
@@ -213,7 +219,7 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		if err := menuItem("Play next"); err != nil {
 			return err
 		}
-		return wait("document.getElementById('queue-count').textContent === '2'")
+		return wait("Number(document.getElementById('queue-count').textContent) >= 2")
 	})
 	step("reorder and inspect Up next in the full player", func() error {
 		if err := click("#p-expand"); err != nil {

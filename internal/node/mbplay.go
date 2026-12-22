@@ -148,7 +148,7 @@ func (n *Node) PlayIndexSong(ctx context.Context, id string) (map[string]string,
 			return result(l.ID), nil
 		}
 	}
-	if l, ok := n.localSong(s.Title, s.Artist); ok {
+	if l, ok := n.localSong(s.Title, s.Artist, 0); ok {
 		n.linkLocalRecording(l, id)
 		return result(l), nil
 	}

@@ -645,6 +645,8 @@ type LibraryView struct {
 	// LocalFile marks an audio file imported into the library folder (unverified labels).
 	LocalFile bool   `json:"local_file,omitempty"`
 	Source    string `json:"source,omitempty"`
+	// Aliases are other sources that play as this file (LocalTrack.Aliases).
+	Aliases []string `json:"aliases,omitempty"`
 	// Recording links a saved file to its music index song.
 	Recording string `json:"recording,omitempty"`
 	// IndexArtist and IndexAlbum are the music index pages for a saved file, when known.
@@ -685,7 +687,7 @@ func (n *Node) Library() []LibraryView {
 	for i := len(locals) - 1; i >= 0; i-- {
 		lt := locals[i]
 		lv := LibraryView{LibraryItem: LibraryItem{Artist: n.key.ID(), Track: lt.ID, Title: lt.Title, Name: lt.Artist, Added: lt.Added,
-			Album: lt.Album, TrackNumber: lt.TrackNumber, LocalImport: true, Liked: lt.Liked, LikedAt: lt.LikedAt}, Quality: lt.Quality, LocalFile: true, Source: lt.Source, KeptPath: lt.Path, Recording: lt.Recording,
+			Album: lt.Album, TrackNumber: lt.TrackNumber, LocalImport: true, Liked: lt.Liked, LikedAt: lt.LikedAt}, Quality: lt.Quality, LocalFile: true, Source: lt.Source, Aliases: lt.Aliases, KeptPath: lt.Path, Recording: lt.Recording,
 			IndexArtist: indexed[lt.ID][0], IndexAlbum: indexed[lt.ID][1]}
 		info, err := os.Lstat(filepath.Join(root, lt.Path))
 		here := err == nil && info.Size() == lt.Size

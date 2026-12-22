@@ -220,7 +220,7 @@ func (n *Node) mergeLibrary(res *SearchResult) {
 	}
 	for _, row := range rows {
 		row.KeptPath = ""
-		row.Source = ""
+		row.Source = shareableSource(row.Source)
 		res.Library = append(res.Library, row)
 		if len(res.Library) == maxIndexSearchPageHits {
 			break

@@ -66,8 +66,28 @@
   let savedTracks = [];
   const lib = new Map();
   const tkey = (artist, track) => artist + '/' + track;
-  function indexLibrary() { lib.clear(); for (const it of savedTracks) lib.set(tkey(it.artist, it.track), it); }
-  const libItem = (e) => e && lib.get(tkey(e.artist, e.track));
+  // One song, one identity: a saved copy answers for its own key, for the YouTube songs
+  // that play as it (its source and aliases) and for its music index song, so a heart,
+  // the playing mark and duplicates agree wherever the song shows up.
+  const libAlias = new Map();
+  function indexLibrary() {
+    lib.clear(); libAlias.clear();
+    for (const it of savedTracks) {
+      lib.set(tkey(it.artist, it.track), it);
+      for (const src of [it.source, ...(it.aliases || [])]) if (/^youtube:[A-Za-z0-9_-]{11}$/.test(src || '')) libAlias.set('yt:' + src.slice(8), it);
+      if (it.recording) libAlias.set('idx:' + it.recording, it);
+    }
+  }
+  const libItem = (e) => e && (lib.get(tkey(e.artist, e.track)) || (e.yt && libAlias.get('yt:' + e.yt)) || (e.idx && libAlias.get('idx:' + e.idx)) || undefined);
+  // sameSong: two entries are one song (by saved copy, YouTube song or index song).
+  function sameSong(a, b) {
+    if (!a || !b) return false;
+    if (tkey(a.artist, a.track) === tkey(b.artist, b.track)) return true;
+    const la = libItem(a), lb = libItem(b);
+    if (la && lb) return la === lb;
+    const ya = a.yt || videoOf(a), yb = b.yt || videoOf(b);
+    return !!(ya && ya === yb) || !!(a.idx && a.idx === b.idx);
+  }
   // Library rows can be liked, imported files and saved Studio tracks included; an unsaved
   // Studio preview cannot.
   const likable = (e) => !!e && (e.pending ? !!(e.yt || e.idx) : (!e.draftHash || !!libItem(e)));
@@ -111,9 +131,12 @@
   }
 
   // Likes. Liking saves the track first; unliking keeps it saved.
-  function refreshLikes() {
-    for (const b of document.querySelectorAll('[data-like]')) {
-      const it = lib.get(b.dataset.like);
+  const likeOf = new WeakMap();
+  function refreshLikes() { for (const b of document.querySelectorAll('[data-like]')) paintLike(b); }
+  // A heart shows the song's like as it is now, from the moment it is drawn.
+  function paintLike(b) {
+    {
+      const it = likeOf.has(b) ? libItem(likeOf.get(b)) : lib.get(b.dataset.like);
       const on = !!(it && it.liked);
       b.setAttribute('aria-pressed', String(on));
       b.setAttribute('aria-label', (on ? 'Unlike ' : 'Like ') + (b.dataset.title || 'track'));
@@ -124,10 +147,10 @@
   async function toggleLike(e) {
     if (!likable(e)) { toast('Save this track to the Library to like it', true); return; }
     // Liking a song that isn't saved yet saves it first, so the heart belongs to one copy.
-    if (e.pending) { toast('Saving ' + e.title + '…'); e = await resolveEntry(e); }
-    const it = libItem(e);
+    let it = libItem(e);
+    if (e.pending && !it) { toast('Saving ' + e.title + '…'); e = await resolveEntry(e); it = libItem(e); }
     const liked = !(it && it.liked);
-    await act('ares.like', { artist: e.artist, track: e.track, liked });
+    await act('ares.like', it ? { artist: it.artist, track: it.track, liked } : { artist: e.artist, track: e.track, liked });
     await loadLibraryData();
     toast(liked ? 'Added to Liked' : 'Removed from Liked');
     if (!$('library').hidden) renderLibrary();
@@ -135,7 +158,9 @@
   function likeButton(e, size = 20) {
     const b = el('button', 'icon-btn ghost like'); b.type = 'button';
     b.dataset.like = tkey(e.artist, e.track); b.dataset.title = e.title;
+    likeOf.set(b, e);
     b.append(svg('i-heart', size));
+    paintLike(b);
     b.addEventListener('click', guard(async (ev) => { ev.stopPropagation(); await toggleLike(e); }));
     return b;
   }
@@ -250,12 +275,14 @@
     if (likable(e) && opts.like !== false) row.append(likeButton(e));
     const more = iconButton('i-more', 'More for ' + e.title, () => openMenu(more, e.title, [...(opts.menu || []), ...trackMenuItems(e)]));
     row.append(more);
-    if (P.current && tkey(P.current.artist, P.current.track) === row.dataset.key) row.classList.add('playing');
+    rowSong.set(row, e);
+    if (sameSong(P.current, e)) row.classList.add('playing');
     return row;
   }
+  const rowSong = new WeakMap();
   function markPlaying() {
     const k = P.current ? tkey(P.current.artist, P.current.track) : '';
-    for (const r of document.querySelectorAll('.trow[data-key]')) r.classList.toggle('playing', r.dataset.key === k);
+    for (const r of document.querySelectorAll('.trow[data-key]')) r.classList.toggle('playing', rowSong.has(r) ? sameSong(P.current, rowSong.get(r)) : r.dataset.key === k);
   }
   function card(e, opts = {}) {
     const c = el('div', 'card-tile');
@@ -309,7 +336,7 @@
       await loadLibraryData();
       const item = lib.get(tkey(ref.artist, ref.track));
       if (!item) throw new Error('Saved, but not in the Library yet. Try again.');
-      return Object.assign(entryFromLib(item), { idx: e.idx, yt: e.yt, thumb: e.thumb, ytArtist: e.ytArtist, ytAlbum: e.ytAlbum, artistId: e.artistId, albumId: e.albumId, auto: e.auto, reason: e.reason });
+      return Object.assign(entryFromLib(item), { idx: e.idx, yt: e.yt, thumb: e.thumb, ytArtist: e.ytArtist, ytAlbum: e.ytAlbum, artistId: e.artistId, albumId: e.albumId, auto: e.auto, reason: e.reason, songRadio: e.songRadio });
     });
     e.resolving.catch(() => { e.resolving = null; });
     return e.resolving;
@@ -487,9 +514,17 @@
   function queueAdd(entries, nextUp) {
     entries = entries.filter(Boolean);
     if (!entries.length) return false;
+    // A song you add replaces radio's or autoplay's copy of it, and goes ahead of their
+    // picks, the way a music app keeps what you queued before what it suggested.
+    const picked = (x) => x.auto && entries.some(e => sameSong(x, e));
+    P.queue = P.queue.filter(x => !picked(x)); if (P.unshuffled) P.unshuffled = P.unshuffled.filter(x => !picked(x));
     if (P.queue.length + entries.length > 100) { toast('Up next holds 100 tracks', true); return false; }
-    if (nextUp) { P.queue.unshift(...entries); if (P.unshuffled) P.unshuffled.unshift(...entries); }
-    else { P.queue.push(...entries); if (P.unshuffled) P.unshuffled.push(...entries); }
+    const add = (list) => {
+      if (nextUp) { list.unshift(...entries); return; }
+      const at = list.findIndex(x => x.auto);
+      if (at < 0) list.push(...entries); else list.splice(at, 0, ...entries);
+    };
+    add(P.queue); if (P.unshuffled) add(P.unshuffled);
     $('player').hidden = false;
     if (!P.current) { const first = P.queue.shift(); load(first, false); }
     renderQueues(); saveSoon();
@@ -507,6 +542,16 @@
     P.queue = P.queue.filter(keep); if (P.unshuffled) P.unshuffled = P.unshuffled.filter(keep);
     P.queue.unshift(...rest); if (P.unshuffled) P.unshuffled.unshift(...rest);
     playNow(first, from);
+  }
+  // Plays one song now and starts its radio: YouTube Music's similar songs follow it, and
+  // refill as they run low. Songs you queued yourself stay ahead of the radio.
+  function playSongRadio(e) {
+    if (!e || e.available === false) return;
+    e.songRadio = true;
+    const keep = (x) => !x.auto && !sameSong(x, e);
+    P.queue = P.queue.filter(keep); if (P.unshuffled) P.unshuffled = P.unshuffled.filter(keep);
+    autoplayFor = '';
+    return playNow(e, 'Radio · ' + e.title);
   }
   function setShuffle(on) {
     if (on === P.shuffle) return;
@@ -596,7 +641,7 @@
     const k = tkey(e.artist, e.track);
     if (autoplayFor === k) return;
     autoplayFor = k; autoplayNote = '';
-    if (e.idx) {
+    if (e.idx && !e.songRadio) {
       // Only songs in the music index, never the same song twice.
       try {
         const seen = [e, ...P.played.slice(-50), ...P.queue].map(x => x.idx).filter(Boolean);
@@ -612,7 +657,8 @@
       try {
         const seen = new Set([e, ...P.played.slice(-80), ...P.queue].flatMap(x => [x.yt || videoOf(x), songKey(x.title, x.name)]).filter(Boolean));
         const list = await act('ares.song_radio', { video: e.yt || videoOf(e) || '', title: e.title || '', artist: e.name || '' });
-        if (P.current !== e || P.queue.length > 2) return;
+        // The song may have become its saved copy while radio loaded: still the same song.
+        if (!(P.current === e || sameSong(P.current, e)) || P.queue.length > 2) return;
         const add = (list || []).filter(y => !seen.has(y.id) && !seen.has(songKey(y.title, y.artist))).slice(0, Math.min(10, 100 - P.queue.length))
           .map(y => Object.assign(ytEntry(y), radio ? { auto: 'radio' } : { reason: 'Autoplay', auto: 'autoplay' }));
         if (add.length) { P.queue.push(...add); if (P.unshuffled) P.unshuffled.push(...add); renderQueues(); saveSoon(); prefetchNext(); return; }
@@ -1178,7 +1224,7 @@
     root.querySelector('.q-head h3').textContent = 'Up next' + (P.queue.length ? ' · ' + P.queue.length : '') + (P.shuffle ? ' · shuffled' : '');
     if (!P.queue.length) box.append(el('li', 'empty-note', P.repeat === 'all' && P.played.length ? 'Repeat all starts the played tracks again.' : autoplayNote || 'Nothing queued. Use Play next or Add to queue on any track.'));
     P.queue.forEach((t, i) => {
-      const row = el('li', 'qrow'); row.dataset.index = String(i);
+      const row = el('li', 'qrow' + (t.auto ? ' auto' : '')); row.dataset.index = String(i);
       const txt = el('button', 'txt linkish'); txt.type = 'button'; txt.tabIndex = -1;
       txt.append(el('span', 't1', t.title), el('span', 't2', t.name + (t.reason ? ' · ' + t.reason : '')));
       txt.addEventListener('click', () => row.querySelector('[data-act="Play now"]').click());
@@ -1531,7 +1577,7 @@
     return e.pending ? idxArt(e.album || e.title, cls, coverURL(e.albumId)) : artBox(artURL(e.artist, e.artwork), cls);
   }
   // A search row: artwork, title, what it is, and a menu, like a music app.
-  function resultRow({ art, title, sub, onTap, menu, label, key, like }) {
+  function resultRow({ art, title, sub, onTap, menu, label, key, like, song }) {
     const row = el('div', 'trow result');
     if (key) row.dataset.key = key;
     const main = el('button', 'trow-main'); main.type = 'button';
@@ -1542,7 +1588,8 @@
     row.append(main);
     if (like) row.append(like);
     if (menu) { const more = iconButton('i-more', 'More for ' + title, () => openMenu(more, title, menu())); row.append(more); }
-    if (key && P.current && tkey(P.current.artist, P.current.track) === key) row.classList.add('playing');
+    if (song) rowSong.set(row, song);
+    if (song ? sameSong(P.current, song) : key && P.current && tkey(P.current.artist, P.current.track) === key) row.classList.add('playing');
     return row;
   }
   // The YouTube video behind a song, when Ares knows it.
@@ -1560,8 +1607,10 @@
   function songRow(e, list, i, from) {
     const sub = e.miss ? 'Not matched on YouTube: ' + e.miss : [e.name, e.durationMs ? fmt(e.durationMs / 1000) : ''].filter(Boolean).join(' · ');
     const row = resultRow({ art: entryArt(e, 'sm'), title: e.title, sub, key: tkey(e.artist, e.track), label: 'Play ' + e.title + (e.name ? ' by ' + e.name : ''),
-      like: likable(e) ? likeButton(e) : null,
-      onTap: () => playCollection(list.slice(i), from || 'Search'),
+      like: likable(e) ? likeButton(e) : null, song: e,
+      // A search result plays at once, and its radio fills Up next with similar songs.
+      // An album, playlist or list plays in its own order.
+      onTap: () => from ? playCollection(list.slice(i), from) : playSongRadio(e),
       menu: () => [
         { label: 'Play next', icon: 'i-play', fn: () => queueAdd([e], true) },
         { label: 'Add to queue', icon: 'i-queue', fn: () => queueAdd([e], false) },
@@ -1705,7 +1754,7 @@
         const e = songs[0];
         inner.append(entryArt(e, 'lg'));
         const t = el('div', 'top-txt'); t.append(el('div', 'top-title', e.title), el('div', 't2', ['Song', e.name].join(' · ')));
-        const acts = el('div', 'row-actions'); acts.append(button('Play', 'primary', () => playCollection(songs, 'Search')));
+        const acts = el('div', 'row-actions'); acts.append(button('Play', 'primary', () => playSongRadio(e)));
         if (e.ytArtist) acts.append(button('Artist', 'plain', () => openYTArtist(e.ytArtist)));
         else if (e.artistId) acts.append(button('Artist', 'plain', () => openIndexArtist(e.artistId)));
         t.append(acts); inner.append(t);

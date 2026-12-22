@@ -16,10 +16,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/apv022/ares/internal/media"
 	"github.com/apv022/ares/internal/netx"
@@ -45,6 +47,9 @@ type YTSong struct {
 	AlbumID    string `json:"album_id,omitempty"` // a browse ID (MPRE…), for the album page
 	DurationMS int64  `json:"duration_ms,omitempty"`
 	Thumb      string `json:"thumb,omitempty"`
+	// VideoType is YouTube Music's kind of upload: ATV for a song's audio track (the album
+	// version), OMV for an official music video, UGC for other uploads. Empty when not given.
+	VideoType string `json:"video_type,omitempty"`
 }
 
 // YTAlbum is an album, EP or single.
@@ -228,9 +233,13 @@ func songItem(item any) (YTSong, bool) {
 		Title: navStr(flexRuns(item, 0), 0, "text"),
 		Thumb: thumb(item),
 	}
+	play := nav(item, "overlay", "musicItemThumbnailOverlayRenderer", "content", "musicPlayButtonRenderer", "playNavigationEndpoint", "watchEndpoint")
 	if s.ID == "" {
-		s.ID = navStr(item, "overlay", "musicItemThumbnailOverlayRenderer", "content", "musicPlayButtonRenderer", "playNavigationEndpoint", "watchEndpoint", "videoId")
+		s.ID = navStr(play, "videoId")
 	}
+	s.VideoType = videoType(firstSet(
+		navStr(flexRuns(item, 0), 0, "navigationEndpoint", "watchEndpoint", "watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig", "musicVideoType"),
+		navStr(play, "watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig", "musicVideoType")))
 	songFromRuns(&s, flexRuns(item, 1))
 	if s.DurationMS == 0 {
 		// album track lists keep the length in a fixed column
@@ -239,6 +248,9 @@ func songItem(item any) (YTSong, bool) {
 	}
 	return s, songID.MatchString(s.ID) && s.Title != ""
 }
+
+// videoType shortens YouTube Music's MUSIC_VIDEO_TYPE_ATV (and OMV, UGC, ...) to ATV.
+func videoType(t string) string { return strings.TrimPrefix(t, "MUSIC_VIDEO_TYPE_") }
 
 func searchSections(m map[string]any) []any {
 	if tabs := navList(m, "contents", "tabbedSearchResultsRenderer", "tabs"); tabs != nil {
@@ -328,7 +340,8 @@ func (n *Node) YTMRadio(ctx context.Context, video string) ([]YTSong, error) {
 			continue
 		}
 		s := YTSong{ID: navStr(r, "videoId"), Title: navStr(r, "title", "runs", 0, "text"), Thumb: thumb(r),
-			DurationMS: parseDuration(navStr(r, "lengthText", "runs", 0, "text"))}
+			DurationMS: parseDuration(navStr(r, "lengthText", "runs", 0, "text")),
+			VideoType:  videoType(navStr(r, "navigationEndpoint", "watchEndpoint", "watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig", "musicVideoType"))}
 		songFromRuns(&s, navList(r, "longBylineText", "runs"))
 		if songID.MatchString(s.ID) && s.Title != "" && s.ID != video {
 			out = append(out, s)
@@ -395,7 +408,139 @@ func (n *Node) YTMAlbum(ctx context.Context, id string) (*YTAlbumPage, error) {
 	if page.Album.Title == "" && len(page.Songs) == 0 {
 		return nil, errors.New("YouTube has no such album")
 	}
+	// An album page can list a song's music video in place of the song (a different
+	// length, a video still for a cover). The album's audio playlist (OLAK5uy_…) holds the
+	// album versions: use those, matched by title and length, not by position alone.
+	if list := findString(m, "OLAK5uy_"); list != "" && anyVideo(page.Songs) {
+		if audio, err := n.ytmPlaylistSongs(ctx, list); err == nil {
+			albumVersions(page.Songs, audio)
+		} else {
+			n.logf("ares: album %s audio playlist: %v", id, err)
+		}
+	}
 	return page, nil
+}
+
+func anyVideo(songs []YTSong) bool {
+	for _, s := range songs {
+		if s.VideoType != "" && s.VideoType != "ATV" {
+			return true
+		}
+	}
+	return false
+}
+
+// albumVersions swaps each album track that is a video for the audio track of the same
+// song from the album's audio playlist: same title (notes in brackets aside), a length
+// within 3 seconds of what the album page lists when the playlist has it, preferring the
+// same position. A video with no audio version stays, keeping the album page's length.
+func albumVersions(songs, audio []YTSong) {
+	used := map[int]bool{}
+	for i := range songs {
+		s := &songs[i]
+		if s.VideoType == "" || s.VideoType == "ATV" {
+			continue
+		}
+		best := -1
+		for j, a := range audio {
+			if used[j] || a.ID == s.ID || (a.VideoType != "" && a.VideoType != "ATV") || plainTitle(a.Title) != plainTitle(s.Title) {
+				continue
+			}
+			if s.DurationMS > 0 && a.DurationMS > 0 && absMS(s.DurationMS-a.DurationMS) > 3000 {
+				continue
+			}
+			if best < 0 || absInt(j-i) < absInt(best-i) {
+				best = j
+			}
+		}
+		if best >= 0 {
+			used[best] = true
+			s.ID, s.VideoType = audio[best].ID, "ATV"
+			if s.DurationMS == 0 {
+				s.DurationMS = audio[best].DurationMS
+			}
+		}
+	}
+}
+
+func absMS(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// plainTitle is a title for comparing two uploads of one song: lower case, no notes in
+// brackets ("(Official Video)", "[feat. ...]"), letters and digits only.
+func plainTitle(t string) string {
+	t = bracketNote.ReplaceAllString(strings.ToLower(t), "")
+	var b strings.Builder
+	for _, r := range t {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// findString returns the first string in a reply that starts with prefix.
+func findString(v any, prefix string) string {
+	switch t := v.(type) {
+	case string:
+		if strings.HasPrefix(t, prefix) {
+			return t
+		}
+	case []any:
+		for _, x := range t {
+			if s := findString(x, prefix); s != "" {
+				return s
+			}
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if s := findString(t[k], prefix); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// ytmPlaylistSongs reads the songs of a YouTube Music playlist (an album's audio playlist).
+func (n *Node) ytmPlaylistSongs(ctx context.Context, list string) ([]YTSong, error) {
+	if !strings.HasPrefix(list, "OLAK5uy_") || len(list) > 64 {
+		return nil, errors.New("not an album playlist")
+	}
+	m, err := n.ytmCall(ctx, "browse", map[string]any{"browseId": "VL" + list})
+	if err != nil {
+		return nil, err
+	}
+	sections := navList(m, "contents", "twoColumnBrowseResultsRenderer", "secondaryContents", "sectionListRenderer", "contents")
+	if sections == nil {
+		sections = navList(m, "contents", "singleColumnBrowseResultsRenderer", "tabs", 0, "tabRenderer", "content", "sectionListRenderer", "contents")
+	}
+	out := []YTSong{}
+	for _, it := range sectionItems(sections) {
+		if s, ok := songItem(it); ok {
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("empty playlist")
+	}
+	return out, nil
 }
 
 // YTArtistPage is an artist's top songs and releases.
@@ -554,7 +699,13 @@ func (n *Node) YTSearch(ctx context.Context, q string) *YTResults {
 func (n *Node) YTAlbumOffered(ctx context.Context, id string) (*YTAlbumPage, error) {
 	p, err := n.YTMAlbum(ctx, id)
 	if err == nil {
-		n.ytmSongs(p.Songs)
+		list := make([]song, 0, len(p.Songs))
+		for _, y := range p.Songs {
+			s := songOf(y)
+			s.cover = p.Album.Thumb // saved songs get the album's cover, not a video still
+			list = append(list, s)
+		}
+		n.offerSongs(list)
 	}
 	return p, err
 }
