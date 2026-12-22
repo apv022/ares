@@ -65,6 +65,15 @@ def main():
     print("yt-dlp on the device:", v, flush=True)
     if not re.fullmatch(r"20\d\d\.\d\d\.\d\d", v):
         raise RuntimeError("bundled yt-dlp did not run on the device: " + v)
+    # With Sol installed, Ares asks once whether to keep music in Sol Drive.
+    def asked():
+        b = find_label("Not now")()
+        if b:
+            x, y, r, bb = map(int, re.findall(r"-?\d+", b))
+            shell("input", "tap", str((x + r) // 2), str((y + bb) // 2))
+            return "asked"
+        return find_label("Home|Search|Library")() and "page"
+    print("first screen:", wait("Sol Drive question or Ares page", asked, 60), flush=True)
     # The app loaded its own page from the phone's node.
     wait("Ares page on this phone", find_label("Home|Search|Library"), 60)
     (out / "phone-mode.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
