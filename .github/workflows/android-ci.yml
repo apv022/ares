@@ -135,3 +135,23 @@ jobs:
           scripts/build-desktop-release.sh 0.1.13
           bash scripts/audio/verify-source.sh
           sha256sum build/ares-*.tar.gz
+      - name: Check the Sol update offer with a throwaway publisher key
+        # The release signs sol-channel.bin with the real key (a secret this job never sees).
+        # Here a key made for this run signs real desktop bundles and a stand-in APK, and a
+        # copy of Sol's own release check, told to trust that key for Ares, verifies them.
+        env:
+          SOL_REF: e80b2bff1ffb80618468fed7abb5b90b52260434
+        run: |
+          set -euo pipefail
+          git clone -q https://github.com/apv022/sol "$RUNNER_TEMP/sol"
+          git -C "$RUNNER_TEMP/sol" checkout -q "$SOL_REF"
+          (cd "$RUNNER_TEMP/sol" && GOWORK=off go build -o "$RUNNER_TEMP/solbin" ./cmd/sol)
+          offer=$(mktemp -d)
+          cp build/ares-*.tar.gz "$offer/"
+          printf 'stand-in apk' > "$offer/ares.apk"
+          (cd "$offer" && sha256sum ares.apk ares-*.tar.gz > SHA256SUMS)
+          id=$("$RUNNER_TEMP/solbin" channel new ares --out "$RUNNER_TEMP/throwaway.key" | sed -n 's/^Channel ares: //p')
+          scripts/sol-offer.sh "$RUNNER_TEMP/solbin" "$RUNNER_TEMP/throwaway.key" 0.1.13 "$offer"
+          scripts/check-sol-offer.sh "$RUNNER_TEMP/sol" 0.1.13 "$offer" "$id"
+          printf x >> "$offer/ares.apk"
+          if scripts/check-sol-offer.sh "$RUNNER_TEMP/sol" 0.1.13 "$offer" "$id"; then echo "a changed APK passed"; exit 1; fi

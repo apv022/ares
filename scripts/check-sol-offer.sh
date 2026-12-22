@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Checks a release folder the way Sol's release check does (sol/cmd/releasecheck): the offer
+# is signed by the publisher Sol pins for Ares, names this version, lists exactly the APK,
+# the four desktop bundles and SHA256SUMS at their GitHub addresses with matching digests,
+# and SHA256SUMS covers every other file.
+#   scripts/check-sol-offer.sh SOLDIR VERSION DIR [THROWAWAY_FINGERPRINT]
+# With a fingerprint (CI only), a copy of Sol's check trusts that throwaway publisher for
+# Ares instead, so the shape is tested without the real key.
+set -euo pipefail
+soldir=$1 version=$2 dir=$3 pin=${4:-}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -r "$soldir/." "$work/sol"
+if [[ -n $pin ]]; then
+  [[ $pin =~ ^[a-z2-7]{52}$ ]]
+  sed -i "s|^var publisher = map\[string\]string{|var publisher = map[string]string{\n\t\"ares\": \"$pin\",|" "$work/sol/internal/daemon/latest.go"
+fi
+grep -q '"ares":' "$work/sol/internal/daemon/latest.go" || { echo "This Sol doesn't trust an Ares publisher yet."; exit 1; }
+(cd "$work/sol" && GOWORK=off go build -o "$work/releasecheck" ./cmd/releasecheck)
+"$work/releasecheck" ares "$version" "$dir"

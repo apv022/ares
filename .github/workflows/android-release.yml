@@ -146,13 +146,15 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf %s "$CHANNEL_B64" | base64 -d > "$key"
           unset CHANNEL_B64
-          base="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
-          args=(--artifact "android-arm64=build/ares.apk" --mirror "android-arm64=$base/ares.apk")
-          for t in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
-            args+=(--artifact "$t=build/ares-$t.tar.gz" --mirror "$t=$base/ares-$t.tar.gz")
-          done
-          "$RUNNER_TEMP/solbin" channel publish --key "$key" --app ares --version "$VERSION" "${args[@]}" --out build/sol-channel.bin
-          test -s build/sol-channel.bin
+          scripts/sol-offer.sh "$RUNNER_TEMP/solbin" "$key" "$VERSION" build
+          # Sol's own release check, once the pinned Sol trusts an Ares publisher.
+          if grep -q '"ares":' "$RUNNER_TEMP/sol/internal/daemon/latest.go"; then
+            stage=$(mktemp -d)
+            cp build/ares.apk build/ares-*.tar.gz build/SHA256SUMS build/sol-channel.bin "$stage/"
+            scripts/check-sol-offer.sh "$RUNNER_TEMP/sol" "$VERSION" "$stage"
+          else
+            echo "The pinned Sol doesn't trust an Ares publisher yet: offer signed, not checked against Sol's pin."
+          fi
       - name: Publish checked assets from a draft
         env:
           GH_TOKEN: ${{ github.token }}

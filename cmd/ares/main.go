@@ -951,6 +951,7 @@ func (c *CLI) serve(args []string) error {
 			return err
 		}
 		api = cl
+		refreshCommand(logger)
 	}
 	helper, err := installHelper(c.dir)
 	if err != nil {
