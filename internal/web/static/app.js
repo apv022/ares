@@ -2693,7 +2693,8 @@
     try {
       if (!state.listener) {
       folderInfo = await act('ares.library_folder');
-      $('s-folder').textContent = 'Library folder: ' + folderInfo.dir + ' · ' + folderInfo.kept + ' kept, ' + folderInfo.imported + ' imported';
+      const songs = folderInfo.kept + folderInfo.imported;
+      $('s-folder').textContent = songs + (songs === 1 ? ' song' : ' songs') + ' saved in ' + folderInfo.dir;
       const fs = $('s-fetch-status'); fs.replaceChildren();
       for (const [label, val, extra] of [['Downloader', folderInfo.downloader, '']]) {
         const row = el('div', 'item'); const txt = el('div', 'txt');

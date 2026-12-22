@@ -317,45 +317,49 @@
 <dialog id="settings" class="sheet">
   <form method="dialog" class="sheet-head"><h2>Settings</h2><button class="plain">Done</button></form>
   <div class="sheet-body">
-    <h3>Appearance</h3>
-    <div id="accents" class="row-actions" aria-label="Accent presets"></div>
-    <label class="custom-accent">Custom accent <input id="custom-accent" type="color"></label>
     <div id="phone-drive" class="phone-drive" hidden>
-      <h3>Running on this phone</h3>
-      <p class="hint">Songs you save are copied into this folder. Choose Sol's folder in the picker so Sol syncs them to your other devices.</p>
+      <h3>Where your music is saved</h3>
+      <p class="hint">Songs you play are saved on this phone and copied into this folder. Pick Sol's folder, and Sol keeps the same songs, likes and playlists on your other devices.</p>
       <p><strong id="phone-drive-name">No folder chosen</strong></p>
       <button id="phone-drive-pick" class="tinted" type="button">Choose folder</button>
     </div>
+    <h3>Playback</h3>
+    <label class="switch"><input type="checkbox" role="switch" id="s-autoplay"> Keep playing when Up next ends</label>
+    <p class="hint">Ares adds songs like the last one, the way YouTube Music's radio does.</p>
+    <label class="range-row">Crossfade <output id="s-cf-out" for="s-cf">Off</output><input id="s-cf" type="range" min="0" max="12" step="1" aria-label="Crossfade seconds"></label>
+    <p class="hint">Fades one song into the next over this many seconds.</p>
+    <label class="switch"><input type="checkbox" role="switch" id="s-gapless"> No gap between songs</label>
+    <p class="hint">Gets the next song ready before the current one ends.</p>
+    <label class="switch"><input type="checkbox" role="switch" id="s-normalize"> Even out loudness</label>
+    <p class="hint">Uses the loudness tag some FLAC and MP3 files carry. Songs without one play as they are.</p>
+    <label class="switch"><input type="checkbox" role="switch" id="s-private"> Private session</label>
+    <p class="hint" id="s-private-note">For six hours, nothing you play is added to your history or stats.</p>
+    <h3>Appearance</h3>
+    <div id="accents" class="row-actions" aria-label="Accent presets"></div>
+    <label class="custom-accent">Custom accent <input id="custom-accent" type="color"></label>
+    <h3>Library</h3>
+    <p class="hint mono" id="s-folder"></p>
+    <label class="switch"><input type="checkbox" role="switch" id="s-keep"> Save songs from Ares artists you play</label>
+    <p class="hint">Songs from YouTube Music are always saved when you play them. This also saves songs that artists share on Ares, so they keep playing when the artist is offline.</p>
+    <div class="segmented" id="s-format" role="group" aria-label="Formats to keep"><button type="button" data-format="any">Any format</button><button type="button" data-format="lossless">Lossless only</button></div>
+    <p class="hint">Lossless only saves FLAC and WAV, and skips everything else, including YouTube songs. Most people want Any format.</p>
     <button id="choose-host" class="tinted" hidden>Choose another Sol host</button>
-    <section id="host-settings"><h3>Mode</h3>
+    <details id="s-advanced"><summary>Advanced</summary>
+    <p class="hint">Most people never need these.</p>
+    <section id="host-settings"><h3>What this computer does</h3>
     <div class="segmented" id="mode">
       <button data-mode="listener">Listener</button><button data-mode="creator">Creator</button><button data-mode="index">Index</button><button data-mode="both">Both</button>
     </div>
-    <p class="hint">Creator hosts your music. Index runs a Discover index. Both does both. Listening works in every mode.</p>
-    <h3>Discover</h3>
-    <label class="switch"><input type="checkbox" role="switch" id="s-discovery"> Use indexes for Discover</label>
-    <p class="hint">Indexes only help you find artists; your player checks every record's signature, and audio always comes from the artist. Results from an index are as trustworthy as the artist key they are signed with, never the index itself.</p>
+    <p class="hint">Listener just plays music. Creator also shares your own music with listeners. Index helps people find artists on Ares. Both does Creator and Index. You can listen in every mode.</p>
+    <h3>Finding Ares artists</h3>
+    <label class="switch"><input type="checkbox" role="switch" id="s-discovery"> Use indexes to find artists</label>
+    <p class="hint">An index lists artists who share music on Ares. It only helps you find them: every song is checked against the artist's own signature, so an index can't change what you hear.</p>
     <div id="s-indexes"></div>
     <form id="s-index-add" class="openlink"><input id="s-index-url" placeholder="Add an index by its onion link" autocomplete="off" aria-label="Index link"><button class="tinted">Add</button></form>
     <div class="row-actions"><button class="plain" id="s-index-none">Remove all indexes</button><button class="plain" id="s-index-defaults">Restore defaults</button></div>
-    </section><h3>Playback</h3>
-    <label class="range-row">Crossfade <output id="s-cf-out" for="s-cf">Off</output><input id="s-cf" type="range" min="0" max="12" step="1" aria-label="Crossfade seconds"></label>
-    <label class="switch"><input type="checkbox" role="switch" id="s-gapless"> Gapless playback</label>
-    <p class="hint">Gets the next track ready on the host before the current one ends, so it starts without a wait.</p>
-    <label class="switch"><input type="checkbox" role="switch" id="s-normalize"> Volume leveling</label>
-    <p class="hint">Evens out loudness with the ReplayGain tag in FLAC and MP3 files that have one. Other tracks play as they are.</p>
-    <label class="switch"><input type="checkbox" role="switch" id="s-autoplay"> Autoplay similar tracks</label>
-    <label class="switch"><input type="checkbox" role="switch" id="s-covers"> Album covers in search</label>
-    <p class="hint">Small covers from the Cover Art Archive, fetched by your host when shown and kept privately. The archive grants no license for them; they belong to the artists and labels.</p>
-    <p class="hint">When Up next runs out, Ares adds related tracks from catalogs on this host.</p>
-    <label class="switch"><input type="checkbox" role="switch" id="s-private"> Private session</label>
-    <p class="hint" id="s-private-note">For six hours, nothing you play is added to history or stats.</p>
-    <h3>Library and downloads</h3>
-    <label class="switch"><input type="checkbox" role="switch" id="s-keep"> Keep what you play</label>
-    <p class="hint">Each track you play is saved into your library folder on this host, checked against the artist’s signature and sorted as Artist / Album / Track. It keeps playing when the artist is offline.</p>
-    <div class="segmented" id="s-format" role="group" aria-label="Formats to keep"><button type="button" data-format="any">Any format</button><button type="button" data-format="lossless">Lossless only</button></div>
-    <p class="hint">Lossless only keeps source FLAC and WAV; Ares does not turn lossy audio into FLAC. Any format allows MP3, Ogg and M4A.</p>
-    <p class="hint mono" id="s-folder"></p>
+    </section>
+    <label class="switch"><input type="checkbox" role="switch" id="s-covers"> Album covers from the Cover Art Archive</label>
+    <p class="hint">For music found through the music index rather than YouTube Music. Your host fetches them when shown and keeps them privately; they belong to the artists and labels.</p>
     <details id="s-torrents"><summary>Torrent lists</summary>
       <p class="hint">Ares stages transfers paused in your local Transmission. Start them in Studio to import private drafts. Add only torrents you’re allowed to download, like Creative Commons albums.</p>
       <label>Transmission address<input id="s-trpc" placeholder="http://127.0.0.1:9091/transmission/rpc" autocomplete="off"></label>
@@ -387,9 +391,9 @@
       <div class="row-actions"><button class="plain" id="o-sync">Sync now</button></div>
     </details>
     <p class="hint mono" id="s-artist"></p>
+    </details>
   </div>
 </dialog>
-
 <dialog id="quality-dialog" aria-label="Audio details"><form method="dialog"><h2>Audio details</h2><p id="quality-text"></p><button>Done</button></form></dialog>
 <dialog id="guide" class="sheet" aria-labelledby="guide-title">
   <form method="dialog" class="sheet-head"><h2 id="guide-title">About audio imports</h2><button class="plain">Done</button></form>
