@@ -411,6 +411,57 @@ var Actions = []Action{
 			}
 			return n.OpenAnchor(ctx, in.Back)
 		}),
+	act("ares.offload_targets", "List the devices your songs can be offloaded to (your Anchor first), each with whether it can take them now. Says so when this device's Sol is too old.", sol.EffectRead,
+		obj(nil, map[string]*sol.Schema{}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			return n.OffloadTargets(ctx)
+		}),
+	act("ares.offload", "Free this device's space: send saved songs (ids, or all when none) to a device (empty for your Anchor). Each song leaves this device only after that device confirms it holds the exact file; songs that can't be confirmed stay, with a reason. Returns the job at once.", sol.EffectWrite,
+		obj(nil, map[string]*sol.Schema{"device": str(), "ids": strs()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				Device string
+				IDs    []string
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only you can offload your songs.")
+			}
+			return n.Offload(ctx, in.Device, in.IDs)
+		}),
+	act("ares.bring_back", "Download offloaded songs (ids, or all when none) to this device again.", sol.EffectWrite,
+		obj(nil, map[string]*sol.Schema{"ids": strs()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ IDs []string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only you can download your songs.")
+			}
+			return n.BringBack(ctx, in.IDs)
+		}),
+	act("ares.offload_job", "Follow an offload or download: with after (the last rev), wait for the next change.", sol.EffectRead,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str(), "after": integer()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				ID    string
+				After uint64
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.OffloadJob(ctx, in.ID, in.After)
+		}),
+	act("ares.offload_cancel", "Stop offloading or downloading what isn't finished (ids, or all). Finished songs stay as they are.", sol.EffectWrite,
+		obj(nil, map[string]*sol.Schema{"ids": strs()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ IDs []string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only you can stop this.")
+			}
+			return map[string]any{"cancelled": true}, n.CancelOffload(ctx, in.IDs)
+		}),
 	act("ares.anchor_check", "Ask your Anchor's Ares how many of this device's library songs it holds.", sol.EffectRead,
 		obj(nil, map[string]*sol.Schema{}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			return n.AnchorCheck(ctx)

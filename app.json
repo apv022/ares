@@ -572,6 +572,84 @@
       "effect": "write"
     },
     {
+      "name": "ares.offload_targets",
+      "description": "List the devices your songs can be offloaded to (your Anchor first), each with whether it can take them now. Says so when this device's Sol is too old.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.offload",
+      "description": "Free this device's space: send saved songs (ids, or all when none) to a device (empty for your Anchor). Each song leaves this device only after that device confirms it holds the exact file; songs that can't be confirmed stay, with a reason. Returns the job at once.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.bring_back",
+      "description": "Download offloaded songs (ids, or all when none) to this device again.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.offload_job",
+      "description": "Follow an offload or download: with after (the last rev), wait for the next change.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "after": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.offload_cancel",
+      "description": "Stop offloading or downloading what isn't finished (ids, or all). Finished songs stay as they are.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
       "name": "ares.anchor_check",
       "description": "Ask your Anchor's Ares how many of this device's library songs it holds.",
       "input": {

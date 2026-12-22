@@ -247,10 +247,81 @@
       items.push({ label: 'Add to playlist', icon: 'i-library', fn: () => openPlaylistPicker(it) });
       if (it.available && !it.verified_on_host && !it.own_source && !it.local_import)
         items.push({ label: 'Download on host', icon: 'i-download', hint: 'Verified copy on the host, not this phone', fn: () => downloadOnHost(it) });
+      // Offload and Download: songs saved in Sol Drive on a computer in a Sol.
+      if (it.local_file && state && state.in_sol && !state.listener) {
+        if (it.elsewhere) items.push({ label: 'Download to this device', icon: 'i-download', fn: () => bringBack([it.track], it.title) });
+        else items.push({ label: 'Offload to free space', icon: 'i-download', hint: 'Keep it on your Anchor or another computer', fn: () => openOffload([it.track], it.title) });
+      }
       items.push({ label: 'Edit album labels', fn: () => editLabels(it) });
       items.push({ label: 'Remove from Library', icon: 'i-x', fn: async () => { await act('ares.unsave', { artist: it.artist, track: it.track }); await loadLibraryData(); toast('Removed from Library'); rerenderLibraryIfOpen(); } });
     }
     return items;
+  }
+  // Offload: songs go to another device of the Sol and play from there. Sol frees each
+  // copy here only after that device confirms it holds the exact file.
+  let offloadPick = { ids: [], device: '' }, offloadJobId = '', offloadRev = 0;
+  const mb = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(0, Math.round(b / 1e6)) + ' MB';
+  async function openOffload(ids, title) {
+    offloadPick = { ids, device: '' };
+    const n = ids.length || savedTracks.filter(t => t.local_file && !t.elsewhere).length;
+    $('off-what').textContent = ids.length === 1 ? title : n + (n === 1 ? ' song' : ' songs') + (ids.length ? '' : ' (everything saved on this device)');
+    $('off-pick').hidden = false; $('off-progress').hidden = true;
+    $('off-start').disabled = true; $('off-start').textContent = ids.length === 1 ? 'Offload this song' : 'Offload ' + n + ' songs';
+    const list = $('off-devices'); list.replaceChildren(el('p', 'hint', 'Asking your devices…'));
+    $('offload').showModal();
+    let t;
+    try { t = await act('ares.offload_targets'); } catch (e) { list.replaceChildren(el('p', 'hint', e.message)); return; }
+    list.replaceChildren();
+    if (!t.available) { list.append(el('p', 'hint', t.reason)); return; }
+    if (!t.devices.length) { list.append(el('p', 'hint', 'You have no other device in Sol to keep songs on.')); return; }
+    for (const d of t.devices) {
+      const b = el('button', 'choice'); b.type = 'button'; b.setAttribute('aria-pressed', 'false');
+      b.append(el('span', 'c1', d.name + (d.anchor ? ' (your Anchor)' : '')),
+        el('span', 'c2', d.ok ? (d.free ? mb(d.free) + ' free' : 'Ready') : (d.message || 'Can’t take songs now')));
+      b.disabled = !d.ok;
+      b.onclick = () => { offloadPick.device = d.id; for (const x of list.children) x.setAttribute('aria-pressed', String(x === b)); $('off-start').disabled = false; };
+      list.append(b);
+      if (d.ok && !offloadPick.device) b.click();
+    }
+  }
+  $('off-start').addEventListener('click', guard(async () => {
+    const job = await act('ares.offload', { device: offloadPick.device, ids: offloadPick.ids });
+    followOffload(job);
+  }));
+  async function bringBack(ids, title) {
+    $('off-what').textContent = title || (ids.length + ' songs');
+    $('offload').showModal();
+    followOffload(await act('ares.bring_back', { ids }));
+  }
+  $('off-cancel').addEventListener('click', guard(async () => {
+    await act('ares.offload_cancel', { ids: offloadPick.ids });
+    toast('Stopped. Songs already finished stay as they are.');
+  }));
+  function renderOffload(j) {
+    $('off-pick').hidden = true; $('off-progress').hidden = false;
+    const back = j.kind === 'bring_back';
+    const verb = back ? 'Downloading' : 'Offloading to ' + (j.device || 'your device');
+    $('off-state').textContent = j.finished
+      ? (back ? 'Downloaded ' : 'Offloaded ') + j.done + ' of ' + j.files + (j.files === 1 ? ' song' : ' songs') + (j.freed ? ', ' + mb(j.freed) + ' freed' : '') + '.'
+      : verb + ': ' + j.done + ' of ' + j.files + (j.files === 1 ? ' song' : ' songs') + ' done' + (j.freed ? ', ' + mb(j.freed) + ' freed so far' : '') + '.';
+    $('off-bar').style.width = (j.bytes ? 100 * j.done_bytes / j.bytes : 0) + '%';
+    $('off-msg').textContent = j.message || ''; $('off-msg').hidden = !j.message;
+    $('off-cancel').hidden = !!j.finished;
+    const kept = (j.items || []).filter(i => i.state === 'kept');
+    $('off-kept-head').hidden = !kept.length;
+    $('off-kept-head').textContent = kept.length + (kept.length === 1 ? ' song stayed on this device' : ' songs stayed on this device');
+    const list = $('off-kept'); list.replaceChildren();
+    for (const i of kept) { const r = el('div', 'dev'); r.append(el('div', 'd1', i.title), el('div', 'd2', i.message || i.reason)); list.append(r); }
+  }
+  async function followOffload(job) {
+    offloadJobId = job.id; offloadRev = job.rev;
+    renderOffload(job);
+    while (!job.finished && offloadJobId === job.id && $('offload').open) {
+      try { job = await act('ares.offload_job', { id: job.id, after: offloadRev }); }
+      catch (e) { $('off-msg').hidden = false; $('off-msg').textContent = e.message; await new Promise(r => setTimeout(r, 3000)); continue; }
+      offloadRev = job.rev; renderOffload(job);
+    }
+    if (job.finished) { await loadLibraryData(); rerenderLibraryIfOpen(); }
   }
   async function downloadOnHost(it) {
     toast('Downloading a verified copy on this host…');
@@ -2437,6 +2508,7 @@
   }
   const playableEntry = (it) => it.available && it.track_record ? entryFromLib(it) : null;
   function statusOf(it) {
+    if (it.elsewhere) return 'Online only';
     if (!it.available) return it.local_import ? 'Private import removed' : 'No longer published';
     return it.local_import ? 'Private import on this host' : it.own_source ? 'Your source track' : it.verified_on_host ? 'On this host' : 'Bookmark';
   }
@@ -3014,7 +3086,7 @@
     const note = $('s-home-note'); note.hidden = true;
     $('s-home-anchor').disabled = false;
     const list = $('s-sync'); list.replaceChildren();
-    $('s-share-lib').hidden = true;
+    $('s-share-lib').hidden = true; $('s-offload').hidden = true;
     let st = null;
     try { st = await act('ares.sync_status'); } catch (e) { $('s-sync-note').textContent = 'Couldn’t check: ' + e.message; return; }
     homeInfo = st;
@@ -3035,6 +3107,7 @@
     } else {
       $('s-sync-note').textContent = 'Likes, playlists, history and what you were playing are shared through ' + (st.folder || 'Sol Drive') + '.' + (st.last_sync ? ' Checked ' + ago(st.last_sync) + '.' : '');
     }
+    $('s-offload').hidden = !(st.shared && state.in_sol && !onAnchor && !native && !(st.anchor && st.anchor.this_is_anchor));
     for (const d of st.devices || []) {
       const row = el('div', 'dev');
       const left = el('div', 'd1', d.name + (d.this ? ' (this device)' : ''));
@@ -3062,6 +3135,7 @@
     if (asked) toast('Opening ' + (r.name || 'your Anchor') + '…');
     location.href = r.url;
   }
+  $('s-offload').addEventListener('click', () => openOffload([], ''));
   $('s-share-lib').addEventListener('click', guard(async () => {
     const n = (folderInfo && (folderInfo.kept + folderInfo.imported)) || 0;
     if (!confirm('Copy ' + n + (n === 1 ? ' song' : ' songs') + ' into ' + (homeInfo?.fix_folder || 'Sol Drive') + ' and use it from now on? Every song is checked after copying. Nothing is deleted.')) return;

@@ -751,3 +751,5 @@ dialog.np.moving::backdrop { background: transparent; }
 .sync-list .dev:first-child { border-top: 0; }
 .sync-list .dev .d2 { color: var(--label-2); font-size: .9rem; text-align: right; }
 .sync-list .dev .old { color: #ffc08a; }
+.off-track { height: 6px; border-radius: 3px; background: rgba(235,235,245,.12); overflow: hidden; margin: 8px 0 12px; }
+#off-bar { height: 100%; width: 0; background: var(--tint); transition: width .4s ease; }

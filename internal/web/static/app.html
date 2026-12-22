@@ -336,6 +336,7 @@
       <p class="hint" id="s-sync-note">Checking…</p>
       <div class="sync-list" id="s-sync"></div>
       <button id="s-share-lib" class="tinted" type="button" hidden>Share this library through Sol Drive</button>
+      <button id="s-offload" class="plain" type="button" hidden>Free up space on this device</button>
     </section>
     <h3>Playback</h3>
     <label class="switch"><input type="checkbox" role="switch" id="s-autoplay"> Keep playing when Up next ends</label>
@@ -420,6 +421,26 @@
     <p class="hint">What Ares tried for this song. Links and passwords are left out, so it's safe to share.</p>
     <pre id="dl-report-text" class="dl-report"></pre>
     <button id="dl-report-copy" class="tinted" type="button">Copy</button>
+  </div>
+</dialog>
+<dialog id="offload" class="sheet" aria-labelledby="off-title">
+  <form method="dialog" class="sheet-head"><h2 id="off-title">Offload music</h2><button class="plain">Done</button></form>
+  <div class="sheet-body">
+    <p><strong id="off-what"></strong></p>
+    <div id="off-pick">
+      <p class="hint">Songs move to another device of yours and play from there. Each song leaves this device only after that device confirms it holds the exact file, so nothing is lost. Download brings a song back any time.</p>
+      <h4>Keep them on</h4>
+      <div class="choices" id="off-devices"></div>
+      <button id="off-start" class="tinted" type="button" disabled>Offload</button>
+    </div>
+    <div id="off-progress" hidden>
+      <p id="off-state"></p>
+      <div class="off-track"><div id="off-bar"></div></div>
+      <p class="hint" id="off-msg" hidden></p>
+      <h4 id="off-kept-head" hidden></h4>
+      <div class="sync-list" id="off-kept"></div>
+      <button id="off-cancel" class="plain" type="button">Stop</button>
+    </div>
   </div>
 </dialog>
 <dialog id="quality-dialog" aria-label="Audio details"><form method="dialog"><h2>Audio details</h2><p id="quality-text"></p><button>Done</button></form></dialog>
