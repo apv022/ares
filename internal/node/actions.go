@@ -367,6 +367,21 @@ var Actions = []Action{
 			}
 			return n.saveSong(ctx, in.ID)
 		}),
+	act("ares.has_songs", "Say which of the given audio hashes this device's library holds, each checked against its file now (the Anchor answers this for your other devices).", sol.EffectRead,
+		obj([]string{"hashes"}, map[string]*sol.Schema{"hashes": {Type: "array", Items: str()}}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Hashes []string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() {
+				return nil, sol.Errorf("forbidden", "Only your own devices can ask.")
+			}
+			return n.HasSongs(ctx, in.Hashes)
+		}),
+	act("ares.anchor_check", "Ask your Anchor's Ares how many of this device's library songs it holds.", sol.EffectRead,
+		obj(nil, map[string]*sol.Schema{}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			return n.AnchorCheck(ctx)
+		}),
 	act("ares.song_stream", "Start saving a recent Songs result and get an address that plays it while it downloads.", sol.EffectWrite,
 		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct{ ID string }

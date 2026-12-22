@@ -2671,6 +2671,7 @@
     $('choose-host').hidden = !(state.listener || phoneMode) || !window.AresNative;
     $('choose-host').textContent = phoneMode ? 'Use Ares on a computer instead' : 'Choose another Sol host';
     $('phone-drive').hidden = !phoneMode;
+    $('s-anchor').hidden = !state.in_sol || phoneMode || !!state.listener;
     if (phoneMode) $('phone-drive-name').textContent = window.AresNative.driveFolder() || 'No folder chosen';
     if (state.listener) {
       $('studio')?.remove();
@@ -2751,6 +2752,17 @@
     toast(r.private ? 'Private session on for six hours' : 'Private session off');
     await loadSettings();
   }));
+  $('s-anchor-check').addEventListener('click', async () => {
+    const out = $('s-anchor-text'), b = $('s-anchor-check');
+    b.disabled = true; out.textContent = 'Asking your Anchor…';
+    try {
+      const r = await act('ares.anchor_check');
+      out.textContent = r.songs === 0 ? 'No songs are saved on this device yet.'
+        : r.on_anchor === r.songs ? 'Your Anchor, ' + r.anchor + ', holds all ' + r.songs + ' songs saved here.'
+        : 'Your Anchor, ' + r.anchor + ', holds ' + r.on_anchor + ' of the ' + r.songs + ' songs saved here. The rest copy over through Sol Drive.';
+    } catch (e) { out.textContent = e.message; }
+    b.disabled = false;
+  });
   $('s-keep').addEventListener('change', guard(async (e) => { await act('ares.set', { keep_played: e.target.checked }); await loadSettings(); }));
   $('s-format').addEventListener('click', guard(async (e) => { const b = e.target.closest('button'); if (!b) return; await act('ares.set', { keep_format: b.dataset.format }); await loadSettings(); }));
   $('s-torrent-save').addEventListener('click', guard(async () => {

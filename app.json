@@ -508,6 +508,33 @@
       "effect": "write"
     },
     {
+      "name": "ares.has_songs",
+      "description": "Say which of the given audio hashes this device's library holds, each checked against its file now (the Anchor answers this for your other devices).",
+      "input": {
+        "type": "object",
+        "required": [
+          "hashes"
+        ],
+        "properties": {
+          "hashes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.anchor_check",
+      "description": "Ask your Anchor's Ares how many of this device's library songs it holds.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
       "name": "ares.song_stream",
       "description": "Start saving a recent Songs result and get an address that plays it while it downloads.",
       "input": {

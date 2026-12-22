@@ -634,7 +634,9 @@ func (n *Node) RemoveTrack(artist, track string) error {
 type LibraryView struct {
 	Quality media.Quality `json:"quality,omitzero"`
 	LibraryItem
-	Available      bool          `json:"available"`
+	Available bool `json:"available"`
+	// Elsewhere marks a library song whose file is on my other devices, not this one.
+	Elsewhere      bool          `json:"elsewhere,omitempty"`
 	VerifiedOnHost bool          `json:"verified_on_host"`
 	OwnSource      bool          `json:"own_source"`
 	Track          *record.Track `json:"track_record,omitempty"`
@@ -685,8 +687,11 @@ func (n *Node) Library() []LibraryView {
 		lv := LibraryView{LibraryItem: LibraryItem{Artist: n.key.ID(), Track: lt.ID, Title: lt.Title, Name: lt.Artist, Added: lt.Added,
 			Album: lt.Album, TrackNumber: lt.TrackNumber, LocalImport: true, Liked: lt.Liked, LikedAt: lt.LikedAt}, Quality: lt.Quality, LocalFile: true, Source: lt.Source, KeptPath: lt.Path, Recording: lt.Recording,
 			IndexArtist: indexed[lt.ID][0], IndexAlbum: indexed[lt.ID][1]}
-		if info, err := os.Lstat(filepath.Join(root, lt.Path)); err == nil && info.Size() == lt.Size {
-			lv.Available = true
+		info, err := os.Lstat(filepath.Join(root, lt.Path))
+		here := err == nil && info.Size() == lt.Size
+		// Not on this device, but in Sol Drive: it plays from my other devices.
+		if here || (n.sol != nil && os.IsNotExist(err)) {
+			lv.Available, lv.Elsewhere = true, !here
 			lv.Track = &record.Track{ID: lt.ID, Title: lt.Title, DurationMS: lt.DurationMS, Artwork: lt.Artwork,
 				Media: record.Media{Hash: lt.Hash, Type: lt.Type, Size: lt.Size}}
 		}

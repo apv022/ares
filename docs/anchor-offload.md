@@ -1,7 +1,35 @@
-# Keeping the Ares folder on the Anchor (design, not built yet)
+# Keeping the Ares folder on the Anchor
 
 APV, Dec 22, 2026: "have a way to offload the folder to anchor if the user wishes". Off by
-default. This note is the design, and why it is not switched on yet.
+default. This note is the design, what is built, and the one part that waits on Sol.
+
+## Built (Dec 22, 2026)
+
+- `ares.has_songs {hashes}`: the Anchor's Ares answers which songs it holds, each found in its
+  library index and its file hashed again at that moment (internal/node/anchor.go).
+- `ares.anchor_check`: this device asks the Anchor's Ares over Sol's device-to-device stream and
+  reports how many of its songs the Anchor holds. With no Anchor, on the Anchor itself, with the
+  Anchor offline, or with an older Ares there, it says so. Settings → Library → "Check my Anchor".
+- Playback from other devices: a library song whose file isn't on this device (for example a
+  folder the person set to online only in Sol Files) is marked `elsewhere` and plays from Sol by
+  hash, with ranges. If no device can send it, the player says so plainly.
+
+Tests: internal/node/anchor_test.go, on the SDK's in-memory Sol with two devices (one an
+Anchor) and two Ares nodes.
+
+## Not built: removing local copies from Ares
+
+`files.keep {keep:false}` belongs to Sol Files, so when Ares calls it, Sol files it as an approval
+for the person (design/API.md, "Calling another app's actions"). It runs whenever the person
+says yes, which can be much later, and Ares can't take it back. Any song saved on this device
+between Ares's check and that yes would be evicted without the Anchor having confirmed it, and
+Ares has no way to know when the yes comes to close that gap. Holding every new save until then
+would block saving for as long as the approval waits. So the switch that frees space is left out
+until Sol can do one of these:
+
+- evict only blobs that a named device has confirmed (step 3 of the plan below), or
+- let an app's `files.keep` run at once for a folder the person has already chosen to hand to
+  that app, so Ares can check, switch and recheck in one step while it holds new saves.
 
 ## What the listener gets
 

@@ -93,7 +93,7 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 			cs.Tracks = []*Track{}
 		}
 		cs.Published = nil
-		writeJSON(w, map[string]any{"status": n.Status(), "creator": cs, "links": n.ShareLinks(), "config": n.Config()})
+		writeJSON(w, map[string]any{"status": n.Status(), "creator": cs, "links": n.ShareLinks(), "config": n.Config(), "in_sol": n.sol != nil})
 	})
 	mux.HandleFunc("/api/upload", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -194,6 +194,12 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 			// An audio file imported into the library folder.
 			f, lt, err := n.openLocal(hash)
 			if err != nil {
+				// A library song whose file isn't on this device plays from my other
+				// devices through Sol (docs/anchor-offload.md).
+				if lt := n.localByHash(hash); lt != nil {
+					n.serveFromDevices(w, r, lt)
+					return
+				}
 				writeErr(w, sol.Errorf("not_found", "not my media"))
 				return
 			}
