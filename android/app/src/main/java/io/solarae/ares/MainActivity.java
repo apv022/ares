@@ -91,6 +91,7 @@ public final class MainActivity extends Activity {
                     prefs.edit().putString("mode", "phone").apply();
                     showAres(reply);
                     syncDrive();
+                    askDriveOnce();
                     new Thread(() -> android.util.Log.i("Ares", "phone yt-dlp: " + helperVersion()), "ares-check").start();
                 } else {
                     prefs.edit().remove("mode").apply();
@@ -101,6 +102,27 @@ public final class MainActivity extends Activity {
         }, "ares-phone").start();
     }
 
+    /** The first time phone-only mode starts with Sol installed and no folder chosen, ask
+     *  once for Sol's drive, so music and likes match the owner's other devices. Android
+     *  shows its own folder screen; Ares can't skip that. */
+    private void askDriveOnce() {
+        if (!prefs.getString("drive", "").isEmpty() || prefs.getBoolean("drive_asked", false)) return;
+        try { getPackageManager().getPackageInfo("app.sol", 0); } catch (Exception e) { return; }
+        prefs.edit().putBoolean("drive_asked", true).apply();
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Keep your music in Sol Drive?")
+            .setMessage("Ares saves songs, likes and playlists to the Ares folder in Sol Drive, so they are the same on your other devices. On the next screen, tap \"Use this folder\", then \"Allow\".")
+            .setPositiveButton("Choose Sol Drive", (d, w) -> chooseDrive())
+            .setNegativeButton("Not now", null)
+            .show();
+    }
+
+    /** Coming back to Ares picks up what other devices changed in Sol Drive meanwhile. */
+    @Override protected void onResume() {
+        super.onResume();
+        if ("phone".equals(prefs.getString("mode", "")) && !prefs.getString("drive", "").isEmpty()) syncDrive();
+    }
+
     private void syncDrive() {
         final java.io.File lib = library();
         new Thread(() -> DriveSync.run(getApplicationContext(), lib), "ares-drive").start();
@@ -109,6 +131,11 @@ public final class MainActivity extends Activity {
     private void chooseDrive() {
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        // Open the picker at Sol's own drive, so one tap on "Use this folder" picks it.
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            pick.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                android.provider.DocumentsContract.buildDocumentUri("app.sol.documents", "drive:"));
+        }
         try {
             startActivityForResult(pick, DRIVE);
         } catch (ActivityNotFoundException e) {

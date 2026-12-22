@@ -33,8 +33,14 @@ final class DriveSync {
             int copied = 0;
             try {
                 Uri root = DocumentsContract.buildDocumentUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri));
-                Uri music = child(r, treeUri, child(r, treeUri, root, "Ares", true), "Music", true);
-                copied = walk(r, treeUri, library, music, "", done);
+                Uri ares = child(r, treeUri, root, "Ares", true);
+                Uri music = child(r, treeUri, ares, "Music", true);
+                // Songs other devices saved come down first, so they are not sent back up.
+                copied = pull(r, treeUri, music, library, "", done);
+                copied += walk(r, treeUri, library, music, "", done);
+                copied += shareState(c, r, treeUri, ares, library);
+                // Bigger music libraries: only names and sizes are kept, a few KB each.
+                if (done.size() > 20000) done.clear();
             } catch (IOException | SecurityException | IllegalArgumentException e) {
                 return -1;
             } finally {
@@ -42,6 +48,88 @@ final class DriveSync {
             }
             return copied;
         }
+    }
+
+    /** Copies down songs in the drive folder that this phone doesn't have yet. */
+    private static int pull(ContentResolver r, Uri tree, Uri parent, File dir, String rel, Set<String> done) throws IOException {
+        int copied = 0;
+        for (String[] kid : list(r, tree, parent)) {
+            String name = kid[1];
+            if (name.startsWith(".") || name.contains("/") || name.equals("..")) continue;
+            Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, kid[0]);
+            File local = new File(dir, name);
+            String key = rel + "/" + name;
+            if (DocumentsContract.Document.MIME_TYPE_DIR.equals(kid[2])) {
+                if (!local.isDirectory() && !local.mkdirs()) continue;
+                copied += pull(r, tree, uri, local, key, done);
+                continue;
+            }
+            long size = kid[3] == null ? -1 : Long.parseLong(kid[3]);
+            if (local.exists() || size < 0 || name.endsWith(".part")) continue;
+            File tmp = new File(dir, "." + name + ".part");
+            try (InputStream in = r.openInputStream(uri); OutputStream out = new java.io.FileOutputStream(tmp)) {
+                if (in == null) continue;
+                byte[] buf = new byte[65536];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            }
+            if (tmp.length() == size && tmp.renameTo(local)) {
+                done.add(key + "\u0000" + size);
+                copied++;
+            } else {
+                tmp.delete();
+            }
+        }
+        return copied;
+    }
+
+    /** Likes and playlists: this phone's own change log goes up; other devices' logs come down. */
+    private static int shareState(Context c, ContentResolver r, Uri tree, Uri ares, File library) throws IOException {
+        File mine = new File(c.getFilesDir(), "node/device-id");
+        String dev = "";
+        try (java.io.BufferedReader b = new java.io.BufferedReader(new java.io.FileReader(mine))) { dev = b.readLine().trim(); }
+        catch (IOException | NullPointerException e) { return 0; }
+        File localDir = new File(library.getParentFile(), ".ares/devices");
+        if (!localDir.isDirectory() && !localDir.mkdirs()) return 0;
+        Uri remote = child(r, tree, child(r, tree, ares, ".ares", true), "devices", true);
+        int copied = 0;
+        File own = new File(localDir, dev + ".jsonl");
+        if (own.isFile()) {
+            Uri target = child(r, tree, remote, own.getName(), false);
+            try (InputStream in = new FileInputStream(own); OutputStream out = r.openOutputStream(target, "wt")) {
+                if (out == null) throw new IOException("cannot write");
+                byte[] buf = new byte[65536];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            }
+            copied++;
+        }
+        for (String[] kid : list(r, tree, remote)) {
+            String name = kid[1];
+            if (!name.endsWith(".jsonl") || name.equals(own.getName()) || name.contains("/")) continue;
+            File local = new File(localDir, name);
+            long size = kid[3] == null ? -1 : Long.parseLong(kid[3]);
+            if (local.length() == size) continue;
+            File tmp = new File(localDir, "." + name + ".part");
+            try (InputStream in = r.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, kid[0]));
+                 OutputStream out = new java.io.FileOutputStream(tmp)) {
+                if (in == null) continue;
+                byte[] buf = new byte[65536];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            }
+            if (tmp.renameTo(local)) copied++; else tmp.delete();
+        }
+        return copied;
+    }
+
+    /** Children of a folder: id, name, MIME type, size. */
+    private static java.util.List<String[]> list(ContentResolver r, Uri tree, Uri parent) {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parent));
+        try (Cursor cur = r.query(kids, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE}, null, null, null)) {
+            if (cur != null) while (cur.moveToNext()) out.add(new String[]{cur.getString(0), cur.getString(1), cur.getString(2), cur.isNull(3) ? null : cur.getString(3)});
+        } catch (RuntimeException e) { /* a folder that went away: nothing to list */ }
+        return out;
     }
 
     private static int walk(ContentResolver r, Uri tree, File dir, Uri parent, String rel, Set<String> done) throws IOException {
