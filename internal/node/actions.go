@@ -367,6 +367,17 @@ var Actions = []Action{
 			}
 			return n.saveSong(ctx, in.ID)
 		}),
+	act("ares.song_stream", "Start saving a recent Songs result and get an address that plays it while it downloads.", sol.EffectWrite,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can approve saving audio.")
+			}
+			return n.StreamSong(ctx, in.ID)
+		}),
 	act("ares.search", "Search the private library and signed catalogs, including optional indexes.", sol.EffectRead,
 		obj([]string{"query"}, map[string]*sol.Schema{"query": str()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {

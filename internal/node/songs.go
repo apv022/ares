@@ -26,6 +26,8 @@ type songSession struct {
 	search  sync.Mutex
 	om      sync.Mutex
 	offered map[string]offer
+	jm      sync.Mutex
+	jobs    map[string]*songJob
 }
 
 // offer is a result the host showed: until when it may be saved, and its labels, so a
@@ -172,10 +174,25 @@ func (n *Node) searchSongs(ctx context.Context, q string) ([]song, error) {
 	return out, nil
 }
 
+// saveSong saves a recent result in the library and returns its track. A download of the
+// same song already running (started to play it while it downloads) is joined, not
+// repeated; the download goes on if the caller stops waiting.
 func (n *Node) saveSong(ctx context.Context, id string) (map[string]string, error) {
 	if !songID.MatchString(id) {
 		return nil, sol.Errorf("bad_request", "Not a Songs result.")
 	}
+	j := n.songJobFor(id)
+	select {
+	case <-j.done:
+		return j.res, j.err
+	case <-ctx.Done():
+		return nil, sol.Errorf("source_failed", "YouTube timed out. Try again.")
+	}
+}
+
+// downloadSong is one song's download and import, run by its job. watch, if set, is
+// called with the folder yt-dlp writes into, once the download starts.
+func (n *Node) downloadSong(ctx context.Context, id string, watch func(dir string)) (map[string]string, error) {
 	if err := n.waitSongs(ctx); err != nil {
 		return nil, err
 	}
@@ -208,13 +225,17 @@ func (n *Node) saveSong(ctx context.Context, id string) (map[string]string, erro
 	if l, ok := n.localSong(offered.title, offered.artist); ok {
 		return result(l), nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	// A phone on a slow connection needs a while for a long song.
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	dir, err := os.MkdirTemp(n.dir, ".song-")
 	if err != nil {
 		return nil, sol.Errorf("source_failed", "Host storage unavailable.")
 	}
 	defer os.RemoveAll(dir)
+	if watch != nil {
+		watch(dir)
+	}
 	args := audioOutputArgs(n.Config().KeepFormat, dir, "https://music.youtube.com/watch?v="+id)
 	data, err := n.songTool(ctx, dir, append([]string{"--no-playlist", "--no-simulate", "--no-progress", "--print", "after_move:%(id)s"}, args...)...)
 	if err != nil {
