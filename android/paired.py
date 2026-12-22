@@ -252,7 +252,24 @@ def device(sol, drive):
     # Receive the exact link offline, in a separate package without network permission.
     adb("install", str(work / "receiver.apk"))
     shell("cmd", "role", "add-role-holder", "android.app.role.BROWSER", "io.ares.testbrowser")
+    shell("pm", "set-app-links-user-selection", "--user", "0", "--package",
+          "io.ares.testbrowser", "true", "music.youtube.com")
+    target = "https://music.youtube.com/watch?v=testAudio01"
+    def resolve():
+        handler = shell("cmd", "package", "resolve-activity", "--brief", "-a",
+                        "android.intent.action.VIEW", "-d", target)
+        print("Fixture intent handler", handler)
+        return "io.ares.testbrowser/" in handler
+    wait("offline external receiver selected", resolve, 15)
     control("Open Harbor in YouTube|Open in YouTube")
+    def received():
+        events = shell("logcat", "-d", "-s", "AresHandoff:I")
+        if "verified fixture intent" in events:
+            return True
+        focus = shell("dumpsys", "window", "windows")
+        print([line.strip() for line in focus.splitlines() if "mCurrentFocus=" in line])
+        return False
+    wait("exact ACTION_VIEW and selected song URL", received, 15)
     control("Song handoff verified", False)
     capture("handoff")
     shell("input", "keyevent", "KEYCODE_BACK")

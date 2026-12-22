@@ -12,7 +12,10 @@ public final class Receiver extends Activity {
         Intent intent = getIntent();
         boolean ok = Intent.ACTION_VIEW.equals(intent.getAction())
             && "https://music.youtube.com/watch?v=testAudio01".equals(intent.getDataString());
+        android.util.Log.i("AresHandoff", ok ? "verified fixture intent" : "unexpected intent");
         TextView result = new TextView(this);
+        result.setGravity(android.view.Gravity.CENTER);
+        result.setTextSize(22);
         result.setText(ok ? "Song handoff verified" : "Unexpected intent");
         setContentView(result);
     }
