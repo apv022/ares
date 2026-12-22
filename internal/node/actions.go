@@ -659,12 +659,12 @@ var Actions = []Action{
 	// Settings.
 	act("ares.config", "Show settings (no keys or secrets).", sol.EffectRead, obj(nil, nil),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Config(), nil }),
-	act("ares.set", "Change settings: mode (listener, creator, index, both), discovery, tor_socks, allow_local, allow_clearnet, cache_mb, max_upload_mb, media_addr, index_addr, keep_played, keep_format (any or lossless), torrent_rpc (loopback Transmission URL), torrent_user, torrent_pass, crossfade_s (0-12), gapless, normalize (volume leveling from ReplayGain tags), autoplay (similar tracks when Up next ends).", sol.EffectWrite,
+	act("ares.set", "Change settings: mode (listener, creator, index, both), discovery, tor_socks, allow_local, allow_clearnet, cache_mb, max_upload_mb, media_addr, index_addr, keep_played, keep_format (any or lossless), torrent_rpc (loopback Transmission URL), torrent_user, torrent_pass, crossfade_s (0-12), gapless, normalize (volume leveling from ReplayGain tags), autoplay (similar tracks when Up next ends), covers (album covers for the music index from the Cover Art Archive).", sol.EffectWrite,
 		obj(nil, map[string]*sol.Schema{"mode": {Type: "string", Enum: []json.RawMessage{json.RawMessage(`"listener"`), json.RawMessage(`"creator"`), json.RawMessage(`"index"`), json.RawMessage(`"both"`)}},
 			"discovery": boolean(), "tor_socks": str(), "allow_local": boolean(), "allow_clearnet": boolean(),
 			"cache_mb": integer(), "max_upload_mb": integer(), "media_addr": str(), "index_addr": str(),
 			"keep_played": boolean(), "keep_format": str(), "torrent_rpc": str(), "torrent_user": str(), "torrent_pass": str(),
-			"crossfade_s": integer(), "gapless": boolean(), "normalize": boolean(), "autoplay": boolean()}),
+			"crossfade_s": integer(), "gapless": boolean(), "normalize": boolean(), "autoplay": boolean(), "covers": boolean()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in SettingsInput
 			if err := decode(c, &in); err != nil {
@@ -896,6 +896,7 @@ type SettingsInput struct {
 	Gapless       *bool   `json:"gapless,omitempty"`
 	Normalize     *bool   `json:"normalize,omitempty"`
 	Autoplay      *bool   `json:"autoplay,omitempty"`
+	Covers        *bool   `json:"covers,omitempty"`
 }
 
 // SetSettings changes settings. Listener changes apply through the listener manager.
@@ -954,6 +955,9 @@ func (n *Node) SetSettings(in SettingsInput) (map[string]any, error) {
 	}
 	if in.Autoplay != nil {
 		c.Autoplay = *in.Autoplay
+	}
+	if in.Covers != nil {
+		c.NoCovers = !*in.Covers
 	}
 
 	if in.KeepPlayed != nil {

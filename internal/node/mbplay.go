@@ -34,10 +34,14 @@ var versionWords = []string{"live", "cover", "remix", "karaoke", "instrumental",
 
 var videoNoise = regexp.MustCompile(`(?i)\s*[\(\[](official|lyric|lyrics|audio|music|video|visualizer|hd|hq|4k|remaster(ed)?( \d{4})?|explicit|clean)[^\)\]]*[\)\]]`)
 
-// matchScore says how well a YouTube result fits an index song; 0 means not at all.
-func matchScore(s *IndexSong, c ytCandidate) int {
-	if c.ID == "" || !songID.MatchString(c.ID) || c.LiveStatus == "is_live" || c.LiveStatus == "is_upcoming" {
-		return 0
+// matchScore says how well a YouTube result fits an index song; 0 means not at all, with the
+// reason it was skipped.
+func matchScore(s *IndexSong, c ytCandidate) (int, string) {
+	if c.ID == "" || !songID.MatchString(c.ID) {
+		return 0, "not a video"
+	}
+	if c.LiveStatus == "is_live" || c.LiveStatus == "is_upcoming" {
+		return 0, "a live stream"
 	}
 	title := videoNoise.ReplaceAllString(c.Title, "")
 	// "Artist - Title" is the usual video naming.
@@ -48,15 +52,19 @@ func matchScore(s *IndexSong, c ytCandidate) int {
 	have := strings.Join(searchWords(title), " ")
 	for _, w := range versionWords {
 		if containsWord(have, w) && !containsWord(want, w) {
-			return 0
+			if strings.Contains(w, "hour") {
+				return 0, "an hours-long loop"
+			}
+			return 0, "a " + w + " version"
 		}
 	}
 	t := fuzzyContains(s.Title, title)
 	if t == 0 {
-		return 0
+		return 0, "a different title"
 	}
 	score := t * 20
 	channel := strings.TrimSuffix(firstSet(c.Channel, c.Uploader), " - Topic")
+	named := true
 	if fuzzyContains(s.Artist, channel) >= matchPrefix || fuzzyContains(channel, s.Artist) >= matchPrefix {
 		score += 30
 		if strings.HasSuffix(firstSet(c.Channel, c.Uploader), " - Topic") {
@@ -64,6 +72,7 @@ func matchScore(s *IndexSong, c ytCandidate) int {
 		}
 	} else if fuzzyContains(s.Artist, c.Title) == 0 {
 		score -= 25 // neither the channel nor the title names the artist
+		named = false
 	}
 	if s.LengthMS > 0 && c.Duration > 0 {
 		diff := math.Abs(c.Duration - float64(s.LengthMS)/1000)
@@ -73,31 +82,54 @@ func matchScore(s *IndexSong, c ytCandidate) int {
 		case diff <= 8:
 			score += 15
 		case diff > 45:
-			return 0 // a long video, a medley or a different cut
+			return 0, "the wrong length (" + fmtMS(int64(c.Duration*1000)) + " against " + fmtMS(s.LengthMS) + ")"
 		case diff > 20:
 			score -= 20
 		}
 	}
 	if score < 45 {
-		return 0
+		if !named {
+			return 0, "not from " + s.Artist
+		}
+		return 0, "too unlike the song"
 	}
-	return score
+	return score, ""
 }
 
 func containsWord(s, w string) bool {
 	return strings.Contains(" "+s+" ", " "+w+" ")
 }
 
-// bestCandidate picks the result that fits best, or "".
-func bestCandidate(s *IndexSong, cs []ytCandidate) string {
+// bestCandidate picks the result that fits best, or "" and why nothing fit: the reason the
+// top results were skipped, most common first.
+func bestCandidate(s *IndexSong, cs []ytCandidate) (string, string) {
 	best, id := 0, ""
+	reasons := map[string]int{}
+	order := []string{}
 	for i, c := range cs {
-		sc := matchScore(s, c) - i // earlier results break ties
+		sc, why := matchScore(s, c)
+		sc -= i // earlier results break ties
+		if why != "" {
+			if reasons[why] == 0 {
+				order = append(order, why)
+			}
+			reasons[why]++
+		}
 		if sc > best {
 			best, id = sc, c.ID
 		}
 	}
-	return id
+	if id != "" {
+		return id, ""
+	}
+	if len(cs) == 0 {
+		return "", "YouTube returned no results"
+	}
+	sort.SliceStable(order, func(i, j int) bool { return reasons[order[i]] > reasons[order[j]] })
+	if len(order) > 2 {
+		order = order[:2]
+	}
+	return "", "the results were " + strings.Join(order, " or ")
 }
 
 // PlayIndexSong returns the saved library track for an index song, finding and saving it with
@@ -139,9 +171,11 @@ func (n *Node) PlayIndexSong(ctx context.Context, id string) (map[string]string,
 		if json.Unmarshal(data, &page) != nil {
 			return nil, sol.Errorf("source_failed", "No valid search response.")
 		}
-		vid = bestCandidate(s, page.Entries)
+		var why string
+		vid, why = bestCandidate(s, page.Entries)
 		if vid == "" {
-			return nil, sol.Errorf("not_found", "Couldn't find "+s.Title+" by "+s.Artist+" on YouTube. Nothing was saved.")
+			n.noteSongMiss(id, why)
+			return nil, sol.Errorf("not_found", "Couldn't match "+s.Title+" by "+s.Artist+" on YouTube: "+why+". Nothing was saved.")
 		}
 	}
 	for _, l := range n.Locals() {

@@ -214,6 +214,7 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 		a, t, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/play/"), "/")
 		n.ServePlay(w, r, a, t)
 	})
+	mux.HandleFunc("/api/cover/", n.serveAlbumCover)
 	mux.HandleFunc("/api/art/", func(w http.ResponseWriter, r *http.Request) {
 		a, h, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/art/"), "/")
 		n.ServeArt(w, r, a, "sha256:"+h)

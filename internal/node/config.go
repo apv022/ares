@@ -66,6 +66,8 @@ type Config struct {
 	Gapless    bool `json:"gapless"`
 	Normalize  bool `json:"normalize"`
 	Autoplay   bool `json:"autoplay"`
+	// NoCovers stops fetching album covers for the music index from the Cover Art Archive.
+	NoCovers bool `json:"no_covers,omitempty"`
 }
 
 func defaultConfig() Config {

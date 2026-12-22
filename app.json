@@ -1158,7 +1158,7 @@
     },
     {
       "name": "ares.set",
-      "description": "Change settings: mode (listener, creator, index, both), discovery, tor_socks, allow_local, allow_clearnet, cache_mb, max_upload_mb, media_addr, index_addr, keep_played, keep_format (any or lossless), torrent_rpc (loopback Transmission URL), torrent_user, torrent_pass, crossfade_s (0-12), gapless, normalize (volume leveling from ReplayGain tags), autoplay (similar tracks when Up next ends).",
+      "description": "Change settings: mode (listener, creator, index, both), discovery, tor_socks, allow_local, allow_clearnet, cache_mb, max_upload_mb, media_addr, index_addr, keep_played, keep_format (any or lossless), torrent_rpc (loopback Transmission URL), torrent_user, torrent_pass, crossfade_s (0-12), gapless, normalize (volume leveling from ReplayGain tags), autoplay (similar tracks when Up next ends), covers (album covers for the music index from the Cover Art Archive).",
       "input": {
         "type": "object",
         "properties": {
@@ -1173,6 +1173,9 @@
           },
           "cache_mb": {
             "type": "integer"
+          },
+          "covers": {
+            "type": "boolean"
           },
           "crossfade_s": {
             "type": "integer"

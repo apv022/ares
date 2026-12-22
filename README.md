@@ -73,9 +73,9 @@ Retake them with `go run ./cmd/aresdemo -rich -addr 127.0.0.1:8090 -token devtok
 
 ## Search and play with yt-dlp
 
-Search covers a music index of artists, albums and songs built from [MusicBrainz](https://musicbrainz.org), whose core data is public domain (CC0). Ares asks MusicBrainz only when you search or open a page, at most once a second, and keeps the answers on your host, so search and artist pages keep working offline. The index holds metadata only: no cover art and no audio.
+Search covers a music index of artists, albums and songs built from [MusicBrainz](https://musicbrainz.org), whose core data is public domain (CC0). Ares asks MusicBrainz only when you search or open a page, at most once a second, and keeps the answers on your host, so search and artist pages keep working offline. The index holds metadata only. Album covers come from the [Cover Art Archive](https://coverartarchive.org), fetched by your host when shown and kept privately; the archive grants no license for the images, which belong to their artists and labels, and Settings can turn them off.
 
-Tapping a song asks yt-dlp (bundled in the Linux x86-64 build) to search YouTube for that recording. Ares keeps a result only when its title, channel and length agree with the index, so live versions, covers and long mixes are skipped. The song is saved privately in your library under Artist/Album with the index's labels and the video's cover art, and it plays from there afterwards without fetching again. Autoplay continues with other indexed songs by the same artist, then by artists in your library.
+Tapping a song asks yt-dlp (bundled in the Linux x86-64 build) to search YouTube for that recording. Ares keeps a result only when its title, channel and length agree with the index, so live versions, covers and long mixes are skipped, and a song that finds no match says why. The song is saved privately in your library under Artist/Album with the index's labels and the video's cover art, and it plays from there afterwards without fetching again. Autoplay continues with other indexed songs by the same artist, then by artists in your library.
 
 Peer catalogs, torrents and following artists by hand still work; they sit under Library and "More ways to find music".
 

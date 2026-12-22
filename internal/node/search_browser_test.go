@@ -79,7 +79,7 @@ func TestIndexSearchPlayAndPagesInBrowser(t *testing.T) {
 			t.Helper()
 			if err := p.WaitFor(ctx, q, 10*time.Second); err != nil {
 				var dump string
-				_ = p.Eval(ctx, `location.hash+' | '+document.querySelector('#results').innerText.slice(0,600)+' | '+document.querySelector('#discover-hint').textContent`, &dump)
+				_ = p.Eval(ctx, `(async()=>{const r=await fetch('/api/cover/`+mbOKC+`');return location.hash+' | cover '+r.status+' '+r.headers.get('content-type')+' | imgs '+[...document.querySelectorAll('#results img')].map(i=>i.src+':'+i.complete+':'+i.naturalWidth).join(',')+' | '+document.querySelector('#results').innerText.slice(0,300)})()`, &dump)
 				t.Fatal(size.name, q, err, p.Errors, dump)
 			}
 		}
@@ -100,6 +100,11 @@ func TestIndexSearchPlayAndPagesInBrowser(t *testing.T) {
 		check(`!document.body.textContent.includes('I have permission') && document.documentElement.scrollWidth<=innerWidth`)
 		run(`document.querySelector('#q').value='karma polise';document.querySelector('#search-form').requestSubmit()`)
 		check(`[...document.querySelectorAll('#results .trow.result .t1')].some(x=>x.textContent==='Karma Police') && document.querySelector('#results .trow.result .art')`)
+		run(`document.querySelector('#q').value='ok computer';document.querySelector('#search-form').requestSubmit()`)
+		check(`[...document.querySelectorAll('#results .card-tile img, #results .trow img')].some(i=>i.src.includes('/api/cover/` + mbOKC + `') && i.complete && i.naturalWidth>0)`)
+		shot("covers")
+		run(`document.querySelector('#q').value='karma polise';document.querySelector('#search-form').requestSubmit()`)
+		check(`[...document.querySelectorAll('#results .trow.result .t1')].some(x=>x.textContent==='Karma Police')`)
 		shot("search")
 		if size.name == "phone" {
 			// Tap the song: yt-dlp finds the matching upload, it is saved, and it plays.

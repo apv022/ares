@@ -318,6 +318,13 @@
       return resolveEntry(e).then((r) => { if (serial === loadSerial) return load(r, autoplay, position); })
         .catch((err) => {
           if (serial !== loadSerial) return;
+          const m = /on YouTube: (.*?)\. Nothing/.exec(err.message);
+          if (m) {
+            e.miss = m[1];
+            const s = lastSearch && lastSearch.index && (lastSearch.index.songs || []).find(x => x.id === e.idx);
+            if (s) s.miss = m[1];
+            if (lastSearch && !$('search').hidden) renderResults();
+          }
           toast(err.message, true);
           if (!next()) { P.current = null; renderNow(); }
         });
@@ -1383,21 +1390,23 @@
   function idxEntry(s) {
     const saved = s.local && savedTracks.find(it => it.local_file && it.track === s.local && it.available);
     if (saved) return Object.assign(entryFromLib(saved), { idx: s.id, artistId: s.artist_id, albumId: s.album_id });
-    return { artist: 'idx', track: s.id, idx: s.id, pending: true, title: s.title, name: s.artist, artistId: s.artist_id,
+    return { artist: 'idx', track: s.id, idx: s.id, pending: true, miss: s.miss || '', title: s.title, name: s.artist, artistId: s.artist_id,
       albumId: s.album_id, album: s.album, artwork: null, durationMs: s.length_ms || 0, credits: [] };
   }
   const hue = (name) => { let h = 0; for (const c of name || '') h = (h * 31 + c.codePointAt(0)) % 360; return h; };
   // Index entries have no cover until saved: a coloured tile with the initials stands in.
   function idxArt(name, cls, url) {
     const box = artBox(url || '', cls);
-    if (!url) {
+    {
+      // The tile stays behind a cover, so a missing cover shows the tile.
       box.classList.add('art-initials');
       box.style.setProperty('--h', String(hue(name)));
       box.querySelector('.art-ph').replaceChildren(el('span', 'ini', (name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => [...w][0]).join('').toUpperCase()));
     }
     return box;
   }
-  function entryArt(e, cls) { return e.pending ? idxArt(e.album || e.title, cls) : artBox(artURL(e.artist, e.artwork), cls); }
+  const coverURL = (albumId) => albumId && !(state && state.config && state.config.no_covers) ? '/api/cover/' + encodeURIComponent(albumId) : '';
+  function entryArt(e, cls) { return e.pending ? idxArt(e.album || e.title, cls, coverURL(e.albumId)) : artBox(artURL(e.artist, e.artwork), cls); }
   // A search row: artwork, title, what it is, and a menu, like a music app.
   function resultRow({ art, title, sub, onTap, menu, label, key, like }) {
     const row = el('div', 'trow result');
@@ -1414,7 +1423,7 @@
     return row;
   }
   function songRow(e, list, i, from) {
-    const sub = ['Song', e.name, e.durationMs ? fmt(e.durationMs / 1000) : ''].filter(Boolean).join(' · ');
+    const sub = e.miss ? 'Not matched on YouTube: ' + e.miss : ['Song', e.name, e.durationMs ? fmt(e.durationMs / 1000) : ''].filter(Boolean).join(' · ');
     return resultRow({ art: entryArt(e, 'sm'), title: e.title, sub, key: tkey(e.artist, e.track), label: 'Play ' + e.title + ' by ' + e.name,
       like: likable(e) ? likeButton(e) : null,
       onTap: () => playCollection(list.slice(i), from || 'Search'),
@@ -1433,7 +1442,7 @@
   function albumTile(a, showArtist = true) {
     const c = card({ artist: '', title: a.title, name: '' }, { title: a.title, sub: [a.type || 'Album', showArtist ? a.artist : '', a.year].filter(Boolean).join(' · '), art: '',
       label: 'Open ' + a.title, onClick: () => openIndexAlbum(a.id) });
-    const old = c.querySelector('.art'); old.replaceWith(idxArt(a.title, 'tile'));
+    const old = c.querySelector('.art'); old.replaceWith(idxArt(a.title, 'tile', coverURL(a.id)));
     return c;
   }
   function decorateTiles(tiles, names) { tiles.forEach((t, i) => { const a = t.querySelector('.art'); if (a && !a.querySelector('img')) a.replaceWith(idxArt(names[i], a.className.replace('art ', ''))); }); return tiles; }
@@ -1527,7 +1536,7 @@
       for (const h of peerArtists) box.append(resultRow({ art: artBox(artURL(h.artist, h.artwork), 'sm round'), title: h.name, sub: 'Artist · On Ares', onTap: () => openArtist(h.artist) }));
     } else if (searchFilter === 'albums') {
       if (!albums.length) box.append(el('p', 'empty-note', 'No albums match.'));
-      for (const a of albums) box.append(resultRow({ art: idxArt(a.title, 'sm'), title: a.title, sub: [a.type || 'Album', a.artist, a.year].filter(Boolean).join(' · '), onTap: () => openIndexAlbum(a.id) }));
+      for (const a of albums) box.append(resultRow({ art: idxArt(a.title, 'sm', coverURL(a.id)), title: a.title, sub: [a.type || 'Album', a.artist, a.year].filter(Boolean).join(' · '), onTap: () => openIndexAlbum(a.id) }));
     }
     if (r.loading) box.append(el('p', 'hint center', 'Looking up more…'));
   }
@@ -1591,7 +1600,7 @@
     const songs = (v.songs || []).map(idxEntry);
     const hero = el('header', 'artist-hero album');
     const savedArt = songs.find(e => !e.pending && e.artwork);
-    hero.append(savedArt ? artBox(artURL(savedArt.artist, savedArt.artwork), 'hero') : idxArt(al.title, 'hero'));
+    hero.append(savedArt ? artBox(artURL(savedArt.artist, savedArt.artwork), 'hero') : idxArt(al.title, 'hero', coverURL(al.id)));
     const info = el('div', 'hero-txt');
     const total = songs.reduce((t, e) => t + (e.durationMs || 0), 0);
     const by = el('button', 'link-btn', al.artist); by.type = 'button'; by.addEventListener('click', guard(() => openIndexArtist(al.artist_id)));
@@ -2426,7 +2435,7 @@
     for (const b of $('mode').children) b.setAttribute('aria-pressed', String(b.dataset.mode === c.mode));
     $('s-discovery').checked = c.discovery;
     $('s-cf').value = c.crossfade_s || 0; $('s-cf-out').textContent = c.crossfade_s ? c.crossfade_s + ' s' : 'Off';
-    $('s-gapless').checked = c.gapless; $('s-normalize').checked = c.normalize; $('s-autoplay').checked = c.autoplay;
+    $('s-gapless').checked = c.gapless; $('s-normalize').checked = c.normalize; $('s-autoplay').checked = c.autoplay; $('s-covers').checked = !c.no_covers;
     $('s-private').checked = isPrivate();
     $('s-private-note').textContent = isPrivate() ? 'On until ' + new Date(P.privateUntil).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + '. Nothing you play is added to history or stats.' : 'For six hours, nothing you play is added to history or stats.';
     applyVolume();
@@ -2485,6 +2494,7 @@
   $('s-index-defaults').addEventListener('click', guard(async () => { await act('ares.index_defaults'); loadSettings(); }));
   $('s-cf').addEventListener('input', () => { const v = Number($('s-cf').value); $('s-cf-out').textContent = v ? v + ' s' : 'Off'; });
   $('s-cf').addEventListener('change', guard(async () => { await act('ares.set', { crossfade_s: Number($('s-cf').value) }); await loadSettings(); }));
+  $('s-covers').addEventListener('change', guard(async (e) => { await act('ares.set', { covers: e.target.checked }); await loadSettings(); if (lastSearch) renderResults(); }));
   for (const [id, key] of [['s-gapless', 'gapless'], ['s-normalize', 'normalize'], ['s-autoplay', 'autoplay']]) {
     $(id).addEventListener('change', guard(async (e) => { await act('ares.set', { [key]: e.target.checked }); await loadSettings(); if (key === 'normalize' && P.current) loadGain(P.current); }));
   }

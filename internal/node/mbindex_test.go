@@ -1,9 +1,13 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,11 +31,18 @@ func fakeMusicBrainz(t *testing.T, calls *atomic.Int32) *httptest.Server {
 	rg := `{"id":"` + mbOKC + `","title":"OK Computer","primary-type":"Album","secondary-types":[],"first-release-date":"1997-05-21"}`
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if !strings.HasPrefix(r.Header.Get("User-Agent"), "Ares/") || r.URL.Query().Get("fmt") != "json" {
+		if !strings.HasPrefix(r.Header.Get("User-Agent"), "Ares/") || strings.HasPrefix(r.URL.Path, "/ws/") && r.URL.Query().Get("fmt") != "json" {
 			http.Error(w, "bad client", 400)
 			return
 		}
 		switch {
+		case r.URL.Path == "/release-group/"+mbOKC+"/front-250":
+			http.Redirect(w, r, "/images/okc.jpg", http.StatusTemporaryRedirect)
+		case r.URL.Path == "/images/okc.jpg":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(testCoverJPEG)
+		case strings.HasPrefix(r.URL.Path, "/release-group/"):
+			http.NotFound(w, r)
 		case r.URL.Path == "/ws/2/artist":
 			fmt.Fprint(w, `{"artists":[{"id":"`+mbRadiohead+`","name":"Radiohead","score":100,"type":"Group","country":"GB","life-span":{"begin":"1985"}}]}`)
 		case r.URL.Path == "/ws/2/recording":
@@ -80,6 +91,14 @@ func TestMusicIndexSearchPagesAndOffline(t *testing.T) {
 	if err != nil || len(album.Songs) != 3 || album.Songs[1].Title != "Paranoid Android" || album.Songs[1].Number != 2 {
 		t.Fatal(album, err)
 	}
+	// The album cover comes from the cover archive once, then from the private cache.
+	cover, err := n.AlbumCover(ctx, mbOKC)
+	if err != nil || len(cover) == 0 {
+		t.Fatal("cover", err)
+	}
+	if _, err := n.AlbumCover(ctx, "c1392450-e666-3926-a536-22c65f834433"); err == nil {
+		t.Fatal("an album without a cover returns not found")
+	}
 	// Offline: the saved index still answers, spelling and all, and pages come from it.
 	srv.Close()
 	before := calls.Load()
@@ -93,6 +112,9 @@ func TestMusicIndexSearchPagesAndOffline(t *testing.T) {
 	if _, err := n.IndexAlbum(ctx, mbOKC); err != nil {
 		t.Fatal(err)
 	}
+	if c, err := n.AlbumCover(ctx, mbOKC); err != nil || len(c) == 0 {
+		t.Fatal("cached cover offline", err)
+	}
 	// It persists.
 	n.mb = mbState{}
 	if res, _ := n.SearchIndex(ctx, "karma", false); len(res.Songs) == 0 {
@@ -105,11 +127,11 @@ func TestMatchScore(t *testing.T) {
 	good := ytCandidate{ID: "aaaaaaaaaaa", Title: "Karma Police", Channel: "Radiohead - Topic", Duration: 263}
 	video := ytCandidate{ID: "bbbbbbbbbbb", Title: "Radiohead - Karma Police (Official Music Video)", Channel: "Radiohead", Duration: 270}
 	for _, c := range []ytCandidate{good, video} {
-		if matchScore(s, c) == 0 {
-			t.Fatal("rejected", c)
+		if sc, why := matchScore(s, c); sc == 0 {
+			t.Fatal("rejected", c, why)
 		}
 	}
-	if matchScore(s, good) <= matchScore(s, video) {
+	if a, _ := matchScore(s, good); a <= first(matchScore(s, video)) {
 		t.Fatal("the label's audio upload should win over the video")
 	}
 	for _, c := range []ytCandidate{
@@ -120,12 +142,14 @@ func TestMatchScore(t *testing.T) {
 		{ID: "ggggggggggg", Title: "Karma Police", Channel: "Random Uploads", Duration: 190},
 		{ID: "bad", Title: "Karma Police", Channel: "Radiohead - Topic", Duration: 264},
 	} {
-		if sc := matchScore(s, c); sc != 0 {
+		if sc, why := matchScore(s, c); sc != 0 || why == "" {
 			t.Errorf("accepted %q from %q (%d)", c.Title, c.Channel, sc)
+		} else {
+			t.Logf("skipped %q from %q: %s", c.Title, c.Channel, why)
 		}
 	}
 	live := &IndexSong{Title: "Karma Police (live)", Artist: "Radiohead", LengthMS: 280000}
-	if matchScore(live, ytCandidate{ID: "ccccccccccc", Title: "Karma Police (Live)", Channel: "Radiohead", Duration: 281}) == 0 {
+	if sc, _ := matchScore(live, ytCandidate{ID: "ccccccccccc", Title: "Karma Police (Live)", Channel: "Radiohead", Duration: 281}); sc == 0 {
 		t.Fatal("a live recording may match a live video")
 	}
 }
@@ -154,6 +178,7 @@ set -eu
 for last; do :; done
 case "$last" in
  'ytsearch8:Radiohead - Karma Police') echo search >> %q; echo '%s' ;;
+ 'ytsearch8:Radiohead - Paranoid Android') echo '{"entries":[{"id":"hhhhhhhhhhh","title":"Paranoid Android (Live)","channel":"Radiohead","duration":400},{"id":"iiiiiiiiiii","title":"Paranoid Android piano cover","channel":"Keys","duration":380}]}' ;;
  'https://music.youtube.com/watch?v=aaaaaaaaaaa')
    echo audio >> %q
    mkdir -p 'NA - NA'; cp %q 'NA - NA/NA Karma Police.flac'
@@ -197,8 +222,13 @@ esac
 	if _, err := n.IndexAlbum(ctx, mbOKC); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.PlayIndexSong(ctx, mbParanoid); err == nil || len(n.Locals()) != 1 {
-		t.Fatal("expected no match", err)
+	if _, err := n.PlayIndexSong(ctx, mbParanoid); err == nil || len(n.Locals()) != 1 || !strings.Contains(err.Error(), "the results were") {
+		t.Fatal("expected no match with a reason", err)
+	} else {
+		t.Log(err)
+	}
+	if s := n.indexSong(mbParanoid); s == nil || s.Miss == "" {
+		t.Fatal("the miss reason is kept for the song row", s)
 	}
 	radio, err := n.IndexRadio(ctx, mbKarma, nil, 5)
 	if err != nil || len(radio) == 0 {
@@ -210,3 +240,17 @@ esac
 		}
 	}
 }
+
+func first(a int, _ string) int { return a }
+
+var testCoverJPEG = func() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 40, 40))
+	for y := 0; y < 40; y++ {
+		for x := 0; x < 40; x++ {
+			img.Set(x, y, color.RGBA{200, uint8(x * 6), 60, 255})
+		}
+	}
+	var b bytes.Buffer
+	_ = jpeg.Encode(&b, img, nil)
+	return b.Bytes()
+}()

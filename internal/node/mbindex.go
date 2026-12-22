@@ -73,6 +73,7 @@ type IndexSong struct {
 	Releases int       `json:"releases,omitempty"` // how many releases carry it: a rough popularity hint
 	Video    string    `json:"video,omitempty"`    // the YouTube ID yt-dlp matched
 	Local    string    `json:"local,omitempty"`    // the saved library file
+	Miss     string    `json:"miss,omitempty"`     // why yt-dlp's results did not match, last try
 	Used     time.Time `json:"used,omitzero"`
 }
 
@@ -735,7 +736,17 @@ func (n *Node) noteSongSaved(id, video, local string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if s := m.data.Songs[id]; s != nil {
-		s.Video, s.Local, s.Used = video, local, n.now().UTC()
+		s.Video, s.Local, s.Used, s.Miss = video, local, n.now().UTC(), ""
+		_ = n.saveIndexLocked(m)
+	}
+}
+
+func (n *Node) noteSongMiss(id, why string) {
+	m := n.mbIndex()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.data.Songs[id]; s != nil {
+		s.Miss = clip(why, 200)
 		_ = n.saveIndexLocked(m)
 	}
 }

@@ -64,7 +64,7 @@ func listenerAction(name string, args []byte) bool {
 				continue
 			}
 			switch key {
-			case "gapless", "crossfade_s", "normalize", "autoplay", "keep_played", "keep_format":
+			case "gapless", "crossfade_s", "normalize", "autoplay", "covers", "keep_played", "keep_format":
 			default:
 				return false
 			}
