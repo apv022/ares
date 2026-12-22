@@ -229,6 +229,63 @@ var Actions = []Action{
 			}
 			return artistView(n, v, ""), nil
 		}),
+	act("ares.index_search", "Search the music index (MusicBrainz artists, albums and songs; metadata only) with typo tolerance. live also asks MusicBrainz and keeps the answers on this host.", sol.EffectRead,
+		obj([]string{"query"}, map[string]*sol.Schema{"query": str(), "live": boolean()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				Query string
+				Live  bool
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.SearchIndex(ctx, in.Query, in.Live && !c.DryRun)
+		}),
+	act("ares.index_home", "Artists and albums from the music index you opened or played from most recently.", sol.EffectRead,
+		obj(nil, nil), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			return n.IndexHome(), nil
+		}),
+	act("ares.index_artist", "An artist page from the music index: details, albums, EPs and singles, and known songs.", sol.EffectRead,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.IndexArtist(ctx, in.ID)
+		}),
+	act("ares.index_album", "An album page from the music index with its track list.", sol.EffectRead,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.IndexAlbum(ctx, in.ID)
+		}),
+	act("ares.index_radio", "Indexed songs to play after one (same artist, then library artists), skipping excluded song IDs. Never fetches audio.", sol.EffectRead,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str(), "exclude": {Type: "array", Items: str()}, "limit": integer()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				ID      string
+				Exclude []string
+				Limit   int
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if len(in.Exclude) > 500 {
+				in.Exclude = in.Exclude[:500]
+			}
+			return n.IndexRadio(ctx, in.ID, in.Exclude, in.Limit)
+		}),
+	act("ares.index_play", "Play an index song: find the matching recording with yt-dlp (title, artist and length must agree), save it privately with the index labels, and return the library track. Saved songs play without fetching again.", sol.EffectWrite,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can fetch audio.")
+			}
+			return n.PlayIndexSong(ctx, in.ID)
+		}),
 	act("ares.songs", "Send one explicit Songs query from your host to YouTube Music.", sol.EffectRead,
 		obj([]string{"query"}, map[string]*sol.Schema{"query": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct{ Query string }

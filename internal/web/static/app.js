@@ -70,7 +70,7 @@
   const libItem = (e) => e && lib.get(tkey(e.artist, e.track));
   // Library rows can be liked, imported files and saved Studio tracks included; an unsaved
   // Studio preview cannot.
-  const likable = (e) => !!e && (!e.draftHash || !!libItem(e));
+  const likable = (e) => !!e && !e.pending && (!e.draftHash || !!libItem(e));
   const svg = (id, size = 22) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('width', size); s.setAttribute('height', size); s.setAttribute('aria-hidden', 'true'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#' + id); s.append(u); return s; };
   function iconButton(id, label, fn, cls = 'icon-btn ghost') { const b = el('button', cls); b.type = 'button'; b.setAttribute('aria-label', label); b.title = label; b.append(svg(id, 20)); b.addEventListener('click', guard(fn)); return b; }
   function button(label, cls, fn) { const b = el('button', cls, label); b.type = 'button'; b.addEventListener('click', guard(fn)); return b; }
@@ -96,9 +96,10 @@
   const entryFromView = (v) => ({ artist: v.artist, track: v.track, title: v.title || 'Unknown track', name: v.name || 'Unknown artist',
     artwork: v.artwork || null, draftHash: v.draft || undefined, durationMs: v.duration_ms || 0, credits: v.credits || [],
     available: v.available, reason: v.reason });
-  const entryFromLib = (it) => entryOf(it.artist, it.name, it.track_record || { id: it.track, title: it.title },
-    it.artwork || null, it.local_import && it.track_record ? it.track_record.media.hash : undefined);
-  const refOf = (e) => e ? Object.assign({ artist: e.artist, track: e.track }, e.draftHash ? { draft: e.draftHash } : {}) : undefined;
+  const entryFromLib = (it) => Object.assign(entryOf(it.artist, it.name, it.track_record || { id: it.track, title: it.title },
+    it.artwork || null, it.local_import && it.track_record ? it.track_record.media.hash : undefined), it.recording ? { idx: it.recording } : {},
+    it.artist_id ? { artistId: it.artist_id } : {}, it.album_id ? { albumId: it.album_id } : {});
+  const refOf = (e) => e && !e.pending ? Object.assign({ artist: e.artist, track: e.track }, e.draftHash ? { draft: e.draftHash } : {}) : undefined;
   const srcOf = (e) => e.draftHash ? (state?.listener ? '/api/owned/' : '/api/draft/') + encodeURIComponent(e.draftHash.replace(/^sha256:/, '')) :
     '/api/play/' + encodeURIComponent(e.artist) + '/' + encodeURIComponent(e.track);
 
@@ -191,7 +192,8 @@
       { label: 'Play next', icon: 'i-play', fn: () => queueAdd([e], true) },
       { label: 'Add to queue', icon: 'i-queue', fn: () => queueAdd([e], false) },
       e.draftHash ? null : { label: 'Start radio', icon: 'i-radio', fn: () => startRadio(e) },
-      e.draftHash ? null : { label: 'Go to artist', icon: 'i-people', fn: () => openArtist(e.artist) },
+      { label: 'Go to artist', icon: 'i-people', fn: () => goArtist(e) },
+      e.albumId ? { label: 'Go to album', icon: 'i-library', fn: () => openIndexAlbum(e.albumId) } : null,
     ];
     if (!e.draftHash && !it) items.push({ label: 'Save to Library', icon: 'i-plus', fn: async () => { await act('ares.save', { artist: e.artist, track: e.track }); await loadLibraryData(); toast('Saved'); rerenderLibraryIfOpen(); } });
     if (likable(e)) items.push({ label: it && it.liked ? 'Remove from Liked' : 'Add to Liked', icon: 'i-heart', fn: () => toggleLike(e) });
@@ -282,7 +284,43 @@
 
   function pushPlayed(e) { if (!e) return; P.played.push(e); if (P.played.length > 100) P.played.shift(); }
   function shuffleArray(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+  // An index song finds and saves its audio (yt-dlp on the host) the first time it plays.
+  // Lookups run one at a time; the next song in Up next is looked up while this one plays.
+  let resolveChain = Promise.resolve(), loadSerial = 0;
+  function resolveEntry(e) {
+    if (!e || !e.pending) return Promise.resolve(e);
+    if (e.resolving) return e.resolving;
+    e.resolving = resolveChain = resolveChain.catch(() => {}).then(async () => {
+      const ref = await act('ares.index_play', { id: e.idx });
+      await loadLibraryData();
+      const item = lib.get(tkey(ref.artist, ref.track));
+      if (!item) throw new Error('Saved, but not in the Library yet. Try again.');
+      return Object.assign(entryFromLib(item), { idx: e.idx, artistId: e.artistId, albumId: e.albumId, auto: e.auto, reason: e.reason });
+    });
+    e.resolving.catch(() => { e.resolving = null; });
+    return e.resolving;
+  }
+  function prefetchNext() {
+    const n = P.queue[0];
+    if (!n || !n.pending || n.resolving) return;
+    resolveEntry(n).then((r) => { const i = P.queue.indexOf(n); if (i >= 0) { P.queue[i] = r; if (P.unshuffled) { const j = P.unshuffled.indexOf(n); if (j >= 0) P.unshuffled[j] = r; } renderQueues(); } }).catch(() => {});
+  }
   function load(e, autoplay, position = 0) {
+    const serial = ++loadSerial;
+    if (e && e.pending) {
+      flushListen(P.current);
+      P.current = e; P.started = false;
+      audio.pause();
+      $('player').hidden = false;
+      renderNow(); renderQueues(); markPlaying();
+      $('now-sub').textContent = 'Finding ' + e.title + '…';
+      return resolveEntry(e).then((r) => { if (serial === loadSerial) return load(r, autoplay, position); })
+        .catch((err) => {
+          if (serial !== loadSerial) return;
+          toast(err.message, true);
+          if (!next()) { P.current = null; renderNow(); }
+        });
+    }
     flushListen(P.current);
     P.current = e; P.started = false; P.logged = false;
     pendingSeek = position;
@@ -294,6 +332,7 @@
     renderNow(); renderQueues(); markPlaying(); mediaMeta(); refreshLyrics(); saveSoon();
     loadGain(e);
     if (!P.restoring) maybeAutoplay();
+    prefetchNext();
     nativeLoadArt(e); nativeUpdate();
     if (P.suggest) { P.recent.push(tkey(e.artist, e.track)); if (P.recent.length > 50) P.recent.shift(); }
     if (!autoplay) return Promise.resolve();
@@ -442,7 +481,7 @@
   let autoplayFor = '';
   async function maybeAutoplay() {
     const e = P.current;
-    if (!e || P.suggest || P.repeat !== 'off' || !P.auto || e.draftHash || P.queue.length > 2) return;
+    if (!e || P.suggest || P.repeat !== 'off' || !P.auto || (e.draftHash && !e.idx) || P.queue.length > 2) return;
     // Radio refills itself as it runs low; autoplay adds related tracks when Up next ends
     // (and keeps topping up its own picks), but never mixes into a queue you built.
     const radio = (P.from || '').startsWith('Radio');
@@ -452,6 +491,16 @@
     const k = tkey(e.artist, e.track);
     if (autoplayFor === k) return;
     autoplayFor = k;
+    if (e.idx) {
+      // Only songs in the music index, never the same song twice.
+      try {
+        const seen = [e, ...P.played.slice(-50), ...P.queue].map(x => x.idx).filter(Boolean);
+        const songs = await act('ares.index_radio', { id: e.idx, exclude: seen, limit: 10 });
+        if (P.current !== e || P.queue.length > 2) return;
+        const add = songs.slice(0, Math.min(10, 100 - P.queue.length)).map(s => Object.assign(idxEntry(s), radio ? { auto: 'radio' } : { reason: 'Autoplay', auto: 'autoplay' }));
+        if (add.length) { P.queue.push(...add); if (P.unshuffled) P.unshuffled.push(...add); renderQueues(); saveSoon(); prefetchNext(); return; }
+      } catch (_) { /* fall back to catalog radio */ }
+    }
     try {
       const r = await act('ares.radio', { artist: e.artist, track: e.track, limit: 15 });
       if (P.current !== e || P.queue.length > 2) return;
@@ -635,7 +684,7 @@
   // The session resumes on this host after a reload, paused where it was.
   let saveTimer = null;
   function sessionBody() {
-    return { current: refOf(P.current), queue: P.queue.map(refOf), played: P.played.slice(-100).map(refOf),
+    return { current: refOf(P.current), queue: P.queue.map(refOf).filter(Boolean), played: P.played.slice(-100).map(refOf).filter(Boolean),
       position_ms: Math.round((audio.currentTime || 0) * 1000), shuffle: P.shuffle, repeat: P.repeat, speed: P.speed };
   }
   function saveSoon() {
@@ -864,8 +913,8 @@
   $('np-speed').addEventListener('click', () => openMenu($('np-speed'), 'Playback speed', [0.5, 0.75, 1, 1.25, 1.5, 2].map(v =>
     ({ label: (v === 1 ? 'Normal (1×)' : v + '×') + (P.speed === v ? '  ✓' : ''), fn: () => setSpeed(v) }))));
   $('np-more').addEventListener('click', () => { if (P.current) openMenu($('np-more'), P.current.title, trackMenuItems(P.current)); });
-  $('np-artist').addEventListener('click', guard(async () => { if (P.current && !P.current.draftHash) { np.close(); await openArtist(P.current.artist); } }));
-  $('now-sub').addEventListener('click', guard(async (e) => { e.stopPropagation(); if (P.current && !P.current.draftHash) await openArtist(P.current.artist); }));
+  $('np-artist').addEventListener('click', guard(async () => { if (P.current) { np.close(); await goArtist(P.current); } }));
+  $('now-sub').addEventListener('click', guard(async (e) => { e.stopPropagation(); if (P.current) await goArtist(P.current); }));
   for (const id of ['pp', 'np-pp']) $(id).addEventListener('click', togglePlay);
   for (const id of ['p-next', 'np-next', 'mini-next']) $(id).addEventListener('click', (e) => { e.stopPropagation(); next(); });
   for (const id of ['p-prev', 'np-prev']) $(id).addEventListener('click', prev);
@@ -1112,6 +1161,8 @@
     if (closeTopOverlay()) { history.pushState({ depth: navDepth() + 1 }, '', location.hash); return; }
     const tab = decodeURIComponent(location.hash.slice(1));
     if (tab.startsWith('artist/')) await openArtist(tab.slice(7), true);
+    else if (tab.startsWith('idx-artist/')) await openIndexArtist(tab.slice(11), true);
+    else if (tab.startsWith('idx-album/')) await openIndexAlbum(tab.slice(10), true);
     else show(['home', 'search', 'following', 'library', 'studio'].includes(tab) ? tab : 'home', true);
   }));
   function show(tab, keepHash) {
@@ -1171,6 +1222,12 @@
       for (const e of recent.slice(0,4)) picks.append(trackRow(e,{from:'Listen again',like:false}));
       box.append(picks);
     }
+    try {
+      const ix = await act('ares.index_home');
+      if (ix.artists.length) box.append(shelf('Artists', decorateTiles(ix.artists.map(artistTile), ix.artists.map(a => a.name)),
+        button('Find more', 'plain', () => show('search'))));
+      if (ix.albums.length) box.append(shelf('Albums', ix.albums.map(a => albumTile(a))));
+    } catch (_) { /* the music index is optional on Home */ }
     const liked = savedTracks.filter(it => it.liked && it.available).sort((a, b) => (b.liked_at || '').localeCompare(a.liked_at || '')).map(entryFromLib);
     if (liked.length) box.append(shelf('Liked tracks', liked.slice(0, 12).map(e => card(e, { from: 'Liked tracks' })),
       button('Play all', 'plain', () => playCollection(liked, 'Liked tracks'))));
@@ -1256,7 +1313,6 @@
   $('songs-search').addEventListener('click', guard(async () => {
     const query = $('q').value.trim();
     if (!query) { $('q').focus(); return; }
-    $('search-form').requestSubmit();
     const seq = ++songSerial, box = $('songs-results');
     box.hidden = false;
     box.replaceChildren(el('h2', null, 'YouTube Music · Songs'), el('p', 'hint', 'Searching from your host…'));
@@ -1292,111 +1348,261 @@
   $('q').addEventListener('input', renderSuggest);
   $('q').addEventListener('focus', () => { if (!followCache.length) act('ares.follows').then(f => { followCache = f; }).catch(() => {}); renderSuggest(); });
   $('q').addEventListener('blur', () => setTimeout(() => { if (document.activeElement && $('search-suggest').contains(document.activeElement)) return; $('search-suggest').hidden = true; }, 150));
+  // Search: the music index (MusicBrainz songs, artists and albums) leads, with saved music and
+  // Ares artists alongside. Index songs play through yt-dlp; nothing else needs setting up.
   $('search-form').addEventListener('submit', guard(async (e) => {
     e.preventDefault();
     const q = $('q').value.trim(); if (!q) return;
     clearSongs();
     rememberSearch(q); $('search-suggest').hidden = true;
-    const box = $('results'); box.replaceChildren(el('p', 'hint', 'Searching…'));
     const serial = ++searchSerial;
-    let r;
-    try { r = await act('ares.search', { query: q }); } catch (err) {
-      if (serial === searchSerial) { lastSearch = null; box.replaceChildren(el('p', 'hint', err.message)); }
-      return;
-    }
+    lastSearch = { query: q, peer: null, index: null, live: false, loading: true };
+    renderResults();
+    const keep = (r) => serial === searchSerial ? r : Promise.reject(new Error('stale'));
+    const peer = act('ares.search', { query: q }).then(keep).then(async (r) => { await loadLibraryData(); lastSearch.peer = r; renderResults(); }).catch(() => {});
+    const local = act('ares.index_search', { query: q }).then(keep).then((r) => { if (!lastSearch.live) { lastSearch.index = r; renderResults(); } }).catch(() => {});
+    try {
+      const r = await act('ares.index_search', { query: q, live: true });
+      if (serial !== searchSerial) return;
+      lastSearch.index = r; lastSearch.live = true;
+      if (r.error) $('discover-hint').textContent = 'The music index is offline, so these are results saved on this host.';
+    } catch (err) { if (serial === searchSerial) $('discover-hint').textContent = err.message; }
+    await Promise.all([peer, local]);
     if (serial !== searchSerial) return;
-    await loadLibraryData();
-    if (serial !== searchSerial) return;
-    lastSearch = r;
-    const failures = Object.keys(r.errors || {}).length;
-    const cached = (r.hits || []).some(h => h.sources?.includes('saved on this device'));
-    $('discover-hint').textContent = failures || r.cached ? 'Some sources are offline. Saved results may not play.' :
-      cached ? 'Saved catalog. Streaming needs a reachable artist or a verified host copy.' : '';
+    lastSearch.loading = false;
     renderResults();
   }));
+
+  // Index songs become player entries that find their audio when they come up.
+  function idxEntry(s) {
+    const saved = s.local && savedTracks.find(it => it.local_file && it.track === s.local && it.available);
+    if (saved) return Object.assign(entryFromLib(saved), { idx: s.id, artistId: s.artist_id, albumId: s.album_id });
+    return { artist: 'idx', track: s.id, idx: s.id, pending: true, title: s.title, name: s.artist, artistId: s.artist_id,
+      albumId: s.album_id, album: s.album, artwork: null, durationMs: s.length_ms || 0, credits: [] };
+  }
+  const hue = (name) => { let h = 0; for (const c of name || '') h = (h * 31 + c.codePointAt(0)) % 360; return h; };
+  // Index entries have no cover until saved: a coloured tile with the initials stands in.
+  function idxArt(name, cls, url) {
+    const box = artBox(url || '', cls);
+    if (!url) {
+      box.classList.add('art-initials');
+      box.style.setProperty('--h', String(hue(name)));
+      box.querySelector('.art-ph').replaceChildren(el('span', 'ini', (name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => [...w][0]).join('').toUpperCase()));
+    }
+    return box;
+  }
+  function entryArt(e, cls) { return e.pending ? idxArt(e.album || e.title, cls) : artBox(artURL(e.artist, e.artwork), cls); }
+  // A search row: artwork, title, what it is, and a menu, like a music app.
+  function resultRow({ art, title, sub, onTap, menu, label, key, like }) {
+    const row = el('div', 'trow result');
+    if (key) row.dataset.key = key;
+    const main = el('button', 'trow-main'); main.type = 'button';
+    main.setAttribute('aria-label', label || title);
+    main.append(art);
+    const txt = el('span', 'txt'); txt.append(el('span', 't1', title), el('span', 't2', sub)); main.append(txt);
+    main.addEventListener('click', guard(onTap));
+    row.append(main);
+    if (like) row.append(like);
+    if (menu) { const more = iconButton('i-more', 'More for ' + title, () => openMenu(more, title, menu())); row.append(more); }
+    if (key && P.current && tkey(P.current.artist, P.current.track) === key) row.classList.add('playing');
+    return row;
+  }
+  function songRow(e, list, i, from) {
+    const sub = ['Song', e.name, e.durationMs ? fmt(e.durationMs / 1000) : ''].filter(Boolean).join(' · ');
+    return resultRow({ art: entryArt(e, 'sm'), title: e.title, sub, key: tkey(e.artist, e.track), label: 'Play ' + e.title + ' by ' + e.name,
+      like: likable(e) ? likeButton(e) : null,
+      onTap: () => playCollection(list.slice(i), from || 'Search'),
+      menu: () => [
+        { label: 'Play next', icon: 'i-play', fn: () => queueAdd([e], true) },
+        { label: 'Add to queue', icon: 'i-queue', fn: () => queueAdd([e], false) },
+        e.artistId ? { label: 'Go to artist', icon: 'i-people', fn: () => openIndexArtist(e.artistId) } : null,
+        e.albumId ? { label: 'Go to album', icon: 'i-library', fn: () => openIndexAlbum(e.albumId) } : null,
+        ...(e.pending ? [] : trackMenuItems(e).filter(x => x && !['Play next', 'Add to queue', 'Go to artist'].includes(x.label))),
+      ] });
+  }
+  function artistTile(a) {
+    const meta = [a.type === 'Person' ? 'Artist' : a.type || 'Artist', a.country].filter(Boolean).join(' · ');
+    return card({ artist: '', title: a.name, name: '' }, { round: true, art: '', sub: meta, label: 'Open ' + a.name, onClick: () => openIndexArtist(a.id) });
+  }
+  function albumTile(a, showArtist = true) {
+    const c = card({ artist: '', title: a.title, name: '' }, { title: a.title, sub: [a.type || 'Album', showArtist ? a.artist : '', a.year].filter(Boolean).join(' · '), art: '',
+      label: 'Open ' + a.title, onClick: () => openIndexAlbum(a.id) });
+    const old = c.querySelector('.art'); old.replaceWith(idxArt(a.title, 'tile'));
+    return c;
+  }
+  function decorateTiles(tiles, names) { tiles.forEach((t, i) => { const a = t.querySelector('.art'); if (a && !a.querySelector('img')) a.replaceWith(idxArt(names[i], a.className.replace('art ', ''))); }); return tiles; }
+  // nameLike: the query is the name, give or take a typo or two ("radiohed" for Radiohead).
+  const fold = (s) => (s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  function nameLike(q, name) {
+    const a = fold(q), b = fold(name);
+    if (!a || !b) return false;
+    if (a === b || (a.length >= 4 && b.startsWith(a) && a.length >= b.length - 3)) return true;
+    if (Math.abs(a.length - b.length) > 2 || b.length < 5) return false;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[b.length] <= (b.length >= 8 ? 2 : 1);
+  }
+  function setFilter(f) { searchFilter = f; for (const x of $('search-filter').children) x.setAttribute('aria-pressed', String(x.dataset.filter === f)); renderResults(); }
   function renderResults() {
     const box = $('results');
     const r = lastSearch;
     if (!r) return;
     box.replaceChildren();
-    const failures = Object.entries(r.errors || {});
-    if (failures.length) {
-      const details = el('details', 'hint'); details.append(el('summary', null, 'Index errors'));
-      const list = el('ul'); for (const [index, error] of failures) list.append(el('li', 'mono', index + ': ' + error));
-      details.append(list); box.append(details);
+    const ix = r.index || { songs: [], artists: [], albums: [] };
+    const peer = r.peer || { hits: [], library: [] };
+    const q = r.query;
+    // Songs: what is saved first, then the index, one row per song.
+    const saved = (peer.library || []).map(it => Object.assign(entryFromLib(it), it.recording ? { idx: it.recording } : {}));
+    const savedIdx = new Set(saved.map(e => e.idx).filter(Boolean));
+    const savedKeys = new Set(saved.map(e => (e.title + '\0' + e.name).toLocaleLowerCase()));
+    const songs = [...saved];
+    for (const s of ix.songs || []) {
+      if (savedIdx.has(s.id) || savedKeys.has((s.title + '\0' + s.artist).toLocaleLowerCase())) continue;
+      songs.push(idxEntry(s));
     }
-    const hits = r.hits || [];
-    const tracks = hits.filter(h => h.track).map(h => Object.assign(entryOf(h.artist, h.name, h.track, h.artwork), { following: h.following }));
-    const matches = r.library || [];
-    tracks.unshift(...matches.map(entryFromLib));
-    const artists = new Map();
-    for (const h of hits) if (!artists.has(h.artist)) artists.set(h.artist, h);
-    const q = r.query.toLocaleLowerCase();
-    if (searchFilter === 'albums') {
-      const groups = new Map();
-      for (const it of savedTracks) if (it.album && (it.album.toLocaleLowerCase().includes(q) || (it.name || '').toLocaleLowerCase().includes(q))) {
-        const k = JSON.stringify([it.artist, it.album]);
-        if (!groups.has(k)) groups.set(k, []);
-        groups.get(k).push(it);
-      }
-      const note = el('div', 'banner');
-      note.append(el('strong', null, 'Albums are your private labels. '), document.createTextNode('Ares catalogs don’t sign album metadata yet, so Discover can’t search published albums. Label saved tracks in Library to group them.'));
-      box.append(note);
-      if (!groups.size) box.append(el('p', 'empty-note', 'No labelled albums match.'));
-      const grid = el('div', 'grid-tiles');
-      for (const items of groups.values()) {
-        const entries = items.filter(it => it.available).sort((a, b) => (a.track_number || 999) - (b.track_number || 999)).map(entryFromLib);
-        const f = entries[0] || entryFromLib(items[0]);
-        grid.append(card(f, { title: items[0].album, sub: items[0].name + ' · ' + items.length + ' tracks', label: 'Play album ' + items[0].album, onClick: () => playCollection(entries, items[0].album) }));
-      }
-      box.append(grid);
+    for (const h of peer.hits || []) if (h.track) songs.push(Object.assign(entryOf(h.artist, h.name, h.track, h.artwork), { following: h.following }));
+    const artists = ix.artists || [];
+    const peerArtists = [...new Map((peer.hits || []).map(h => [h.artist, h])).values()];
+    const albums = ix.albums || [];
+    if (r.loading && !songs.length && !artists.length && !albums.length) {
+      for (let i = 0; i < 6; i++) box.append(el('div', 'skeleton-row'));
       return;
     }
-    if (!hits.length && !tracks.length) {
-      box.append(el('p', 'empty-note', $('songs-results').hidden ? 'Nothing found. Try an artist name, a title or a credited person.' : 'No matches in your library or catalogs.'));
+    if (!songs.length && !artists.length && !albums.length && !peerArtists.length) {
+      box.append(el('p', 'empty-note', r.loading ? 'Searching…' : 'Nothing found for “' + q + '”. Check the spelling or try the artist’s name.'));
       return;
     }
-    const artistTiles = [...artists.values()].map(h => {
-      const tile = card({ artist: h.artist, title: h.name, name: '' }, { round: true, art: artURL(h.artist, h.artwork), sub: h.following ? 'Following' : 'Artist',
-        label: 'Open ' + h.name, onClick: () => openArtist(h.artist) });
-      return tile;
-    });
+    const sec = (title, filter, count) => {
+      const s = el('section', 'result-sec');
+      const h = el('div', 'shelf-head'); h.append(el('h2', null, title));
+      if (filter && count) h.append(button('Show all', 'plain small', () => setFilter(filter)));
+      s.append(h); return s;
+    };
     if (searchFilter === 'all') {
-      const top = matches.length ? {track:true, following:true} : hits[0];
-      const tc = el('div', 'top-result');
-      tc.append(el('h2', null, 'Top result'));
+      // Top result: an artist whose name is the query, else the first song.
+      const topArtist = artists.find(a => nameLike(q, a.name)) || (artists[0] && !songs.length ? artists[0] : null);
+      const tc = el('section', 'top-result'); tc.append(el('h2', null, 'Top result'));
       const inner = el('div', 'top-card');
-      if (top.track) {
-        const e = tracks[0];
-        inner.append(artBox(artURL(e.artist, e.artwork), 'lg'));
-        const t = el('div', 'top-txt'); t.append(el('div', 'top-title', e.title), el('div', 't2', 'Track · ' + e.name));
-        const acts = el('div', 'row-actions');
-        acts.append(button('Play', 'primary', () => playNow(e, 'Search')), button('Radio', 'plain', () => startRadio(e)), likeButton(e));
-        if (!top.following) acts.append(button('Follow ' + top.name, 'tinted', async () => { await act('ares.follow', { link: top.artist }); toast('Following ' + top.name); top.following = true; renderResults(); }));
+      if (topArtist) {
+        inner.append(idxArt(topArtist.name, 'lg round'));
+        const t = el('div', 'top-txt'); t.append(el('div', 'top-title', topArtist.name), el('div', 't2', ['Artist', topArtist.country].filter(Boolean).join(' · ')));
+        const acts = el('div', 'row-actions'); acts.append(button('Open', 'primary', () => openIndexArtist(topArtist.id)));
         t.append(acts); inner.append(t);
-      } else {
-        inner.append(artBox(artURL(top.artist, top.artwork), 'lg round'));
-        const t = el('div', 'top-txt'); t.append(el('div', 'top-title', top.name), el('div', 't2', 'Artist'));
-        const acts = el('div', 'row-actions'); acts.append(button('Open', 'primary', () => openArtist(top.artist)));
+      } else if (songs.length) {
+        const e = songs[0];
+        inner.append(entryArt(e, 'lg'));
+        const t = el('div', 'top-txt'); t.append(el('div', 'top-title', e.title), el('div', 't2', ['Song', e.name].join(' · ')));
+        const acts = el('div', 'row-actions'); acts.append(button('Play', 'primary', () => playCollection(songs, 'Search')));
+        if (e.artistId) acts.append(button('Artist', 'plain', () => openIndexArtist(e.artistId)));
         t.append(acts); inner.append(t);
       }
-      tc.append(inner); box.append(tc);
-      if (tracks.length) {
-        const sec = el('section', 'result-sec'); sec.append(el('h2', null, 'Tracks'));
-        for (const e of tracks.slice(0, 6)) sec.append(trackRow(e, { from: 'Search' }));
-        if (tracks.length > 6) sec.append(button('Show all ' + tracks.length + ' tracks', 'plain', () => { searchFilter = 'tracks'; for (const x of $('search-filter').children) x.setAttribute('aria-pressed', String(x.dataset.filter === 'tracks')); renderResults(); }));
-        box.append(sec);
+      if (inner.children.length) { tc.append(inner); box.append(tc); }
+      if (songs.length) {
+        const s = sec('Songs', 'songs', songs.length > 5);
+        songs.slice(0, 5).forEach((e, i) => s.append(songRow(e, songs, i)));
+        box.append(s);
       }
-      if (artistTiles.length) box.append(shelf('Artists', artistTiles));
-    } else if (searchFilter === 'tracks') {
-      if (!tracks.length) box.append(el('p', 'empty-note', 'No tracks match.'));
-      let shown = 0;
-      const more = button('Show more', 'plain', () => page());
-      const page = () => { more.remove(); for (const e of tracks.slice(shown, shown + 30)) box.append(trackRow(e, { from: 'Search' })); shown += 30; if (shown < tracks.length) box.append(more); };
-      page();
+      if (artists.length || peerArtists.length) {
+        const tiles = [...artists.map(artistTile), ...peerArtists.map(h => card({ artist: h.artist, title: h.name, name: '' }, { round: true, art: artURL(h.artist, h.artwork), sub: 'On Ares', label: 'Open ' + h.name, onClick: () => openArtist(h.artist) }))];
+        decorateTiles(tiles, [...artists.map(a => a.name), ...peerArtists.map(h => h.name)]);
+        box.append(shelf('Artists', tiles));
+      }
+      if (albums.length) box.append(shelf('Albums', albums.map(a => albumTile(a))));
+    } else if (searchFilter === 'songs') {
+      if (!songs.length) box.append(el('p', 'empty-note', 'No songs match.'));
+      songs.forEach((e, i) => box.append(songRow(e, songs, i)));
     } else if (searchFilter === 'artists') {
-      const grid = el('div', 'grid-tiles'); grid.append(...artistTiles); box.append(grid);
+      if (!artists.length && !peerArtists.length) box.append(el('p', 'empty-note', 'No artists match.'));
+      for (const a of artists) box.append(resultRow({ art: idxArt(a.name, 'sm round'), title: a.name, sub: ['Artist', a.country, a.disambiguation].filter(Boolean).join(' · '), onTap: () => openIndexArtist(a.id) }));
+      for (const h of peerArtists) box.append(resultRow({ art: artBox(artURL(h.artist, h.artwork), 'sm round'), title: h.name, sub: 'Artist · On Ares', onTap: () => openArtist(h.artist) }));
+    } else if (searchFilter === 'albums') {
+      if (!albums.length) box.append(el('p', 'empty-note', 'No albums match.'));
+      for (const a of albums) box.append(resultRow({ art: idxArt(a.title, 'sm'), title: a.title, sub: [a.type || 'Album', a.artist, a.year].filter(Boolean).join(' · '), onTap: () => openIndexAlbum(a.id) }));
     }
+    if (r.loading) box.append(el('p', 'hint center', 'Looking up more…'));
+  }
+
+  // ---------- Index artist and album pages ----------
+  // Any track's artist opens a page: the index page when the track is linked to the index, the
+  // Ares catalog for published tracks, else the index artist with that name.
+  async function goArtist(e) {
+    if (!e) return;
+    if (e.artistId) return openIndexArtist(e.artistId);
+    if (!e.draftHash && e.artist && e.artist !== 'idx') return openArtist(e.artist);
+    const r = await act('ares.index_search', { query: e.name, live: true });
+    const name = (e.name || '').toLocaleLowerCase();
+    const a = (r.artists || []).find(x => x.name.toLocaleLowerCase() === name);
+    if (a) return openIndexArtist(a.id);
+    toast('No artist page for ' + e.name + ' yet', true);
+  }
+  async function openIndexArtist(id, fromHistory) {
+    const box = $('artist');
+    box.replaceChildren(el('div', 'skeleton-row'), el('div', 'skeleton-row'));
+    show('artist', true);
+    if (fromHistory) history.replaceState({ depth: navDepth() }, '', '#idx-artist/' + id); else navTo('#idx-artist/' + id);
+    const v = await act('ares.index_artist', { id });
+    if (location.hash !== '#idx-artist/' + id) return;
+    box.replaceChildren();
+    const back = button('Back', 'plain back', () => { if (navDepth() > 0) history.back(); else show(tabBefore); }); back.prepend(svg('i-down', 18));
+    const a = v.artist;
+    const hero = el('header', 'artist-hero');
+    hero.append(idxArt(a.name, 'hero round'));
+    const info = el('div', 'hero-txt');
+    const years = a.begin ? a.begin + (a.end ? '–' + a.end : '') : '';
+    info.append(el('span', 'eyebrow', 'Artist'), el('h1', null, a.name), el('p', 't2', [a.type, a.country, years, a.disambiguation].filter(Boolean).join(' · ')));
+    const songs = (v.songs || []).map(idxEntry);
+    const acts = el('div', 'row-actions');
+    if (songs.length) acts.append(button('Play', 'primary', () => playCollection(songs, a.name)), button('Shuffle', 'plain', () => playCollection(shuffleArray(songs.slice()), a.name)));
+    info.append(acts); hero.append(info);
+    box.append(back, hero);
+    if (v.error) box.append(el('p', 'hint', 'Showing what this host saved; the music index is offline.'));
+    if (songs.length) {
+      const s = el('section', 'result-sec'); s.append(el('h2', null, 'Songs'));
+      songs.slice(0, 10).forEach((e, i) => s.append(songRow(e, songs, i, a.name)));
+      box.append(s);
+    }
+    const groups = { Album: [], EP: [], Single: [], Other: [] };
+    for (const al of v.albums || []) (groups[al.type] || groups.Other).push(al);
+    for (const [k, title] of [['Album', 'Albums'], ['EP', 'EPs'], ['Single', 'Singles'], ['Other', 'More']]) {
+      if (groups[k].length) box.append(shelf(title, groups[k].map(al => albumTile(al, false))));
+    }
+    if (!songs.length && !(v.albums || []).length) box.append(el('p', 'empty-note', 'The music index has no releases for this artist yet.'));
+  }
+  async function openIndexAlbum(id, fromHistory) {
+    const box = $('artist');
+    box.replaceChildren(el('div', 'skeleton-row'), el('div', 'skeleton-row'));
+    show('artist', true);
+    if (fromHistory) history.replaceState({ depth: navDepth() }, '', '#idx-album/' + id); else navTo('#idx-album/' + id);
+    const v = await act('ares.index_album', { id });
+    if (location.hash !== '#idx-album/' + id) return;
+    box.replaceChildren();
+    const back = button('Back', 'plain back', () => { if (navDepth() > 0) history.back(); else show(tabBefore); }); back.prepend(svg('i-down', 18));
+    const al = v.album;
+    const songs = (v.songs || []).map(idxEntry);
+    const hero = el('header', 'artist-hero album');
+    const savedArt = songs.find(e => !e.pending && e.artwork);
+    hero.append(savedArt ? artBox(artURL(savedArt.artist, savedArt.artwork), 'hero') : idxArt(al.title, 'hero'));
+    const info = el('div', 'hero-txt');
+    const total = songs.reduce((t, e) => t + (e.durationMs || 0), 0);
+    const by = el('button', 'link-btn', al.artist); by.type = 'button'; by.addEventListener('click', guard(() => openIndexArtist(al.artist_id)));
+    const meta = el('p', 't2'); meta.append(by, document.createTextNode(' · ' + [al.type || 'Album', al.year, songs.length ? songs.length + ' songs' : '', total ? Math.round(total / 60000) + ' min' : ''].filter(Boolean).join(' · ')));
+    info.append(el('span', 'eyebrow', al.type || 'Album'), el('h1', null, al.title), meta);
+    const acts = el('div', 'row-actions');
+    if (songs.length) acts.append(button('Play', 'primary', () => playCollection(songs, al.title)), button('Shuffle', 'plain', () => playCollection(shuffleArray(songs.slice()), al.title)));
+    info.append(acts); hero.append(info);
+    box.append(back, hero);
+    const list = el('section', 'result-sec');
+    songs.forEach((e, i) => {
+      const row = songRow(e, songs, i, al.title);
+      row.querySelector('.art').replaceWith(el('span', 'trow-num', String(i + 1)));
+      list.append(row);
+    });
+    if (!songs.length) list.append(el('p', 'empty-note', 'The music index has no track list for this release yet.'));
+    box.append(list);
   }
   $('open-form').addEventListener('submit', guard(async (e) => { e.preventDefault(); const l = $('link').value.trim(); if (l) await openArtist(l); }));
 
@@ -2301,7 +2507,7 @@
   const trackKey = tkey;
   const startHash = (() => {
     const tab = decodeURIComponent(location.hash.slice(1));
-    if (tab.startsWith('artist/')) return location.hash;
+    if (tab.startsWith('artist/') || tab.startsWith('idx-artist/') || tab.startsWith('idx-album/')) return location.hash;
     return '#' + (['home', 'search', 'following', 'library', 'studio'].includes(tab) ? tab : tab === 'discover' ? 'search' : 'home');
   })();
   history.replaceState({ depth: 0 }, '', startHash);
@@ -2313,7 +2519,9 @@
     // Someone who already moved on while this loaded keeps the page they chose.
     if (navDepth() > 0 || location.hash !== startHash) return;
     const tab = decodeURIComponent(startHash.slice(1));
-    if (tab.startsWith('artist/')) {
+    if (tab.startsWith('idx-artist/') || tab.startsWith('idx-album/')) {
+      try { await (tab.startsWith('idx-artist/') ? openIndexArtist(tab.slice(11), true) : openIndexAlbum(tab.slice(10), true)); } catch (e) { show('home'); throw e; }
+    } else if (tab.startsWith('artist/')) {
       try { await openArtist(tab.slice(7), true); } catch (e) { show('home'); throw e; }
     } else show(tab, true);
   })();

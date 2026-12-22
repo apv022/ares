@@ -643,6 +643,11 @@ type LibraryView struct {
 	// LocalFile marks an audio file imported into the library folder (unverified labels).
 	LocalFile bool   `json:"local_file,omitempty"`
 	Source    string `json:"source,omitempty"`
+	// Recording links a saved file to its music index song.
+	Recording string `json:"recording,omitempty"`
+	// IndexArtist and IndexAlbum are the music index pages for a saved file, when known.
+	IndexArtist string `json:"artist_id,omitempty"`
+	IndexAlbum  string `json:"album_id,omitempty"`
 	// Artwork is the catalog's artwork, for tracks without their own.
 	Artwork *record.Media `json:"artwork,omitempty"`
 }
@@ -650,6 +655,14 @@ type LibraryView struct {
 // Library lists saved tracks, newest first.
 func (n *Node) Library() []LibraryView {
 	locals := n.Locals()
+	indexed := map[string][2]string{}
+	for _, lt := range locals {
+		if lt.Recording != "" {
+			if s := n.indexSong(lt.Recording); s != nil {
+				indexed[lt.ID] = [2]string{s.ArtistID, s.AlbumID}
+			}
+		}
+	}
 	root := n.LibraryDir()
 	keptByHash := map[string]string{}
 	qualities := map[string]media.Quality{}
@@ -670,7 +683,8 @@ func (n *Node) Library() []LibraryView {
 	for i := len(locals) - 1; i >= 0; i-- {
 		lt := locals[i]
 		lv := LibraryView{LibraryItem: LibraryItem{Artist: n.key.ID(), Track: lt.ID, Title: lt.Title, Name: lt.Artist, Added: lt.Added,
-			Album: lt.Album, TrackNumber: lt.TrackNumber, LocalImport: true, Liked: lt.Liked, LikedAt: lt.LikedAt}, Quality: lt.Quality, LocalFile: true, Source: lt.Source, KeptPath: lt.Path}
+			Album: lt.Album, TrackNumber: lt.TrackNumber, LocalImport: true, Liked: lt.Liked, LikedAt: lt.LikedAt}, Quality: lt.Quality, LocalFile: true, Source: lt.Source, KeptPath: lt.Path, Recording: lt.Recording,
+			IndexArtist: indexed[lt.ID][0], IndexAlbum: indexed[lt.ID][1]}
 		if info, err := os.Lstat(filepath.Join(root, lt.Path)); err == nil && info.Size() == lt.Size {
 			lv.Available = true
 			lv.Track = &record.Track{ID: lt.ID, Title: lt.Title, DurationMS: lt.DurationMS, Artwork: lt.Artwork,

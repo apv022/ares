@@ -148,6 +148,11 @@ func (e *StatusError) Error() string {
 
 // Get fetches u under p and returns at most max bytes of body. A larger body is an error.
 func (p Policy) Get(ctx context.Context, c *http.Client, u string, max int64) ([]byte, error) {
+	return p.GetUA(ctx, c, u, max, "")
+}
+
+// GetUA is Get with a User-Agent, for public services that ask clients to name themselves.
+func (p Policy) GetUA(ctx context.Context, c *http.Client, u string, max int64, agent string) ([]byte, error) {
 	if err := p.Check(u); err != nil {
 		return nil, err
 	}
@@ -156,6 +161,9 @@ func (p Policy) Get(ctx context.Context, c *http.Client, u string, max int64) ([
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	if agent != "" {
+		req.Header.Set("User-Agent", agent)
+	}
 	resp, err := c.Do(req)
 	if err != nil {
 		return nil, err

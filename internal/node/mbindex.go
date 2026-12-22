@@ -1,0 +1,796 @@
+package node
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/apv022/ares/internal/netx"
+	"github.com/apv022/ares/internal/store"
+	"github.com/apv022/sol/sdk/go/sol"
+)
+
+// The music index: artists, albums and songs from MusicBrainz, whose core data is public domain
+// (CC0). Ares asks MusicBrainz only when the owner searches or opens a page, at most once a
+// second, and keeps what it learns on this host, so the index works offline and grows with use.
+// It holds metadata only: no cover art (Cover Art Archive images are not licensed to Ares) and
+// no audio. A song plays once yt-dlp finds a matching recording, which is then saved privately.
+
+const (
+	mbDefaultBase  = "https://musicbrainz.org"
+	maxIndexArtist = 3000
+	maxIndexAlbums = 15000
+	maxIndexSongs  = 60000
+	indexRefresh   = 30 * 24 * time.Hour
+)
+
+var mbIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// IndexArtist is one artist in the music index.
+type IndexArtist struct {
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	Disambiguation string    `json:"disambiguation,omitempty"`
+	Type           string    `json:"type,omitempty"`
+	Country        string    `json:"country,omitempty"`
+	Begin          string    `json:"begin,omitempty"`
+	End            string    `json:"end,omitempty"`
+	Albums         []string  `json:"albums,omitempty"` // release group IDs, oldest first
+	Fetched        time.Time `json:"fetched,omitzero"` // when the discography was read
+	Used           time.Time `json:"used,omitzero"`
+}
+
+// IndexAlbum is one release group: an album, EP or single.
+type IndexAlbum struct {
+	ID       string    `json:"id"`
+	Title    string    `json:"title"`
+	Type     string    `json:"type,omitempty"`
+	Artist   string    `json:"artist"`
+	ArtistID string    `json:"artist_id"`
+	Year     string    `json:"year,omitempty"`
+	Songs    []string  `json:"songs,omitempty"` // recording IDs in track order
+	Fetched  time.Time `json:"fetched,omitzero"`
+	Used     time.Time `json:"used,omitzero"`
+}
+
+// IndexSong is one recording.
+type IndexSong struct {
+	ID       string    `json:"id"`
+	Title    string    `json:"title"`
+	Artist   string    `json:"artist"`
+	ArtistID string    `json:"artist_id"`
+	Album    string    `json:"album,omitempty"`
+	AlbumID  string    `json:"album_id,omitempty"`
+	Number   int       `json:"number,omitempty"`
+	LengthMS int64     `json:"length_ms,omitempty"`
+	Releases int       `json:"releases,omitempty"` // how many releases carry it: a rough popularity hint
+	Video    string    `json:"video,omitempty"`    // the YouTube ID yt-dlp matched
+	Local    string    `json:"local,omitempty"`    // the saved library file
+	Used     time.Time `json:"used,omitzero"`
+}
+
+type mbIndexFile struct {
+	Artists map[string]*IndexArtist `json:"artists"`
+	Albums  map[string]*IndexAlbum  `json:"albums"`
+	Songs   map[string]*IndexSong   `json:"songs"`
+}
+
+type mbState struct {
+	mu     sync.Mutex
+	loaded bool
+	data   mbIndexFile
+	base   string // tests point this at a fake server
+	gate   sync.Mutex
+	last   time.Time
+}
+
+func (n *Node) mbIndex() *mbState {
+	m := &n.mb
+	m.mu.Lock()
+	if !m.loaded {
+		_ = store.LoadJSON(n.path("music-index.json"), &m.data)
+		if m.data.Artists == nil {
+			m.data.Artists = map[string]*IndexArtist{}
+		}
+		if m.data.Albums == nil {
+			m.data.Albums = map[string]*IndexAlbum{}
+		}
+		if m.data.Songs == nil {
+			m.data.Songs = map[string]*IndexSong{}
+		}
+		m.loaded = true
+	}
+	m.mu.Unlock()
+	return m
+}
+
+// saveIndexLocked trims the least recently used entries and writes the index.
+func (n *Node) saveIndexLocked(m *mbState) error {
+	trim := func(count int, max int, used func(i int) (string, time.Time), del func(string)) {
+		if count <= max {
+			return
+		}
+		type kv struct {
+			id string
+			t  time.Time
+		}
+		all := make([]kv, 0, count)
+		for i := 0; i < count; i++ {
+			id, t := used(i)
+			all = append(all, kv{id, t})
+		}
+		sort.Slice(all, func(a, b int) bool { return all[a].t.Before(all[b].t) })
+		for _, e := range all[:count-max] {
+			del(e.id)
+		}
+	}
+	songIDs := keysOf(m.data.Songs)
+	trim(len(songIDs), maxIndexSongs, func(i int) (string, time.Time) {
+		s := m.data.Songs[songIDs[i]]
+		if s.Local != "" {
+			return s.ID, time.Now().Add(time.Hour) // saved songs stay
+		}
+		return s.ID, s.Used
+	}, func(id string) { delete(m.data.Songs, id) })
+	albumIDs := keysOf(m.data.Albums)
+	trim(len(albumIDs), maxIndexAlbums, func(i int) (string, time.Time) { a := m.data.Albums[albumIDs[i]]; return a.ID, a.Used },
+		func(id string) { delete(m.data.Albums, id) })
+	artistIDs := keysOf(m.data.Artists)
+	trim(len(artistIDs), maxIndexArtist, func(i int) (string, time.Time) { a := m.data.Artists[artistIDs[i]]; return a.ID, a.Used },
+		func(id string) { delete(m.data.Artists, id) })
+	return store.SaveJSON(n.path("music-index.json"), m.data)
+}
+
+func keysOf[T any](m map[string]T) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// mbGet calls the MusicBrainz web service, at most once a second, with a generic user agent
+// that names the app and nothing about its owner.
+func (n *Node) mbGet(ctx context.Context, path string, q url.Values, out any) error {
+	m := n.mbIndex()
+	base := m.base
+	if base == "" {
+		base = mbDefaultBase
+	}
+	m.gate.Lock()
+	if wait := time.Until(m.last.Add(1100 * time.Millisecond)); wait > 0 && m.base == "" {
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			m.gate.Unlock()
+			return ctx.Err()
+		}
+	}
+	m.last = time.Now()
+	m.gate.Unlock()
+	q.Set("fmt", "json")
+	u := base + path + "?" + q.Encode()
+	policy := netx.Policy{AllowClearnet: true, AllowLocal: m.base != "" || n.Config().AllowLocal}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	body, err := policy.GetUA(ctx, policy.Client(20*time.Second), u, 4<<20, "Ares/1 ( https://github.com/apv022/ares )")
+	if err != nil {
+		return sol.Errorf("unavailable", "The music index (MusicBrainz) is not answering. Saved results still work.")
+	}
+	if json.Unmarshal(body, out) != nil {
+		return sol.Errorf("unavailable", "The music index sent a reply Ares could not read.")
+	}
+	return nil
+}
+
+// ---------- MusicBrainz JSON ----------
+
+type mbCredit struct {
+	Name   string `json:"name"`
+	Join   string `json:"joinphrase"`
+	Artist struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"artist"`
+}
+
+func creditName(cs []mbCredit) (string, string) {
+	var b strings.Builder
+	id := ""
+	for i, c := range cs {
+		if i == 0 {
+			id = c.Artist.ID
+		}
+		b.WriteString(firstSet(c.Name, c.Artist.Name))
+		b.WriteString(c.Join)
+	}
+	return clip(strings.TrimSpace(b.String()), 200), id
+}
+
+type mbReleaseGroupRef struct {
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	PrimaryType string   `json:"primary-type"`
+	Secondary   []string `json:"secondary-types"`
+	FirstDate   string   `json:"first-release-date"`
+}
+
+type mbRecording struct {
+	ID       string     `json:"id"`
+	Title    string     `json:"title"`
+	Length   int64      `json:"length"`
+	Score    int        `json:"score"`
+	Credit   []mbCredit `json:"artist-credit"`
+	Video    bool       `json:"video"`
+	Releases []struct {
+		ID           string            `json:"id"`
+		Title        string            `json:"title"`
+		Status       string            `json:"status"`
+		Date         string            `json:"date"`
+		ReleaseGroup mbReleaseGroupRef `json:"release-group"`
+		Media        []struct {
+			Track []struct {
+				Number string `json:"number"`
+			} `json:"track"`
+		} `json:"media"`
+	} `json:"releases"`
+}
+
+type mbArtist struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Score          int    `json:"score"`
+	Type           string `json:"type"`
+	Country        string `json:"country"`
+	Disambiguation string `json:"disambiguation"`
+	Life           struct {
+		Begin string `json:"begin"`
+		End   string `json:"end"`
+	} `json:"life-span"`
+}
+
+func year(date string) string {
+	if len(date) >= 4 {
+		return date[:4]
+	}
+	return ""
+}
+
+// albumKind names a release group the way a music app does.
+func albumKind(rg mbReleaseGroupRef) string {
+	for _, s := range rg.Secondary {
+		switch s {
+		case "Compilation", "Live", "Remix", "Soundtrack", "DJ-mix", "Mixtape/Street":
+			return s
+		}
+	}
+	return firstSet(rg.PrimaryType, "Album")
+}
+
+// noteRecording adds a search result to the index and returns the song.
+func (m *mbState) noteRecording(r mbRecording, now time.Time) *IndexSong {
+	if !mbIDPattern.MatchString(r.ID) || strings.TrimSpace(r.Title) == "" || r.Video {
+		return nil
+	}
+	artist, artistID := creditName(r.Credit)
+	if artist == "" || !mbIDPattern.MatchString(artistID) {
+		return nil
+	}
+	s := m.data.Songs[r.ID]
+	if s == nil {
+		s = &IndexSong{ID: r.ID}
+		m.data.Songs[r.ID] = s
+	}
+	s.Title, s.Artist, s.ArtistID, s.LengthMS = clip(r.Title, 200), artist, artistID, r.Length
+	official := 0
+	// Prefer the earliest official album, then single, for the album label.
+	best, bestRank := -1, 99
+	for i, rel := range r.Releases {
+		if rel.Status != "" && rel.Status != "Official" {
+			continue
+		}
+		official++
+		rank := 3
+		switch albumKind(rel.ReleaseGroup) {
+		case "Album":
+			rank = 0
+		case "EP":
+			rank = 1
+		case "Single":
+			rank = 2
+		}
+		if rank < bestRank || rank == bestRank && best >= 0 && rel.Date != "" && rel.Date < r.Releases[best].Date {
+			best, bestRank = i, rank
+		}
+	}
+	s.Releases = max(official, len(r.Releases)/4)
+	if best >= 0 {
+		rel := r.Releases[best]
+		rg := rel.ReleaseGroup
+		if mbIDPattern.MatchString(rg.ID) {
+			s.Album, s.AlbumID = clip(rg.Title, 200), rg.ID
+			a := m.data.Albums[rg.ID]
+			if a == nil {
+				a = &IndexAlbum{ID: rg.ID}
+				m.data.Albums[rg.ID] = a
+			}
+			a.Title, a.Type, a.Artist, a.ArtistID = s.Album, albumKind(rg), artist, artistID
+			if y := year(firstSet(rg.FirstDate, rel.Date)); y != "" {
+				a.Year = y
+			}
+		}
+		if len(rel.Media) > 0 && len(rel.Media[0].Track) > 0 {
+			if v, err := strconv.Atoi(rel.Media[0].Track[0].Number); err == nil {
+				s.Number = v
+			}
+		}
+	}
+	if m.data.Artists[artistID] == nil {
+		m.data.Artists[artistID] = &IndexArtist{ID: artistID, Name: clip(firstSet(r.Credit[0].Artist.Name, artist), 200)}
+	}
+	return s
+}
+
+func (m *mbState) noteArtist(a mbArtist) *IndexArtist {
+	if !mbIDPattern.MatchString(a.ID) || strings.TrimSpace(a.Name) == "" {
+		return nil
+	}
+	x := m.data.Artists[a.ID]
+	if x == nil {
+		x = &IndexArtist{ID: a.ID}
+		m.data.Artists[a.ID] = x
+	}
+	x.Name, x.Type, x.Country, x.Disambiguation = clip(a.Name, 200), a.Type, a.Country, clip(a.Disambiguation, 200)
+	x.Begin, x.End = year(a.Life.Begin), year(a.Life.End)
+	return x
+}
+
+// ---------- Search ----------
+
+// IndexResults is what the music index knows for a query.
+type IndexResults struct {
+	Songs   []IndexSong   `json:"songs"`
+	Artists []IndexArtist `json:"artists"`
+	Albums  []IndexAlbum  `json:"albums"`
+	Live    bool          `json:"live"`
+	Error   string        `json:"error,omitempty"`
+}
+
+// SearchIndex matches the query against the saved index, and with live set also asks
+// MusicBrainz and saves what it returns. Results are fuzzy: spelling need not be exact.
+func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResults, error) {
+	q = strings.TrimSpace(q)
+	if q == "" || len([]rune(q)) > maxQueryLen {
+		return nil, sol.Errorf("bad_request", "type 1 to 100 characters")
+	}
+	res := &IndexResults{Songs: []IndexSong{}, Artists: []IndexArtist{}, Albums: []IndexAlbum{}}
+	m := n.mbIndex()
+	if live {
+		var recs struct {
+			Recordings []mbRecording `json:"recordings"`
+		}
+		var arts struct {
+			Artists []mbArtist `json:"artists"`
+		}
+		errA := n.mbGet(ctx, "/ws/2/artist", url.Values{"query": {q}, "limit": {"6"}, "dismax": {"true"}}, &arts)
+		errR := n.mbGet(ctx, "/ws/2/recording", url.Values{"query": {q}, "limit": {"40"}, "dismax": {"true"}}, &recs)
+		if errA != nil && errR != nil {
+			res.Error = errR.Error()
+		} else {
+			res.Live = true
+			now := n.now().UTC()
+			m.mu.Lock()
+			for _, a := range arts.Artists {
+				if a.Score >= 60 {
+					m.noteArtist(a)
+				}
+			}
+			for _, r := range recs.Recordings {
+				if r.Score >= 50 {
+					m.noteRecording(r, now)
+				}
+			}
+			_ = n.saveIndexLocked(m)
+			m.mu.Unlock()
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	type scored[T any] struct {
+		v T
+		s int
+	}
+	var songs []scored[IndexSong]
+	seen := map[string]int{} // title+artist -> index in songs, to drop duplicate recordings
+	for _, s := range m.data.Songs {
+		title := fuzzyContains(q, s.Title)
+		both := fuzzyContains(q, s.Title, s.Artist)
+		album := fuzzyContains(q, s.Album, s.Artist)
+		score := max(title*10, both*6, album*3)
+		if score == 0 {
+			continue
+		}
+		score = score*100 + min(s.Releases, 99)
+		if s.Local != "" {
+			score += 50
+		}
+		key := searchKey(s.Title) + "\x00" + strings.ToLower(s.Artist)
+		if i, ok := seen[key]; ok {
+			if songs[i].s >= score {
+				continue
+			}
+			songs[i] = scored[IndexSong]{*s, score}
+			continue
+		}
+		seen[key] = len(songs)
+		songs = append(songs, scored[IndexSong]{*s, score})
+	}
+	sort.SliceStable(songs, func(i, j int) bool { return songs[i].s > songs[j].s })
+	for i := 0; i < len(songs) && i < 30; i++ {
+		res.Songs = append(res.Songs, songs[i].v)
+	}
+	var artists []scored[IndexArtist]
+	for _, a := range m.data.Artists {
+		// "radiohead karma police" still shows Radiohead: every word of the name is in the query.
+		if s := max(fuzzyContains(q, a.Name), fuzzyContains(a.Name, q)); s > 0 {
+			artists = append(artists, scored[IndexArtist]{*a, s*1000 + m.artistWeightLocked(a.ID)})
+		}
+	}
+	sort.SliceStable(artists, func(i, j int) bool { return artists[i].s > artists[j].s })
+	for i := 0; i < len(artists) && i < 10; i++ {
+		res.Artists = append(res.Artists, artists[i].v)
+	}
+	var albums []scored[IndexAlbum]
+	for _, a := range m.data.Albums {
+		if s := max(fuzzyContains(q, a.Title)*2, fuzzyContains(q, a.Title, a.Artist), fuzzyContains(q, a.Artist)); s > 0 {
+			w := 0
+			if a.Type == "Album" {
+				w = 5
+			}
+			albums = append(albums, scored[IndexAlbum]{*a, s*100 + w})
+		}
+	}
+	sort.SliceStable(albums, func(i, j int) bool {
+		if albums[i].s != albums[j].s {
+			return albums[i].s > albums[j].s
+		}
+		return albums[i].v.Year < albums[j].v.Year
+	})
+	for i := 0; i < len(albums) && i < 12; i++ {
+		res.Albums = append(res.Albums, albums[i].v)
+	}
+	return res, nil
+}
+
+// artistWeightLocked ranks better-known artists first: how many of their songs the index holds.
+func (m *mbState) artistWeightLocked(id string) int {
+	w := 0
+	for _, s := range m.data.Songs {
+		if s.ArtistID == id {
+			w += 1 + min(s.Releases, 20)
+		}
+	}
+	return min(w, 999)
+}
+
+// searchKey folds a title for duplicate detection: case, accents and bracketed notes.
+var bracketNote = regexp.MustCompile(`\s*[\(\[][^\)\]]*[\)\]]`)
+
+func searchKey(title string) string {
+	return strings.Join(searchWords(bracketNote.ReplaceAllString(title, "")), " ")
+}
+
+// ---------- Artist and album pages ----------
+
+// IndexArtistPage is an artist with discography and the songs the index knows.
+type IndexArtistPage struct {
+	Artist IndexArtist  `json:"artist"`
+	Albums []IndexAlbum `json:"albums"`
+	Songs  []IndexSong  `json:"songs"`
+	Error  string       `json:"error,omitempty"`
+}
+
+func (n *Node) IndexArtist(ctx context.Context, id string) (*IndexArtistPage, error) {
+	if !mbIDPattern.MatchString(id) {
+		return nil, sol.Errorf("bad_request", "not a music index artist")
+	}
+	m := n.mbIndex()
+	m.mu.Lock()
+	a := m.data.Artists[id]
+	stale := a == nil || a.Fetched.IsZero() || n.now().Sub(a.Fetched) > indexRefresh
+	m.mu.Unlock()
+	page := &IndexArtistPage{Albums: []IndexAlbum{}, Songs: []IndexSong{}}
+	if stale {
+		var info mbArtist
+		var groups struct {
+			Groups []mbReleaseGroupRef `json:"release-groups"`
+		}
+		err := n.mbGet(ctx, "/ws/2/artist/"+id, url.Values{}, &info)
+		if err == nil {
+			err = n.mbGet(ctx, "/ws/2/release-group", url.Values{"artist": {id}, "type": {"album|ep|single"}, "limit": {"100"}}, &groups)
+		}
+		if err != nil {
+			page.Error = err.Error()
+			if a == nil {
+				return nil, err
+			}
+		} else {
+			m.mu.Lock()
+			x := m.noteArtist(info)
+			if x != nil {
+				sort.SliceStable(groups.Groups, func(i, j int) bool { return groups.Groups[i].FirstDate < groups.Groups[j].FirstDate })
+				x.Albums = x.Albums[:0]
+				for _, g := range groups.Groups {
+					if !mbIDPattern.MatchString(g.ID) || len(g.Secondary) > 0 && albumKind(g) != "Soundtrack" {
+						continue // live sets, compilations and remixes crowd an artist page
+					}
+					al := m.data.Albums[g.ID]
+					if al == nil {
+						al = &IndexAlbum{ID: g.ID}
+						m.data.Albums[g.ID] = al
+					}
+					al.Title, al.Type, al.Artist, al.ArtistID, al.Year = clip(g.Title, 200), albumKind(g), x.Name, id, year(g.FirstDate)
+					x.Albums = append(x.Albums, g.ID)
+				}
+				x.Fetched = n.now().UTC()
+			}
+			_ = n.saveIndexLocked(m)
+			m.mu.Unlock()
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a = m.data.Artists[id]
+	if a == nil {
+		return nil, sol.Errorf("not_found", "unknown artist")
+	}
+	a.Used = n.now().UTC()
+	page.Artist = *a
+	for i := len(a.Albums) - 1; i >= 0; i-- { // newest first, like a music app
+		if al := m.data.Albums[a.Albums[i]]; al != nil {
+			page.Albums = append(page.Albums, *al)
+		}
+	}
+	var songs []IndexSong
+	for _, s := range m.data.Songs {
+		if s.ArtistID == id {
+			songs = append(songs, *s)
+		}
+	}
+	sort.SliceStable(songs, func(i, j int) bool {
+		if songs[i].Releases != songs[j].Releases {
+			return songs[i].Releases > songs[j].Releases
+		}
+		return songs[i].Title < songs[j].Title
+	})
+	seen := map[string]bool{}
+	for _, s := range songs {
+		k := searchKey(s.Title)
+		if seen[k] || len(page.Songs) >= 20 {
+			continue
+		}
+		seen[k] = true
+		page.Songs = append(page.Songs, s)
+	}
+	return page, nil
+}
+
+// IndexAlbumPage is an album with its track list.
+type IndexAlbumPage struct {
+	Album IndexAlbum  `json:"album"`
+	Songs []IndexSong `json:"songs"`
+}
+
+func (n *Node) IndexAlbum(ctx context.Context, id string) (*IndexAlbumPage, error) {
+	if !mbIDPattern.MatchString(id) {
+		return nil, sol.Errorf("bad_request", "not a music index album")
+	}
+	m := n.mbIndex()
+	m.mu.Lock()
+	a := m.data.Albums[id]
+	need := a == nil || a.Fetched.IsZero() || len(a.Songs) == 0
+	m.mu.Unlock()
+	if need {
+		var rels struct {
+			Releases []struct {
+				ID     string            `json:"id"`
+				Title  string            `json:"title"`
+				Status string            `json:"status"`
+				Date   string            `json:"date"`
+				Credit []mbCredit        `json:"artist-credit"`
+				Group  mbReleaseGroupRef `json:"release-group"`
+				Media  []struct {
+					Format string `json:"format"`
+					Tracks []struct {
+						Number    string `json:"number"`
+						Position  int    `json:"position"`
+						Title     string `json:"title"`
+						Length    int64  `json:"length"`
+						Recording struct {
+							ID     string     `json:"id"`
+							Title  string     `json:"title"`
+							Length int64      `json:"length"`
+							Credit []mbCredit `json:"artist-credit"`
+						} `json:"recording"`
+					} `json:"tracks"`
+				} `json:"media"`
+			} `json:"releases"`
+		}
+		if err := n.mbGet(ctx, "/ws/2/release", url.Values{"release-group": {id}, "inc": {"recordings artist-credits release-groups"}, "limit": {"25"}}, &rels); err != nil {
+			if a == nil {
+				return nil, err
+			}
+		} else {
+			// The earliest official release stands for the album.
+			best := -1
+			for i, r := range rels.Releases {
+				if r.Status != "" && r.Status != "Official" || len(r.Media) == 0 {
+					continue
+				}
+				if best < 0 || r.Date != "" && (rels.Releases[best].Date == "" || r.Date < rels.Releases[best].Date) {
+					best = i
+				}
+			}
+			if best < 0 && len(rels.Releases) > 0 {
+				best = 0
+			}
+			m.mu.Lock()
+			if best >= 0 {
+				r := rels.Releases[best]
+				artist, artistID := creditName(r.Credit)
+				al := m.data.Albums[id]
+				if al == nil {
+					al = &IndexAlbum{ID: id}
+					m.data.Albums[id] = al
+				}
+				if al.Title == "" {
+					al.Title = clip(firstSet(r.Group.Title, r.Title), 200)
+				}
+				if al.Type == "" {
+					al.Type = albumKind(r.Group)
+				}
+				if al.Year == "" {
+					al.Year = year(firstSet(r.Group.FirstDate, r.Date))
+				}
+				if artist != "" {
+					al.Artist, al.ArtistID = artist, artistID
+				}
+				al.Songs = al.Songs[:0]
+				for _, md := range r.Media {
+					for _, t := range md.Tracks {
+						rec := t.Recording
+						if !mbIDPattern.MatchString(rec.ID) {
+							continue
+						}
+						sa, sid := creditName(rec.Credit)
+						if sa == "" {
+							sa, sid = al.Artist, al.ArtistID
+						}
+						s := m.data.Songs[rec.ID]
+						if s == nil {
+							s = &IndexSong{ID: rec.ID}
+							m.data.Songs[rec.ID] = s
+						}
+						s.Title, s.Artist, s.ArtistID = clip(firstSet(t.Title, rec.Title), 200), sa, sid
+						s.Album, s.AlbumID = al.Title, id
+						s.Number = len(al.Songs) + 1
+						s.LengthMS = firstLength(t.Length, rec.Length)
+						al.Songs = append(al.Songs, rec.ID)
+						if len(al.Songs) >= 200 {
+							break
+						}
+					}
+				}
+				al.Fetched = n.now().UTC()
+			}
+			_ = n.saveIndexLocked(m)
+			m.mu.Unlock()
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a = m.data.Albums[id]
+	if a == nil {
+		return nil, sol.Errorf("not_found", "unknown album")
+	}
+	a.Used = n.now().UTC()
+	page := &IndexAlbumPage{Album: *a, Songs: []IndexSong{}}
+	for _, sid := range a.Songs {
+		if s := m.data.Songs[sid]; s != nil {
+			page.Songs = append(page.Songs, *s)
+		}
+	}
+	return page, nil
+}
+
+func firstLength(a, b int64) int64 {
+	if a > 0 {
+		return a
+	}
+	return b
+}
+
+// indexSong returns a copy of one indexed song.
+func (n *Node) indexSong(id string) *IndexSong {
+	m := n.mbIndex()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.data.Songs[id]; s != nil {
+		c := *s
+		return &c
+	}
+	return nil
+}
+
+func (n *Node) noteSongSaved(id, video, local string) {
+	m := n.mbIndex()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.data.Songs[id]; s != nil {
+		s.Video, s.Local, s.Used = video, local, n.now().UTC()
+		_ = n.saveIndexLocked(m)
+	}
+}
+
+func fmtMS(ms int64) string {
+	s := ms / 1000
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
+}
+
+// IndexHomeView is what Home shows from the music index: artists and albums you opened or
+// played from most recently.
+type IndexHomeView struct {
+	Artists []IndexArtist `json:"artists"`
+	Albums  []IndexAlbum  `json:"albums"`
+}
+
+func (n *Node) IndexHome() *IndexHomeView {
+	m := n.mbIndex()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v := &IndexHomeView{Artists: []IndexArtist{}, Albums: []IndexAlbum{}}
+	// Artists of saved songs count as used.
+	used := map[string]time.Time{}
+	for _, s := range m.data.Songs {
+		if s.Local != "" && s.Used.After(used[s.ArtistID]) {
+			used[s.ArtistID] = s.Used
+		}
+	}
+	var artists []IndexArtist
+	for _, a := range m.data.Artists {
+		t := a.Used
+		if used[a.ID].After(t) {
+			t = used[a.ID]
+		}
+		if !t.IsZero() {
+			c := *a
+			c.Used = t
+			artists = append(artists, c)
+		}
+	}
+	sort.Slice(artists, func(i, j int) bool { return artists[i].Used.After(artists[j].Used) })
+	if len(artists) > 16 {
+		artists = artists[:16]
+	}
+	v.Artists = append(v.Artists, artists...)
+	var albums []IndexAlbum
+	for _, a := range m.data.Albums {
+		if !a.Used.IsZero() {
+			albums = append(albums, *a)
+		}
+	}
+	sort.Slice(albums, func(i, j int) bool { return albums[i].Used.After(albums[j].Used) })
+	if len(albums) > 16 {
+		albums = albums[:16]
+	}
+	v.Albums = append(v.Albums, albums...)
+	return v
+}

@@ -306,6 +306,106 @@
       "effect": "read"
     },
     {
+      "name": "ares.index_search",
+      "description": "Search the music index (MusicBrainz artists, albums and songs; metadata only) with typo tolerance. live also asks MusicBrainz and keeps the answers on this host.",
+      "input": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "live": {
+            "type": "boolean"
+          },
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.index_home",
+      "description": "Artists and albums from the music index you opened or played from most recently.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.index_artist",
+      "description": "An artist page from the music index: details, albums, EPs and singles, and known songs.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.index_album",
+      "description": "An album page from the music index with its track list.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.index_radio",
+      "description": "Indexed songs to play after one (same artist, then library artists), skipping excluded song IDs. Never fetches audio.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.index_play",
+      "description": "Play an index song: find the matching recording with yt-dlp (title, artist and length must agree), save it privately with the index labels, and return the library track. Saved songs play without fetching again.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
       "name": "ares.songs",
       "description": "Send one explicit Songs query from your host to YouTube Music.",
       "input": {

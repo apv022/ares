@@ -49,6 +49,7 @@ type Options struct {
 type Node struct {
 	songs   songSession
 	bundled string
+	mb      mbState
 	dir     string
 	sol     sol.API
 	logf    func(string, ...any)

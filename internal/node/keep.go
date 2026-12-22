@@ -69,6 +69,8 @@ type LocalTrack struct {
 	Added       time.Time     `json:"added"`
 	// Artwork is cover art found in or beside the file, kept as a square JPEG.
 	Artwork *record.Media `json:"artwork,omitempty"`
+	// Recording is the music index song (MusicBrainz recording ID) this file was saved for.
+	Recording string `json:"recording,omitempty"`
 	// Liked is the same private mark saved tracks carry.
 	Liked   bool      `json:"liked,omitempty"`
 	LikedAt time.Time `json:"liked_at,omitempty"`

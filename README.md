@@ -71,7 +71,14 @@ The Studio, settings and public-page shots predate the new player layout.
 Retake them with `go run ./cmd/aresdemo -rich -addr 127.0.0.1:8090 -token devtoken` and
 `ARES_CHROMIUM=/path/to/chromium go run ./cmd/aresshots -token devtoken -scenes scripts/screens/after.json`.
 
-## What it does
+## Search and play with yt-dlp
+
+Search covers a music index of artists, albums and songs built from [MusicBrainz](https://musicbrainz.org), whose core data is public domain (CC0). Ares asks MusicBrainz only when you search or open a page, at most once a second, and keeps the answers on your host, so search and artist pages keep working offline. The index holds metadata only: no cover art and no audio.
+
+Tapping a song asks yt-dlp (bundled in the Linux x86-64 build) to search YouTube for that recording. Ares keeps a result only when its title, channel and length agree with the index, so live versions, covers and long mixes are skipped. The song is saved privately in your library under Artist/Album with the index's labels and the video's cover art, and it plays from there afterwards without fetching again. Autoplay continues with other indexed songs by the same artist, then by artists in your library.
+
+Peer catalogs, torrents and following artists by hand still work; they sit under Library and "More ways to find music".
+
 
 - **Studio (creator mode):** upload audio (Ogg/Opus, MP3, FLAC, WAV, M4A, checked by content rather than file name), set title, credits and rights per track, add artwork, keep tracks as drafts or mark them published, then publish. Publishing signs one catalog record and serves it, with only the published tracks' media, on a separate read-only listener. Drafts never leave the private side.
 - **Share links:** `http://<onion>/` (the artist page) and `http://<onion>/t/<track>` (one track). Both are plain HTML with a native audio player. Open a published onion link in Tor Browser. No JavaScript, login or pairing with the artist is needed. The private Android listener separately requires a reachable host on your Sol network.

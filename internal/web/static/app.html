@@ -71,7 +71,7 @@
     <div id="home-shelves"></div>
     <div class="home-empty empty" id="home-empty" hidden>
       <h3>Find something to play</h3>
-      <p>Search music, or open a link an artist shared. Nothing here needs an account.</p>
+      <p>Search for any artist, album or song. Ares finds it with yt-dlp and saves it to your library.</p>
       <button class="primary" type="button" data-go="search">Search music</button>
     </div>
     <button id="start-hosting" class="tinted host-cta" type="button">Host your own music</button>
@@ -86,18 +86,22 @@
     <div id="search-suggest" class="search-suggest" hidden></div>
     <div class="chips" id="search-filter" role="group" aria-label="Show">
       <button type="button" data-filter="all" aria-pressed="true">All</button>
-      <button type="button" data-filter="tracks" aria-pressed="false">Tracks</button>
-      <button type="button" data-filter="artists" aria-pressed="false">Artists</button>
+      <button type="button" data-filter="songs" aria-pressed="false">Songs</button>
       <button type="button" data-filter="albums" aria-pressed="false">Albums</button>
+      <button type="button" data-filter="artists" aria-pressed="false">Artists</button>
     </div>
     <p class="hint" id="discover-hint"></p>
-    <button class="tinted" type="button" id="songs-search">Search YouTube Music</button>
-    <div id="results" class="results"></div>
-    <section id="songs-results" aria-live="polite" hidden></section>
-    <form id="open-form" class="openlink">
-      <input id="link" placeholder="Paste an Ares link or artist key" autocomplete="off" aria-label="Ares link">
-      <button class="tinted">Open</button>
-    </form>
+    <div id="results" class="results" aria-live="polite"></div>
+    <details class="extras" id="search-extras">
+      <summary>More ways to find music</summary>
+      <p class="hint">Songs above come from the music index and play through yt-dlp. These search outside it.</p>
+      <button class="plain" type="button" id="songs-search">Search YouTube Music directly</button>
+      <section id="songs-results" aria-live="polite" hidden></section>
+      <form id="open-form" class="openlink">
+        <input id="link" placeholder="Paste an Ares link or artist key" autocomplete="off" aria-label="Ares link">
+        <button class="tinted">Open</button>
+      </form>
+    </details>
   </section>
 
   <section id="artist" class="view" hidden aria-live="polite"></section>
