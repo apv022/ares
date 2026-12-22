@@ -91,8 +91,8 @@ jobs:
           "$BT/apksigner" verify build/ares-test.apk
           adb install build/ares-test.apk
           sha256sum build/ares-test.apk | tee build/acceptance/sha256.txt
-          python3 -u android/paired.py "$(cat "$RUNNER_TEMP/paired-path")" 2>&1 | tee build/acceptance/device.log
           python3 -u android/phone_check.py 2>&1 | tee build/acceptance/phone.log
+          python3 -u android/paired.py "$(cat "$RUNNER_TEMP/paired-path")" 2>&1 | tee build/acceptance/device.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

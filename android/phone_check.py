@@ -69,6 +69,8 @@ def main():
     wait("Ares page on this phone", find_label("Home|Search|Library"), 60)
     (out / "phone-mode.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     print("PASS phone-only mode", flush=True)
+    shell("am", "force-stop", "io.solarae.ares")
+    shell("pm", "clear", "io.solarae.ares")
 
 
 if __name__ == "__main__":

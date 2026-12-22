@@ -119,6 +119,12 @@ def control(label, tap=True):
         # Never record other apps or the Sol approval dialog.
         if "io.solarae.ares/.MainActivity" in shell("dumpsys", "activity", "top"):
             capture("failed-control")
+            try:
+                tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/window.xml"))
+                seen = [(n.get("text") or n.get("content-desc") or "").strip() + " " + n.get("bounds", "") for n in tree.iter("node")]
+                print("On screen:", [s for s in seen if s.strip() and not s.startswith(" ")][:80], flush=True)
+            except Exception as e:
+                print("no dump", e, flush=True)
         raise
     print(label, bounds, flush=True)
     if tap:
