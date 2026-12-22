@@ -1559,7 +1559,7 @@
       }
       if (albums.length) box.append(shelf('Albums', albums.map(a => albumTile(a))));
     } else if (searchFilter === 'songs') {
-      if (!songs.length) box.append(el('p', 'empty-note', 'No songs match.'));
+      if (!songs.length) box.append(el('p', 'empty-note', r.loading ? 'Searching…' : (ix.songs_error || r.ytError) ? 'The song lookup didn’t work this time. ' + [ix.songs_error, r.ytError ? 'YouTube Music: ' + r.ytError : ''].filter(Boolean).join(' ') : 'No songs match.'));
       songs.forEach((e, i) => box.append(songRow(e, songs, i)));
     } else if (searchFilter === 'artists') {
       if (!artists.length && !peerArtists.length) box.append(el('p', 'empty-note', 'No artists match.'));

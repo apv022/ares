@@ -195,7 +195,7 @@ func (n *Node) mbGet(ctx context.Context, path string, q url.Values, out any) er
 		m.last = time.Now()
 		m.gate.Unlock()
 		rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		body, err = policy.GetUA(rctx, policy.Client(15*time.Second), u, 4<<20, "Ares/1 ( https://github.com/apv022/ares )")
+		body, err = policy.GetUA(rctx, policy.Client(15*time.Second), u, 24<<20, "Ares/1 ( https://github.com/apv022/ares )")
 		cancel()
 		var se *netx.StatusError
 		if err == nil || ctx.Err() != nil || errors.As(err, &se) && se.Code != 503 && se.Code != 502 && se.Code != 504 {
@@ -386,6 +386,8 @@ type IndexResults struct {
 	Albums  []IndexAlbum  `json:"albums"`
 	Live    bool          `json:"live"`
 	Error   string        `json:"error,omitempty"`
+	// SongsError says the song lookup failed even when artists came back.
+	SongsError string `json:"songs_error,omitempty"`
 }
 
 // SearchIndex matches the query against the saved index, and with live set also asks
@@ -441,7 +443,10 @@ func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResu
 			Artists []mbArtist `json:"artists"`
 		}
 		errA := n.mbGet(ctx, "/ws/2/artist", url.Values{"query": {mbArtistQuery(q)}, "limit": {"8"}}, &arts)
-		errR := n.mbGet(ctx, "/ws/2/recording", url.Values{"query": {q}, "limit": {"40"}, "dismax": {"true"}}, &recs)
+		errR := n.mbGet(ctx, "/ws/2/recording", url.Values{"query": {q}, "limit": {"25"}, "dismax": {"true"}}, &recs)
+		if errR != nil {
+			res.SongsError = errR.Error()
+		}
 		if errA != nil && errR != nil {
 			res.Error = errR.Error()
 		} else {
