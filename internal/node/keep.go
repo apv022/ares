@@ -80,6 +80,9 @@ type LocalTrack struct {
 	// another upload of the same song. The app treats them as this song for its heart,
 	// the playing mark and duplicates, so a like follows the song.
 	Aliases []string `json:"aliases,omitempty"`
+	// Mod is the file's modification time when its hash was taken, so a file changed in
+	// place (retagged, replaced) is hashed again.
+	Mod int64 `json:"mod,omitempty"`
 }
 
 // addAlias remembers that source plays as the saved file id.

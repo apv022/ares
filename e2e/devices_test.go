@@ -582,6 +582,16 @@ func runOffloadChecks(t *testing.T, laptop, anchor *solDevice, songs map[string]
 		t.Fatalf("the edited Harbor Bell didn't stay on the Laptop: %v (job %+v)", err, j)
 	}
 	t.Logf("song edited during an offload: the edited file stays; job: done %d kept %d %+v", j.Done, j.Kept, j.Items)
+	// Ares takes the edited file as the song now, like and all, on both devices.
+	for _, d := range []*solDevice{laptop, anchor} {
+		waitLong(t, "the edited Harbor Bell in "+d.who+"'s Ares", 3*time.Minute, func() bool {
+			d.synced()
+			code, got := d.play(edited, nil)
+			return code == 200 && sum(got) == sum(edited) && d.library()["Harbor Bell"].Liked
+		})
+	}
+	songs["Harbor Bell"] = edited
+	t.Log("the edited Harbor Bell plays as itself on both devices and keeps its like")
 
 	// --- Stopped partway: the Anchor loses power in the middle of big transfers ---
 	// The Anchor is off while the songs are added, so it has to fetch them during the offload.
@@ -656,7 +666,7 @@ func runOffloadChecks(t *testing.T, laptop, anchor *solDevice, songs map[string]
 	waitLong(t, "the library on the old-Sol device", 3*time.Minute, func() bool {
 		old.synced()
 		lib := old.library()
-		return lib["Low Tide"].Title != "" && lib["Static 4"].Title != ""
+		return lib["Low Tide"].Title != "" && lib["Static 4"].Title != "" && lib["Harbor Bell"].Liked
 	})
 	var oldTargets struct {
 		Available bool
@@ -669,7 +679,7 @@ func runOffloadChecks(t *testing.T, laptop, anchor *solDevice, songs map[string]
 	if _, err := old.try("offload", map[string]any{"ids": []string{}}); err == nil || !strings.Contains(err.Error(), "newer Sol") {
 		t.Fatalf("offload on an old Sol: %v", err)
 	}
-	t.Log("Ares on an older Sol: offload says it needs a newer Sol; library still syncs there")
+	t.Log("Ares on an older Sol: offload says it needs a newer Sol; library and likes still sync there")
 	laptop.decode("offload_targets", map[string]any{}, &targets)
 	var oldT target
 	for _, d := range targets.Devices {

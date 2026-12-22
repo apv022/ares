@@ -369,6 +369,79 @@ func (n *Node) sharePlaylist(p Playlist, deleted bool) {
 	n.share(syncEvent{Op: op, Playlist: sp, T: p.Updated})
 }
 
+// rehashChanged takes the hash again of saved files changed in place since they were indexed
+// (a new size or modification time), so the song plays, syncs and offloads as what is on
+// disk now. It keeps the song's place, like and ID; a like follows it to the new content.
+func (n *Node) rehashChanged(root string) {
+	lf := n.folder()
+	lf.mu.Lock()
+	type stale struct {
+		i         int
+		path, old string
+	}
+	var todo []stale
+	marked := false
+	for i := range lf.local {
+		lt := &lf.local[i]
+		info, err := os.Stat(filepath.Join(root, lt.Path))
+		if err != nil || !info.Mode().IsRegular() {
+			continue // offloaded, or not here yet
+		}
+		mod := info.ModTime().UnixNano()
+		switch {
+		case info.Size() != lt.Size || lt.Mod != 0 && mod != lt.Mod:
+			todo = append(todo, stale{i, filepath.Join(root, lt.Path), lt.Hash})
+		case lt.Mod == 0:
+			lt.Mod, marked = mod, true
+		}
+	}
+	lf.mu.Unlock()
+	var likes []string
+	for _, st := range todo {
+		info, err := os.Stat(st.path)
+		if err != nil {
+			continue
+		}
+		hash, size, err := hashFile(st.path)
+		if err != nil {
+			continue
+		}
+		head := make([]byte, 64)
+		f, err := os.Open(st.path)
+		if err != nil {
+			continue
+		}
+		nr, _ := io.ReadFull(f, head)
+		f.Close()
+		typ, err := media.SniffAudio(head[:nr])
+		if err != nil {
+			continue
+		}
+		quality, _ := inspectFile(st.path, typ, size)
+		lf.mu.Lock()
+		if st.i < len(lf.local) && lf.local[st.i].Hash == st.old {
+			lt := &lf.local[st.i]
+			lt.Hash, lt.Size, lt.Type, lt.Mod = hash, size, typ, info.ModTime().UnixNano()
+			if quality.Duration > 0 {
+				lt.Quality, lt.DurationMS = quality, quality.Duration
+			}
+			if lt.Liked && hash != st.old {
+				likes = append(likes, hash)
+			}
+			marked = true
+		}
+		lf.mu.Unlock()
+	}
+	if marked {
+		lf.mu.Lock()
+		_ = store.SaveJSON(n.path("local.json"), lf.local)
+		lf.mu.Unlock()
+	}
+	for _, h := range likes {
+		n.share(syncEvent{Op: "like", Hash: h, Liked: true, T: n.now().UTC()})
+	}
+}
+
 // AdoptLibraryFolder indexes audio files in the library folder that this device has not
 // seen yet, where they are: files another device saved and Sol Drive copied here, or files
 // someone dropped in by hand. Nothing is moved, copied or deleted.
@@ -386,6 +459,7 @@ func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
 		hashes[lt.Hash] = true
 	}
 	lf.mu.Unlock()
+	n.rehashChanged(root)
 	var files []string
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

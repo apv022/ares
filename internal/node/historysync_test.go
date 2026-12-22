@@ -2,6 +2,8 @@ package node
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -406,4 +408,49 @@ func TestWhereYourMusicLivesInBrowser(t *testing.T) {
 			_ = d.Screenshot(ctx, filepath.Join(dir, "settings-desktop.png"))
 		}
 	}
+}
+
+// A saved file changed in place (retagged or replaced in another app, or on another device)
+// is the song now: it gets its new hash, keeps its ID and like, and the like reaches the
+// other devices for the new content.
+func TestChangedFileKeepsItsPlace(t *testing.T) {
+	s := newSol3(t)
+	ctx := context.Background()
+	tide := s.upload(s.laptop, "low-tide.flac", "Low Tide.flac")
+	if _, err := s.laptop.Like(s.laptop.ArtistID(), tide.ID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	s.everywhere()
+	path := filepath.Join(s.laptop.LibraryDir(), tide.Path)
+	if _, err := s.laptop.SyncLibrary(ctx); err != nil { // notes the file's time
+		t.Fatal(err)
+	}
+	other, err := os.ReadFile("../../fixtures/audio/vbr.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(2 * time.Second)
+	if err := os.WriteFile(path, other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(path, later, later)
+	if _, err := s.laptop.SyncLibrary(ctx); err != nil {
+		t.Fatal(err)
+	}
+	l := s.laptop.localByID(tide.ID)
+	if l == nil || l.Hash == tide.Hash || l.Hash != sha256Hex(other) || !l.Liked || l.Type != "audio/mpeg" {
+		t.Fatalf("after the change: %+v", l)
+	}
+	if len(s.laptop.Locals()) != 1 {
+		t.Fatalf("the changed file was added again: %d songs", len(s.laptop.Locals()))
+	}
+	s.everywhere()
+	if a := s.anchor.localByHash(l.Hash); a == nil || !a.Liked {
+		t.Fatalf("the Anchor's copy of the changed song: %+v", a)
+	}
+}
+
+func sha256Hex(b []byte) string {
+	h := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(h[:])
 }
