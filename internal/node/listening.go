@@ -283,7 +283,10 @@ func (n *Node) resolveLocked(artist, track, draft string) TrackView {
 	}
 	if draft != "" {
 		if lt := n.localByHash(draft); lt != nil && lt.ID == track {
+			// A saved song keeps its cover and its heart wherever it is listed (Listen again,
+			// history, the player after a restart), already listed plays included.
 			v.Title, v.Name, v.DurationMS, v.Available = lt.Title, lt.Artist, lt.DurationMS, true
+			v.Artwork, v.Liked = lt.Artwork, lt.Liked
 		}
 		return v // otherwise a private import whose source is gone
 	}

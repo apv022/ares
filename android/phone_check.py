@@ -205,6 +205,10 @@ def song_end_to_end():
     downloads = log.read_text().count("media") if log.exists() else 0
     if downloads == 0:
         raise RuntimeError("the song played without being downloaded from the fixture")
+    # The download finishes and the song is saved while it plays: wait for the Library to
+    # list it before stopping the app.
+    tap("Library")
+    wait("saved in the Library", find_label("Play Fixture Song by .*"), 60)
     print("PASS downloaded, saved and played one song", flush=True)
     shell("am", "force-stop", "io.solarae.ares")
     shell("am", "start", "-n", "io.solarae.ares/.MainActivity")

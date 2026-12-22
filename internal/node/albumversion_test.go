@@ -103,3 +103,33 @@ func TestLocalSongKeepsVersionsApart(t *testing.T) {
 		t.Fatal("same length should match")
 	}
 }
+
+// Listen again (history) shows a saved song's cover and heart, for plays already recorded.
+func TestHistoryShowsSavedSongCover(t *testing.T) {
+	n := openTestNode(t)
+	lib := t.TempDir()
+	if _, err := n.SetLocalPaths(&lib, nil); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	tide, _ := os.ReadFile("../../fixtures/audio/low-tide.flac")
+	if err := os.WriteFile(filepath.Join(dir, "Low Tide.flac"), tide, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeTestJPEG(t, filepath.Join(dir, "cover.jpg"), 300, 300)
+	r, err := n.ImportFolder(context.Background(), dir, "youtube:abcdefghijk")
+	if err != nil || len(r.Imported) != 1 || r.Imported[0].Artwork == nil {
+		t.Fatal(r, err)
+	}
+	lt := r.Imported[0]
+	if _, err := n.AddHistory(QueueRef{Artist: n.ArtistID(), Track: lt.ID, Draft: lt.Hash}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.Like(n.ArtistID(), lt.ID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	tracks := n.History(10)["tracks"].([]TrackView)
+	if len(tracks) != 1 || tracks[0].Artwork == nil || tracks[0].Artwork.Hash != lt.Artwork.Hash || !tracks[0].Liked {
+		t.Fatalf("history: %+v", tracks)
+	}
+}
