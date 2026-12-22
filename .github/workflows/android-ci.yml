@@ -22,9 +22,6 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: android/setup-ci-sdk.sh 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
-      - run: scripts/stage-audio-helper.sh
-      - run: ARES_REQUIRE_PAYLOAD=1 make check
-      - run: scripts/test-install.sh
       - run: android/build.sh 0.1.0 build/ares-unsigned.apk
       - run: |
           BT="$ANDROID_HOME/build-tools/35.0.0"
@@ -96,3 +93,16 @@ jobs:
           path: |
             build/acceptance/
             build/ares-test.apk
+
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: scripts/stage-audio-helper.sh
+      - run: ARES_REQUIRE_PAYLOAD=1 make check
+      - run: scripts/test-install.sh

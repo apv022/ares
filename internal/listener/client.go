@@ -11,12 +11,19 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/apv022/sol/sdk/go/sol"
 )
 
 const Path = "/listener/v1"
+
+// AllowedPath is checked independently at both ends. Reject operator
+// uploads before streaming a body to a host which will close the stream.
+func AllowedPath(p string) bool {
+	return !(strings.HasPrefix(p, "/api/") && p != "/api/state" && !strings.HasPrefix(p, "/api/action/") && !strings.HasPrefix(p, "/api/play/") && !strings.HasPrefix(p, "/api/owned/") && !strings.HasPrefix(p, "/api/art/"))
+}
 
 // Connect verifies the selected device speaks the listener protocol before
 // issuing a private, per-launch WebView URL. Never reuse another host's cookies.
@@ -69,6 +76,10 @@ func Connect(ctx context.Context, api sol.API, host string) (string, func(), err
 		ck, err := r.Cookie("ares_listener")
 		if err != nil || !match(ck.Value) {
 			http.Error(w, "Forbidden", 403)
+			return
+		}
+		if !AllowedPath(r.URL.Path) {
+			http.Error(w, "Listener only", http.StatusForbidden)
 			return
 		}
 		proxy.ServeHTTP(w, r)

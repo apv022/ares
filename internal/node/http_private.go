@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apv022/ares/internal/listener"
 	"github.com/apv022/ares/internal/record"
 	"github.com/apv022/ares/internal/web"
 	"github.com/apv022/sol/sdk/go/sol"
@@ -297,7 +298,7 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 		if opt.Listener {
 			h.Set("X-Ares-Listener", "1")
 			p := r.URL.Path
-			if strings.HasPrefix(p, "/api/") && p != "/api/state" && !strings.HasPrefix(p, "/api/action/") && !strings.HasPrefix(p, "/api/play/") && !strings.HasPrefix(p, "/api/owned/") && !strings.HasPrefix(p, "/api/art/") {
+			if !listener.AllowedPath(p) {
 				http.Error(w, "Listener only", 403)
 				return
 			}
