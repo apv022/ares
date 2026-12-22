@@ -43,6 +43,24 @@ func TestRealServices(t *testing.T) {
 			t.Logf("YTM album %+v: %d songs, first %+v", page.Album, len(page.Songs), page.Songs[0])
 		}
 	}
+	// Album pages can list a song's music video; Ares swaps in the album's audio track.
+	// Bad Vibes Forever's title track is listed at 2:31 while its video runs 2:42.
+	if albums, err := n.YTMSearchAlbums(ctx, "bad vibes forever xxxtentacion"); err != nil || len(albums) == 0 {
+		t.Errorf("YTM albums for Bad Vibes Forever: %d, %v", len(albums), err)
+	} else if page, err := n.YTMAlbum(ctx, albums[0].ID); err != nil {
+		t.Errorf("YTM album Bad Vibes Forever: %v", err)
+	} else {
+		videos := 0
+		for i, s := range page.Songs {
+			if s.VideoType != "ATV" {
+				videos++
+			}
+			if i < 6 || s.VideoType != "ATV" {
+				t.Logf("album track %d: %s %s %q %d ms", i+1, s.ID, s.VideoType, s.Title, s.DurationMS)
+			}
+		}
+		t.Logf("album %q: %d tracks, %d still not audio tracks after the swap", page.Album.Title, len(page.Songs), videos)
+	}
 	if artists, err := n.YTMSearchArtists(ctx, "xxx"); err != nil || len(artists) == 0 {
 		t.Errorf("YTM artists: %d, %v", len(artists), err)
 	} else {

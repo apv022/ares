@@ -413,7 +413,7 @@ func (n *Node) YTMAlbum(ctx context.Context, id string) (*YTAlbumPage, error) {
 	// album versions: use those, matched by title and length, not by position alone.
 	if list := findString(m, "OLAK5uy_"); list != "" && anyVideo(page.Songs) {
 		if audio, err := n.ytmPlaylistSongs(ctx, list); err == nil {
-			albumVersions(page.Songs, audio)
+			n.logf("ares: album %s: %d of %d tracks swapped from a video to the album's audio track", id, albumVersions(page.Songs, audio), len(page.Songs))
 		} else {
 			n.logf("ares: album %s audio playlist: %v", id, err)
 		}
@@ -434,7 +434,7 @@ func anyVideo(songs []YTSong) bool {
 // song from the album's audio playlist: same title (notes in brackets aside), a length
 // within 3 seconds of what the album page lists when the playlist has it, preferring the
 // same position. A video with no audio version stays, keeping the album page's length.
-func albumVersions(songs, audio []YTSong) {
+func albumVersions(songs, audio []YTSong) (swapped int) {
 	used := map[int]bool{}
 	for i := range songs {
 		s := &songs[i]
@@ -455,12 +455,14 @@ func albumVersions(songs, audio []YTSong) {
 		}
 		if best >= 0 {
 			used[best] = true
+			swapped++
 			s.ID, s.VideoType = audio[best].ID, "ATV"
 			if s.DurationMS == 0 {
 				s.DurationMS = audio[best].DurationMS
 			}
 		}
 	}
+	return swapped
 }
 
 func absMS(v int64) int64 {
