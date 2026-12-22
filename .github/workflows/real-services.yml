@@ -11,7 +11,7 @@ permissions:
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,3 +35,22 @@ jobs:
         env:
           ARES_REAL_SERVICES: '1'
         run: ARES_YTDLP="$RUNNER_TEMP/ytdlp" go test ./internal/node -run TestRealServices -count=1 -v -timeout 10m
+      - name: Screenshots at phone size with the live services
+        if: always()
+        env:
+          ARES_REAL_SERVICES: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/shots"
+          ARES_YTDLP="$RUNNER_TEMP/ytdlp" ARES_CHROMIUM="$(command -v google-chrome || command -v chromium)" ARES_SHOTS="$RUNNER_TEMP/shots" \
+            go test ./internal/node -run TestRealScreens -count=1 -v -timeout 10m || true
+          # The shots show album art, so they leave the runner only encrypted, as text in this
+          # log: a fresh key for the archive, wrapped with the maintainer's public key.
+          cd "$RUNNER_TEMP"
+          tar -czf shots.tgz shots
+          openssl rand -out k.bin 32
+          openssl pkeyutl -encrypt -pubin -inkey "$GITHUB_WORKSPACE/scripts/ci/shots.pub" -pkeyopt rsa_padding_mode:oaep -in k.bin -out k.enc
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:k.bin -in shots.tgz -out shots.enc
+          rm -f k.bin shots.tgz
+          echo "SHOTS-KEY $(base64 -w0 k.enc)"
+          base64 -w 4000 shots.enc | sed 's/^/SHOTS-DATA /'
