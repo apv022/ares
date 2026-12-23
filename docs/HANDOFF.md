@@ -49,7 +49,10 @@ co-author or credit line.
 - Work happens on branch `ci/desktop-qjs`. **Every push to `master` publishes a public release**
   (`.github/workflows/android-release.yml`), so push master only when a release is intended.
   Pushes to `ci/**` run the Android APK checks (`android-ci.yml`) without releasing.
-- The published release is v0.1.39, which has none of the sync work below.
+- The published release is v0.1.40 (Dec 23, master 039bed0), with everything below. It has no
+  `sol-channel.bin` yet (no channel key secret), so Sol's update list doesn't offer it; install
+  by hand. The "Real services" workflow fails on every push (live services from CI); it was
+  failing before this work too.
 - Sol SDK: `github.com/apv022/sol` v0.3.29 (commit 4973a27), Sol's release with offloading.
 
 ## Done on the branch, and how it was tested
