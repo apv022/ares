@@ -13,7 +13,9 @@ trap 'rm -rf "$work"' EXIT
 cp -r "$soldir/." "$work/sol"
 if [[ -n $pin ]]; then
   [[ $pin =~ ^[a-z2-7]{52}$ ]]
-  sed -i "s|^var publisher = map\[string\]string{|var publisher = map[string]string{\n\t\"ares\": \"$pin\",|" "$work/sol/internal/daemon/latest.go"
+  f="$work/sol/internal/daemon/latest.go"
+  # A Sol that already trusts the real Ares key: put the throwaway key in its place.
+  awk -v pin="$pin" '/^var publisher = map/{inmap=1} inmap && /^\t"ares":/{next} {print} inmap && /^var publisher = map/{printf "\t\"ares\": \"%s\",\n", pin} inmap && /^}/{inmap=0}' "$f" > "$f.new" && mv "$f.new" "$f"
 fi
 # Only the publisher map counts: Sol also names Ares in other maps (its Android package).
 awk '/^var publisher = map/,/^}/' "$work/sol/internal/daemon/latest.go" | grep -q '"ares":' || { echo "This Sol doesn't trust an Ares publisher yet."; exit 1; }
