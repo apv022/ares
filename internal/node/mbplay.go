@@ -219,11 +219,12 @@ func (n *Node) downloadVideo(ctx context.Context, vid string, s *IndexSong) (str
 	if s != nil {
 		relabel(dir, s)
 	}
+	lyrics := n.tagDownloaded(ctx, dir, "youtube:"+vid)
 	if err := n.waitSongs(ctx); err != nil {
 		return "", err
 	}
 	defer n.songs.Unlock()
-	return n.importDownloaded(ctx, dir, "youtube:"+vid)
+	return n.importDownloaded(ctx, dir, "youtube:"+vid, lyrics)
 }
 
 // relabel writes the index song's labels over the downloader's .info.json files in dir.

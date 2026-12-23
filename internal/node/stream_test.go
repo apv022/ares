@@ -278,7 +278,7 @@ func TestYouTubeStyleImportWithoutHardLinks(t *testing.T) {
 		fillLabels(dir, "Fixture Song", "Fixture Artist")
 		return dir
 	}
-	first, err := n.importDownloaded(context.Background(), put(), "youtube:fixtureAAAA")
+	first, err := n.importDownloaded(context.Background(), put(), "youtube:fixtureAAAA", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestYouTubeStyleImportWithoutHardLinks(t *testing.T) {
 	if len(l) != 1 || l[0].Title != "Fixture Song" || l[0].Artist != "Fixture Artist" || l[0].Type != "audio/mp4" || l[0].Size != int64(len(song)) {
 		t.Fatalf("%+v", l)
 	}
-	again, err := n.importDownloaded(context.Background(), put(), "youtube:fixtureBBBB")
+	again, err := n.importDownloaded(context.Background(), put(), "youtube:fixtureBBBB", "")
 	if err != nil || again != first {
 		t.Fatal(again, first, err)
 	}

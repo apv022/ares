@@ -320,7 +320,7 @@ func (n *Node) Start(ctx context.Context) {
 		}()
 	}
 	n.wg.Add(1)
-	go func() { defer n.wg.Done(); n.RepairCovers(ctx); n.FillLyrics(ctx) }()
+	go func() { defer n.wg.Done(); n.RepairCovers(ctx); n.FillLyrics(ctx); n.RetagFiles(ctx) }()
 	n.StartLibrarySync(ctx)
 }
 

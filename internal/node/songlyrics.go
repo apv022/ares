@@ -111,10 +111,17 @@ func (n *Node) fetchLyrics(ctx context.Context, lt LocalTrack) string {
 		_ = os.WriteFile(n.noLyricsMark(lt.ID), nil, 0o600)
 		return ""
 	}
-	if err := store.WriteFileAtomic(p, []byte(text+"\n"), 0o644); err != nil {
-		n.logf("ares: saving lyrics for %s: %v", lt.Title, err)
-	}
+	n.keepLyrics(lt, text)
 	return text
+}
+
+// keepLyrics writes a saved song's lyrics beside it.
+func (n *Node) keepLyrics(lt LocalTrack, text string) {
+	if p := n.lyricsPath(lt); p != "" && strings.TrimSpace(text) != "" {
+		if err := store.WriteFileAtomic(p, []byte(strings.TrimSpace(text)+"\n"), 0o644); err != nil {
+			n.logf("ares: saving lyrics for %s: %v", lt.Title, err)
+		}
+	}
 }
 
 // lyricsLater gets the lyrics of a song just saved, in the background.

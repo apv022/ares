@@ -2592,6 +2592,12 @@
     for (const b of [play, shuf, queue]) b.disabled = !entries.length;
     return [play, shuf, queue];
   }
+  // Who an album in the library is by: a compilation's album artist ("Various Artists"), else
+  // the song's artist. Saved files group by that and the album name; songs from two publishers
+  // with the same display name and album label stay separate.
+  function albumBy(it) { return it.album_artist || it.name || ''; }
+  function albumKey(it) { return JSON.stringify([it.local_file ? '' : it.artist, albumBy(it).toLowerCase(), (it.album || '').toLowerCase()]); }
+
   function renderLibrary() {
     const box = $('library-list'), pl = $('library-playlists'), note = $('library-note');
     box.replaceChildren(); pl.replaceChildren(); note.textContent = '';
@@ -2600,7 +2606,7 @@
       for (const [id, label, items] of [
         ['liked','Liked tracks', savedTracks.filter(it => it.liked)],
         ['artists','Artists',followCache],
-        ['playlists','Playlists',savedPlaylists],['albums','Albums',Array.from(new Map(savedTracks.filter(it => it.album).map(it => [it.artist+'\0'+it.album,it])).values())],['downloads','On this host',savedTracks.filter(it => it.local_file || it.verified_on_host || it.own_source)]]) {
+        ['playlists','Playlists',savedPlaylists],['albums','Albums',Array.from(new Map(savedTracks.filter(it => it.album).map(it => [albumKey(it),it])).values())],['downloads','On this host',savedTracks.filter(it => it.local_file || it.verified_on_host || it.own_source)]]) {
         const b = el('button','collection'); b.dataset.shortcut = id;
         const text = el('span','txt'); text.append(el('strong',null,label),el('small',null,items.length + ' ' + (['artists','albums','playlists'].includes(id) ? id : 'tracks').replace(/s$/,items.length===1?'':'s')));
         b.append(text);
@@ -2649,12 +2655,11 @@
     }
     if (libTab === 'albums') {
       note.textContent = 'Albums are private labels you set on saved tracks. They don’t change the artist’s catalog.';
-      const list = filtered(savedTracks).sort((a, b) => (a.name || '').localeCompare(b.name || '') || (a.album || '').localeCompare(b.album || '') ||
+      const list = filtered(savedTracks).sort((a, b) => albumBy(a).localeCompare(albumBy(b)) || (a.album || '').localeCompare(b.album || '') ||
         (a.track_number || 1000) - (b.track_number || 1000) || a.track.localeCompare(b.track));
       const groups = new Map();
       for (const it of list) {
-        // Keep two publishers with the same display name and album label separate.
-        const k = JSON.stringify([it.artist, it.album || '']);
+        const k = albumKey(it);
         if (!groups.has(k)) groups.set(k, []);
         groups.get(k).push(it);
       }
@@ -2664,7 +2669,7 @@
         const g = el('section', 'library-group');
         const head = el('div', 'album-head');
         head.append(artBox(first.track_record ? artURL(first.artist, first.track_record.artwork) : '', 'md'));
-        const t = el('div', 'txt'); t.append(el('h2', null, first.album || 'Unfiled'), el('div', 't2', first.name + ' · ' + items.length + (items.length === 1 ? ' track' : ' tracks')));
+        const t = el('div', 'txt'); t.append(el('h2', null, first.album || 'Unfiled'), el('div', 't2', albumBy(first) + ' · ' + items.length + (items.length === 1 ? ' track' : ' tracks')));
         head.append(t);
         const entries = items.map(playableEntry).filter(Boolean);
         if (first.album) { const acts = el('div', 'row-actions'); acts.append(...collectionButtons('album', entries, first.album)); t.append(acts); }

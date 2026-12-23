@@ -62,13 +62,16 @@ type LocalTrack struct {
 	Artist      string        `json:"artist"`
 	Album       string        `json:"album,omitempty"`
 	TrackNumber int           `json:"track_number,omitempty"`
-	Path        string        `json:"path"`
-	Hash        string        `json:"hash"`
-	Type        string        `json:"type"`
-	Size        int64         `json:"size"`
-	DurationMS  int64         `json:"duration_ms,omitempty"`
-	Source      string        `json:"source,omitempty"`
-	Added       time.Time     `json:"added"`
+	// AlbumArtist files a compilation together ("Various Artists"); Year is its release year.
+	AlbumArtist string    `json:"album_artist,omitempty"`
+	Year        int       `json:"year,omitempty"`
+	Path        string    `json:"path"`
+	Hash        string    `json:"hash"`
+	Type        string    `json:"type"`
+	Size        int64     `json:"size"`
+	DurationMS  int64     `json:"duration_ms,omitempty"`
+	Source      string    `json:"source,omitempty"`
+	Added       time.Time `json:"added"`
 	// Artwork is cover art found in or beside the file, kept as a square JPEG.
 	Artwork *record.Media `json:"artwork,omitempty"`
 	// Recording is the music index song (MusicBrainz recording ID) this file was saved for.
@@ -638,41 +641,20 @@ func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportRes
 			skip("already in the library")
 			continue
 		}
-		title, artist, album, number := guessLabels(dir, p, typ)
-		if info, ok := readSidecarInfo(p); ok {
-			t, a, al, num := info.labels()
-			title = firstNonEmpty(t, title)
-			artist = firstNonEmpty(a, artist)
-			album = firstNonEmpty(al, album)
-			if num > 0 {
-				number = num
-			}
-		}
-		if typ == "audio/flac" || typ == "audio/ogg" || typ == "audio/mpeg" {
-			if fh, err := os.Open(p); err == nil {
-				if tags, err := media.ReadTags(typ, fh); err == nil {
-					title = firstNonEmpty(tags.Title, title)
-					artist = firstNonEmpty(tags.Artist, artist)
-					album = firstNonEmpty(tags.Album, album)
-					if tags.TrackNumber > 0 {
-						number = tags.TrackNumber
-					}
-				}
-				fh.Close()
-			}
-		}
+		lb := readFileLabels(dir, p, typ)
+		title, artist, album, number := lb.title, lb.artist, lb.album, lb.number
 		quality, err := inspectFile(p, typ, size)
 		if err != nil {
 			skip("unsupported audio or video container")
 			continue
 		}
 		cover := n.storeCover(ctx, findCover(p, typ))
-		placed, err := placeFile(root, libraryPath(artist, album, number, title, typ), p, true)
+		placed, err := placeFile(root, libraryPath(lb.folderArtist(), album, number, title, typ), p, true)
 		if err != nil {
 			skip(err.Error())
 			continue
 		}
-		lt := LocalTrack{Artwork: cover, ID: record.NewTrackID(), Title: title, Artist: artist, Album: album, TrackNumber: number,
+		lt := LocalTrack{Artwork: cover, ID: record.NewTrackID(), Title: title, Artist: artist, Album: album, TrackNumber: number, AlbumArtist: lb.albumArtist, Year: lb.year,
 			Path: placed, Hash: hash, Type: typ, Size: size, Quality: quality, DurationMS: quality.Duration, Source: source, Added: n.now().UTC()}
 		lf := n.folder()
 		lf.mu.Lock()

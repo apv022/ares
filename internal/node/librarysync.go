@@ -574,32 +574,15 @@ func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
 			}
 			source = src
 		}
-		title, artist, album, number := guessLabels(root, p, typ)
-		if info, ok := readSidecarInfo(p); ok {
-			t, a, al, num := info.labels()
-			title, artist, album = firstNonEmpty(t, title), firstNonEmpty(a, artist), firstNonEmpty(al, album)
-			if num > 0 {
-				number = num
-			}
-		}
-		if typ == "audio/flac" || typ == "audio/ogg" || typ == "audio/mpeg" {
-			if fh, err := os.Open(p); err == nil {
-				if tags, err := media.ReadTags(typ, fh); err == nil {
-					title, artist, album = firstNonEmpty(tags.Title, title), firstNonEmpty(tags.Artist, artist), firstNonEmpty(tags.Album, album)
-					if tags.TrackNumber > 0 {
-						number = tags.TrackNumber
-					}
-				}
-				fh.Close()
-			}
-		}
+		lb := readFileLabels(root, p, typ)
+		title, artist, album, number := lb.title, lb.artist, lb.album, lb.number
 		quality, err := inspectFile(p, typ, size)
 		if err != nil {
 			continue
 		}
 		rel, _ := filepath.Rel(root, p)
 		lt := LocalTrack{Artwork: n.storeCover(ctx, findCover(p, typ)), ID: record.NewTrackID(), Title: title, Artist: artist,
-			Album: album, TrackNumber: number, Path: rel, Hash: hash, Type: typ, Size: size, Quality: quality,
+			Album: album, TrackNumber: number, AlbumArtist: lb.albumArtist, Year: lb.year, Path: rel, Hash: hash, Type: typ, Size: size, Quality: quality,
 			DurationMS: quality.Duration, Source: source, Added: n.now().UTC()}
 		lf.mu.Lock()
 		if len(lf.local) < 20000 {

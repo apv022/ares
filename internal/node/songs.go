@@ -311,11 +311,12 @@ func (n *Node) downloadSong(ctx context.Context, id string, ahead func() bool, w
 	if offered.cover != "" {
 		n.useAlbumCover(ctx, dir, offered.cover)
 	}
+	lyrics := n.tagDownloaded(ctx, dir, source) // labels, cover and lyrics inside the file (filetags.go)
 	if err := n.waitSongs(ctx); err != nil {
 		return nil, err
 	}
 	locked = true
-	track, err := n.importDownloaded(ctx, dir, source)
+	track, err := n.importDownloaded(ctx, dir, source, lyrics)
 	if err != nil {
 		return nil, err
 	}
@@ -431,7 +432,7 @@ func refusedLink(err error) bool {
 // importDownloaded imports the one song yt-dlp saved in dir and returns its track. Audio
 // the library already holds plays as that song. Any other reason it was not imported is
 // logged and said plainly.
-func (n *Node) importDownloaded(ctx context.Context, dir, source string) (string, error) {
+func (n *Node) importDownloaded(ctx context.Context, dir, source, lyrics string) (string, error) {
 	r, err := n.ImportFolder(ctx, dir, source)
 	if err == nil && len(r.Imported) > 0 {
 		n.shareSources() // before Sol Drive carries the file, so no device lists it twice
@@ -441,7 +442,11 @@ func (n *Node) importDownloaded(ctx context.Context, dir, source string) (string
 		return "", sol.Errorf("source_failed", "The song downloaded but couldn’t be saved: "+clip(err.Error(), 160))
 	}
 	if len(r.Imported) == 1 {
-		n.lyricsLater(r.Imported[0].ID) // kept beside the song (songlyrics.go)
+		if lt := n.localByID(r.Imported[0].ID); lyrics != "" && lt != nil {
+			n.keepLyrics(*lt, lyrics) // beside the song too (songlyrics.go)
+		} else {
+			n.lyricsLater(r.Imported[0].ID)
+		}
 		return r.Imported[0].ID, nil
 	}
 	if len(r.Imported) == 0 && len(r.Existing) == 1 {
@@ -531,12 +536,12 @@ func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]so
 // accents, punctuation and notes in brackets such as "(Official Video)".
 // A length, when given, must be within 4 seconds of the saved copy's.
 func (n *Node) localSong(title, artist string, durationMS int64) (string, bool) {
-	t, a := searchKey(cleanVideoTitle(title, artist)), searchKey(strings.TrimSuffix(artist, " - Topic"))
+	t, a := songTitleKey(cleanVideoTitle(title, artist)), leadArtistKey(artist)
 	if t == "" || a == "" {
 		return "", false
 	}
 	for _, l := range n.Locals() {
-		if searchKey(l.Title) == t && searchKey(l.Artist) == a {
+		if songTitleKey(l.Title) == t && leadArtistKey(l.Artist) == a {
 			if durationMS > 0 && l.DurationMS > 0 && absMS(durationMS-l.DurationMS) > 4000 {
 				continue
 			}
@@ -546,6 +551,31 @@ func (n *Node) localSong(title, artist string, durationMS int64) (string, bool) 
 		}
 	}
 	return "", false
+}
+
+// featuring is a featured-artist credit outside brackets: "Song feat. Someone".
+var featuring = regexp.MustCompile(`(?i)\s+(feat\.?|ft\.?|featuring)\s+.*$`)
+
+// songTitleKey compares song titles: no case, accents, punctuation, notes in brackets such
+// as "(Official Video)" or "(feat. Someone)", or a featured artist after the title.
+func songTitleKey(title string) string {
+	if k := searchKey(featuring.ReplaceAllString(title, "")); k != "" {
+		return k
+	}
+	return searchKey(title)
+}
+
+// leadArtistKey compares artists by the first one credited: "A, B", "A & B", "A feat. B"
+// and "A - Topic" are all A's songs.
+func leadArtistKey(artist string) string {
+	a := strings.TrimSuffix(strings.TrimSpace(artist), " - Topic")
+	a = featuring.ReplaceAllString(a, "")
+	for _, sep := range []string{", ", " & ", " x ", " X ", " + ", " / ", "; "} {
+		if lead, _, ok := strings.Cut(a, sep); ok && strings.TrimSpace(lead) != "" {
+			a = lead
+		}
+	}
+	return searchKey(a)
 }
 
 // cleanVideoTitle drops a leading "Artist - " that music videos put in their titles.

@@ -473,7 +473,7 @@ func TestSameSongSavedTwiceShowsOnce(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "x", "Harbor Drift"+filepath.Ext(fixture)), b, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := n.importDownloaded(ctx, dir, "youtube:dQw4w9WgXcQ"); err != nil {
+		if _, err := n.importDownloaded(ctx, dir, "youtube:dQw4w9WgXcQ", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

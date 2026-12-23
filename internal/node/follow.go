@@ -652,6 +652,9 @@ type LibraryView struct {
 	// IndexArtist and IndexAlbum are the music index pages for a saved file, when known.
 	IndexArtist string `json:"artist_id,omitempty"`
 	IndexAlbum  string `json:"album_id,omitempty"`
+	// AlbumArtist and Year are a saved file's (LocalTrack).
+	AlbumArtist string `json:"album_artist,omitempty"`
+	Year        int    `json:"year,omitempty"`
 	// Artwork is the catalog's artwork, for tracks without their own.
 	Artwork *record.Media `json:"artwork,omitempty"`
 }
@@ -688,7 +691,7 @@ func (n *Node) Library() []LibraryView {
 		lt := locals[i]
 		lv := LibraryView{LibraryItem: LibraryItem{Artist: n.key.ID(), Track: lt.ID, Title: lt.Title, Name: lt.Artist, Added: lt.Added,
 			Album: lt.Album, TrackNumber: lt.TrackNumber, LocalImport: true, Liked: lt.Liked, LikedAt: lt.LikedAt}, Quality: lt.Quality, LocalFile: true, Source: lt.Source, Aliases: lt.Aliases, KeptPath: lt.Path, Recording: lt.Recording,
-			IndexArtist: indexed[lt.ID][0], IndexAlbum: indexed[lt.ID][1]}
+			IndexArtist: indexed[lt.ID][0], IndexAlbum: indexed[lt.ID][1], AlbumArtist: lt.AlbumArtist, Year: lt.Year}
 		info, err := os.Lstat(filepath.Join(root, lt.Path))
 		here := err == nil && info.Size() == lt.Size
 		// Not on this device, but in Sol Drive: it plays from my other devices.

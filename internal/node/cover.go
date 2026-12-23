@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/apv022/ares/internal/media"
@@ -27,6 +28,35 @@ type sidecarInfo struct {
 	Channel     string   `json:"channel"`
 	Album       string   `json:"album"`
 	TrackNumber int      `json:"track_number"`
+	ReleaseYear int      `json:"release_year"`
+	ReleaseDate string   `json:"release_date"`
+	// AlbumArtist is a compilation's "Various Artists", or the album's lead artist.
+	AlbumArtist  string   `json:"album_artist"`
+	AlbumArtists []string `json:"album_artists"`
+}
+
+// albumArtist is who the album is filed under, when the downloader says.
+func (s sidecarInfo) albumArtist() string {
+	if s.AlbumArtist != "" {
+		return clip(s.AlbumArtist, 120)
+	}
+	if len(s.AlbumArtists) > 0 {
+		return clip(s.AlbumArtists[0], 120)
+	}
+	return ""
+}
+
+// year is the release year, when the downloader says.
+func (s sidecarInfo) year() int {
+	switch {
+	case s.ReleaseYear > 1000 && s.ReleaseYear < 3000:
+		return s.ReleaseYear
+	case len(s.ReleaseDate) >= 4:
+		if y, err := strconv.Atoi(s.ReleaseDate[:4]); err == nil && y > 1000 && y < 3000 {
+			return y
+		}
+	}
+	return 0
 }
 
 // sidecarStem is the path without its audio extension; yt-dlp names .info.json and thumbnail
