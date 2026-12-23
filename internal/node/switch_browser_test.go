@@ -338,3 +338,82 @@ func TestToastAboveDialogs(t *testing.T) {
 		t.Fatalf("the full player covers the toast: pixel %d %d %d at %v", r>>8, g>>8, bl>>8, box)
 	}
 }
+
+// The full player's Radio button (APV, Dec 23: "the radio button doesn't play radio"): a song
+// playing from Liked tracks with repeat one on and nothing up next gets a radio mix up next,
+// repeat turns off and Next works. Before, Radio asked only Ares catalogs, found nothing and
+// said so in a toast the full player hid.
+func TestRadioButton(t *testing.T) {
+	exe := browsertest.Executable()
+	if exe == "" {
+		t.Skip("set ARES_CHROMIUM")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	n := switchFixture(t, 0, 0)
+	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Listener: true, Token: "test"}))
+	defer srv.Close()
+	b, err := browsertest.Launch(ctx, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	p, err := b.NewPage(ctx, 1280, 800, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.Go(ctx, srv.URL+"/login?token=test"); err != nil {
+		t.Fatal(err)
+	}
+	state := func() string {
+		var s string
+		_ = p.Eval(ctx, `JSON.stringify({from:document.querySelector('#np-from').textContent, repeat:document.querySelector('#np-repeat').dataset.mode,
+			next:document.querySelector('#np-next').disabled, queue:[...document.querySelectorAll('#np-panel .qrow .t1')].map(x=>x.textContent),
+			toast:document.querySelector('#toast').textContent, lib:[...document.querySelectorAll('#library-list .trow')].length})`, &s)
+		return s
+	}
+	wait := func(what, q string) {
+		t.Helper()
+		if err := p.WaitFor(ctx, q, 25*time.Second); err != nil {
+			t.Fatalf("%s: %v\n%s\n%v", what, err, state(), p.Errors)
+		}
+	}
+	run := func(js string) { _ = p.Eval(ctx, js, nil) }
+	wait("page", `document.querySelector('[data-tab=search]')`)
+	run(`[...document.querySelectorAll('[data-tab=search]')].find(b=>b.offsetParent).click();document.querySelector('#q').value='Switch';document.querySelector('#search-form').requestSubmit()`)
+	wait("results", `document.querySelector('#results .trow.result .trow-main')`)
+	run(`document.querySelector('#results .trow.result .trow-main').click()`)
+	wait("playing", `!document.querySelector('#audio').paused`)
+	run(`document.getElementById('p-expand').click()`)
+	wait("full player", `document.querySelector('dialog[open] #np-like')`)
+	wait("saved", `document.querySelector('#audio').getAttribute('src')?.includes('/api/')`)
+	time.Sleep(2 * time.Second)
+	run(`document.getElementById('np-like').click()`)
+	wait("liked", `document.getElementById('np-like').getAttribute('aria-pressed')==='true'`)
+	run(`document.querySelector('dialog[open]').close()`)
+	// Play it from Liked tracks: nothing up next.
+	run(`[...document.querySelectorAll('[data-tab=library]')].find(b=>b.offsetParent).click()`)
+	wait("liked shelf", `document.querySelector('.collection[data-shortcut=liked]')`)
+	run(`document.querySelector('.collection[data-shortcut=liked]').click()`)
+	wait("liked list", `document.querySelector('#library-list .row-actions button')`)
+	run(`document.querySelector('#library-list .row-actions button').click()`)
+	wait("from liked", `document.querySelector('#np-from').textContent.includes('Liked')||document.querySelector('#now-sub')`)
+	run(`document.getElementById('p-expand').click()`)
+	wait("full player again", `document.querySelector('dialog[open] #np-radio')`)
+	run(`document.getElementById('np-queue').click()`)
+	for i := 0; i < 3 && !strings.Contains(state(), `"repeat":"one"`); i++ {
+		run(`document.getElementById('np-repeat').click()`)
+		time.Sleep(200 * time.Millisecond)
+	}
+	before := state()
+	if !strings.Contains(before, `"repeat":"one"`) {
+		t.Fatalf("repeat one not set: %s", before)
+	}
+	run(`document.getElementById('np-radio').click()`)
+	wait("radio mix up next", `document.querySelectorAll('#np-panel .qrow').length >= 2`)
+	after := state()
+	t.Logf("before Radio: %s\nafter Radio: %s", before, after)
+	if !strings.Contains(after, `"repeat":"off"`) || strings.Contains(after, `"next":true`) || !strings.Contains(after, "Radio") {
+		t.Fatalf("after Radio: %s", after)
+	}
+}
