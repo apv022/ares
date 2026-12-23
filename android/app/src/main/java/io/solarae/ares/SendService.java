@@ -91,6 +91,7 @@ public final class SendService extends Service {
             return START_NOT_STICKY;
         }
         running = true;
+        android.util.Log.i("Ares", "send to Sol Drive started");
         wake.acquire(6 * 60 * 60 * 1000L);
         final java.io.File lib = new java.io.File(getFilesDir(), "Music");
         new Thread(() -> {
@@ -100,6 +101,7 @@ public final class SendService extends Service {
                 tell(done, total, false, false);
             });
             boolean failed = sent < 0;
+            android.util.Log.i("Ares", "send to Sol Drive " + (failed ? "stopped" : "finished: " + sent + " songs"));
             int left = failed ? DriveSync.left(getApplicationContext(), lib) : 0;
             if (!failed) getSharedPreferences("sol", MODE_PRIVATE).edit().putBoolean(PENDING, false).apply();
             running = false;

@@ -43,6 +43,7 @@ final class DriveSync {
                 return sent;
             } catch (IOException | RuntimeException e) {
                 // Sol's provider says why with IllegalStateException too (Sol not running).
+                android.util.Log.w("Ares", "send to Sol Drive stopped: " + e);
                 return -1;
             }
         }
@@ -72,6 +73,7 @@ final class DriveSync {
         private final ContentResolver r;
         private final Uri tree, music;
         private final java.util.Map<String, Uri> dirs = new java.util.HashMap<>();
+        private final java.util.Map<String, Uri> created = new java.util.HashMap<>();
 
         SafDrive(ContentResolver r, Uri tree, Uri music) { this.r = r; this.tree = tree; this.music = music; dirs.put("", music); }
 
@@ -115,12 +117,16 @@ final class DriveSync {
         @Override public OutputStream create(String d, String name) throws IOException {
             Uri made = DocumentsContract.createDocument(r, dir(d, true), mime(name), name);
             if (made == null) throw new IOException("cannot create " + name);
+            // Sol may give the new file another name (one it still lists as taken, such as a
+            // partial file just deleted), so the rename goes by this document, not by name.
+            created.put(d + "/" + name, made);
             OutputStream out = r.openOutputStream(made, "wt");
             if (out == null) throw new IOException("cannot write " + name);
             return out;
         }
         @Override public void rename(String d, String from, String to) throws IOException {
-            Uri u = DocumentsContract.renameDocument(r, file(d, from), to);
+            Uri made = created.remove(d + "/" + from);
+            Uri u = DocumentsContract.renameDocument(r, made != null ? made : file(d, from), to);
             if (u == null) throw new IOException("cannot rename " + from);
         }
         @Override public void delete(String d, String name) throws IOException {

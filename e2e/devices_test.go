@@ -1149,7 +1149,7 @@ func TestUpgradeFromOldAres(t *testing.T) {
 			d.decode("library", map[string]any{}, &items)
 			count := map[string]int{}
 			for _, it := range items {
-				if it.Available || it.Title != "Desk Song" {
+				if it.Title != "Desk Song" { // the Desk still lists its own old song; nobody else does
 					count[it.Title]++
 				}
 			}
@@ -1166,7 +1166,11 @@ func TestUpgradeFromOldAres(t *testing.T) {
 			for _, p := range pls {
 				names[p.Name] = true
 			}
-			last = fmt.Sprintf("songs %v, history %v, playlists %v", count, heard, names)
+			now := fmt.Sprintf("songs %v, history %v, playlists %v, liked CG %v", count, heard, names, lib["Common Ground"].Liked)
+			if now != last {
+				t.Logf("%s now: %s", d.who, now)
+			}
+			last = now
 			if len(count) != len(want) {
 				return false
 			}

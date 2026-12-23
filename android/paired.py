@@ -534,7 +534,12 @@ def move(drive):
         files = remote()
         whole_names(files)
         return len([k for k in files if not k.startswith(".")]) == count and not any(k.startswith(".") for k in files) and files
-    wait("every song in Sol Drive after reopening", all_sent, 300)
+    try:
+        wait("every song in Sol Drive after reopening", all_sent, 300)
+    except RuntimeError:
+        print("Sol Drive has:", sorted(remote().items())[-8:], flush=True)
+        print(adb("logcat", "-d", "-s", "Ares:*")[-3000:], flush=True)
+        raise
     sums = shell("run-as", "app.sol", "sh", "-c", "cd " + where + " && sha256sum *")
     got = {line.split("  ", 1)[1]: line.split("  ", 1)[0] for line in sums.splitlines()}
     if got != songs:
