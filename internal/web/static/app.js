@@ -1796,7 +1796,14 @@
         b.addEventListener('click', guard(async () => { box.hidden = true; $('q').blur(); playNow(idxEntry(s), 'Search'); }));
         box.append(b);
       }
-      if (songs.length) box.hidden = false;
+      // Anything the index lacks is one tap away: this asks MusicBrainz and YouTube.
+      box.querySelector('.sugg.online')?.remove();
+      const more = el('button', 'sugg online'); more.type = 'button';
+      more.append(svg('i-search', 16), el('span', null, 'Search online for “' + $('q').value.trim() + '”'), el('span', 'kind', 'YouTube'));
+      more.addEventListener('mousedown', (e) => e.preventDefault());
+      more.addEventListener('click', () => runSearch($('q').value.trim()));
+      box.append(more);
+      box.hidden = false;
     }, 120);
   }
 

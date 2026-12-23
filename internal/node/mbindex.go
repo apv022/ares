@@ -96,6 +96,10 @@ type mbState struct {
 	// folder): read only, never trimmed or written back, so typing finds songs that aren't in
 	// the library without asking anyone. data wins where both know an ID.
 	seed mbIndexFile
+	// seedSongs and seedPrefix let a search look only at seed songs that share the first
+	// letters of every query word, so typing stays fast with a big seed.
+	seedSongs  []*IndexSong
+	seedPrefix map[string][]int32
 	base string // tests point this at a fake server
 	gate sync.Mutex
 	last time.Time
@@ -116,6 +120,7 @@ func (n *Node) mbIndex() *mbState {
 			m.data.Songs = map[string]*IndexSong{}
 		}
 		m.seed = loadSeed(n.path("music-seed.json.gz"))
+		m.indexSeedLocked()
 		m.loaded = true
 	}
 	m.mu.Unlock()
@@ -483,7 +488,7 @@ func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResu
 	}
 	var songs []scored[IndexSong]
 	seen := map[string]int{} // title+artist -> index in songs, to drop duplicate recordings
-	for _, s := range m.allSongsLocked() {
+	for _, s := range m.searchSongsLocked(q) {
 		title := fuzzyContains(q, s.Title)
 		both := fuzzyContains(q, s.Title, s.Artist)
 		album := fuzzyContains(q, s.Album, s.Artist)
@@ -546,26 +551,113 @@ func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResu
 // loadSeed reads the prebuilt index, if this device has one. A missing or broken file is no
 // seed: search falls back to what this device has seen.
 func loadSeed(path string) mbIndexFile {
-	var out mbIndexFile
 	f, err := os.Open(path)
-	if err == nil {
-		defer f.Close()
-		if zr, err := gzip.NewReader(f); err == nil {
-			_ = json.NewDecoder(io.LimitReader(zr, 512<<20)).Decode(&out)
+	if err != nil {
+		return mbIndexFile{}
+	}
+	defer f.Close()
+	return loadSeedReader(f)
+}
+
+func loadSeedReader(r io.Reader) mbIndexFile {
+	var out mbIndexFile
+	if zr, err := gzip.NewReader(r); err == nil {
+		_ = json.NewDecoder(io.LimitReader(zr, 512<<20)).Decode(&out)
+	}
+	return out
+}
+
+// seedPrefixLen is how many letters of a word the seed's index keys on.
+const seedPrefixLen = 3
+
+func wordPrefix(w string) string {
+	if r := []rune(w); len(r) > seedPrefixLen {
+		return string(r[:seedPrefixLen])
+	}
+	return w
+}
+
+// indexSeedLocked lists the seed's songs by the first letters of each word of their title,
+// artist and album.
+func (m *mbState) indexSeedLocked() {
+	m.seedSongs = make([]*IndexSong, 0, len(m.seed.Songs))
+	m.seedPrefix = map[string][]int32{}
+	for id, s := range m.seed.Songs {
+		s.ID = id
+		i := int32(len(m.seedSongs))
+		m.seedSongs = append(m.seedSongs, s)
+		seen := map[string]bool{}
+		for _, text := range []string{s.Title, s.Artist, s.Album} {
+			for _, w := range searchWords(text) {
+				p := wordPrefix(w)
+				if !seen[p] {
+					seen[p] = true
+					m.seedPrefix[p] = append(m.seedPrefix[p], i)
+				}
+			}
+		}
+	}
+}
+
+// seedCandidatesLocked is the seed songs with a word starting like each word of q (a
+// short last word, still being typed, matches any longer word it starts).
+func (m *mbState) seedCandidatesLocked(q string) []*IndexSong {
+	words := searchWords(q)
+	if len(words) == 0 || len(m.seedSongs) == 0 {
+		return nil
+	}
+	var have map[int32]bool
+	for _, w := range words {
+		p := wordPrefix(w)
+		set := map[int32]bool{}
+		if len([]rune(p)) == seedPrefixLen {
+			for _, i := range m.seedPrefix[p] {
+				set[i] = true
+			}
+		} else {
+			for k, ids := range m.seedPrefix {
+				if strings.HasPrefix(k, p) {
+					for _, i := range ids {
+						set[i] = true
+					}
+				}
+			}
+		}
+		if have == nil {
+			have = set
+			continue
+		}
+		next := map[int32]bool{}
+		for i := range set {
+			if have[i] {
+				next[i] = true
+			}
+		}
+		if len(next) == 0 {
+			break // a word that matches nothing (or a typo early in it): keep what the rest found
+		}
+		have = next
+	}
+	out := make([]*IndexSong, 0, len(have))
+	for i := range have {
+		out = append(out, m.seedSongs[i])
+		if len(out) >= 5000 {
+			break
 		}
 	}
 	return out
 }
 
-// allSongsLocked is every song this device can search: what it has seen and the seed.
-func (m *mbState) allSongsLocked() []*IndexSong {
-	out := make([]*IndexSong, 0, len(m.data.Songs)+len(m.seed.Songs))
+// searchSongsLocked is the songs a search for q looks at: what this device has seen, and
+// the seed songs that could match.
+func (m *mbState) searchSongsLocked(q string) []*IndexSong {
+	cands := m.seedCandidatesLocked(q)
+	out := make([]*IndexSong, 0, len(m.data.Songs)+len(cands))
 	for _, s := range m.data.Songs {
 		out = append(out, s)
 	}
-	for id, s := range m.seed.Songs {
-		if m.data.Songs[id] == nil {
-			s.ID = id
+	for _, s := range cands {
+		if m.data.Songs[s.ID] == nil {
 			out = append(out, s)
 		}
 	}

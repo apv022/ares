@@ -318,6 +318,7 @@ func (n *Node) Start(ctx context.Context) {
 		}()
 	}
 	n.StartLibrarySync(ctx)
+	n.StartSeedFetch(ctx)
 }
 
 // libraryInSolDrive reports whether the library folder is inside Sol Drive, where every
