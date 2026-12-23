@@ -1,11 +1,14 @@
 package node
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -89,9 +92,13 @@ type mbState struct {
 	mu     sync.Mutex
 	loaded bool
 	data   mbIndexFile
-	base   string // tests point this at a fake server
-	gate   sync.Mutex
-	last   time.Time
+	// seed is the prebuilt index searched on this device (music-seed.json.gz in the data
+	// folder): read only, never trimmed or written back, so typing finds songs that aren't in
+	// the library without asking anyone. data wins where both know an ID.
+	seed mbIndexFile
+	base string // tests point this at a fake server
+	gate sync.Mutex
+	last time.Time
 }
 
 func (n *Node) mbIndex() *mbState {
@@ -108,6 +115,7 @@ func (n *Node) mbIndex() *mbState {
 		if m.data.Songs == nil {
 			m.data.Songs = map[string]*IndexSong{}
 		}
+		m.seed = loadSeed(n.path("music-seed.json.gz"))
 		m.loaded = true
 	}
 	m.mu.Unlock()
@@ -475,7 +483,7 @@ func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResu
 	}
 	var songs []scored[IndexSong]
 	seen := map[string]int{} // title+artist -> index in songs, to drop duplicate recordings
-	for _, s := range m.data.Songs {
+	for _, s := range m.allSongsLocked() {
 		title := fuzzyContains(q, s.Title)
 		both := fuzzyContains(q, s.Title, s.Artist)
 		album := fuzzyContains(q, s.Album, s.Artist)
@@ -503,7 +511,7 @@ func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResu
 		res.Songs = append(res.Songs, songs[i].v)
 	}
 	var artists []scored[IndexArtist]
-	for _, a := range m.data.Artists {
+	for _, a := range m.allArtistsLocked() {
 		// "radiohead karma police" still shows Radiohead: every word of the name is in the query.
 		if s := max(fuzzyContains(q, a.Name), fuzzyContains(a.Name, q)); s > 0 {
 			artists = append(artists, scored[IndexArtist]{*a, s*1000 + m.artistWeightLocked(a.ID)})
@@ -514,7 +522,7 @@ func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResu
 		res.Artists = append(res.Artists, artists[i].v)
 	}
 	var albums []scored[IndexAlbum]
-	for _, a := range m.data.Albums {
+	for _, a := range m.allAlbumsLocked() {
 		if s := max(fuzzyContains(q, a.Title)*2, fuzzyContains(q, a.Title, a.Artist), fuzzyContains(q, a.Artist)); s > 0 {
 			w := 0
 			if a.Type == "Album" {
@@ -533,6 +541,63 @@ func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResu
 		res.Albums = append(res.Albums, albums[i].v)
 	}
 	return res, nil
+}
+
+// loadSeed reads the prebuilt index, if this device has one. A missing or broken file is no
+// seed: search falls back to what this device has seen.
+func loadSeed(path string) mbIndexFile {
+	var out mbIndexFile
+	f, err := os.Open(path)
+	if err == nil {
+		defer f.Close()
+		if zr, err := gzip.NewReader(f); err == nil {
+			_ = json.NewDecoder(io.LimitReader(zr, 512<<20)).Decode(&out)
+		}
+	}
+	return out
+}
+
+// allSongsLocked is every song this device can search: what it has seen and the seed.
+func (m *mbState) allSongsLocked() []*IndexSong {
+	out := make([]*IndexSong, 0, len(m.data.Songs)+len(m.seed.Songs))
+	for _, s := range m.data.Songs {
+		out = append(out, s)
+	}
+	for id, s := range m.seed.Songs {
+		if m.data.Songs[id] == nil {
+			s.ID = id
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (m *mbState) allArtistsLocked() []*IndexArtist {
+	out := make([]*IndexArtist, 0, len(m.data.Artists)+len(m.seed.Artists))
+	for _, a := range m.data.Artists {
+		out = append(out, a)
+	}
+	for id, a := range m.seed.Artists {
+		if m.data.Artists[id] == nil {
+			a.ID = id
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func (m *mbState) allAlbumsLocked() []*IndexAlbum {
+	out := make([]*IndexAlbum, 0, len(m.data.Albums)+len(m.seed.Albums))
+	for _, a := range m.data.Albums {
+		out = append(out, a)
+	}
+	for id, a := range m.seed.Albums {
+		if m.data.Albums[id] == nil {
+			a.ID = id
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // artistWeightLocked ranks better-known artists first: how many of their songs the index holds.
@@ -797,6 +862,25 @@ func (n *Node) indexSong(id string) *IndexSong {
 		c := *s
 		return &c
 	}
+	if s := m.seed.Songs[id]; s != nil {
+		c := *s
+		c.ID = id
+		return &c
+	}
+	return nil
+}
+
+// songLocked is a song to change: a seed song becomes one of this device's own first.
+func (m *mbState) songLocked(id string) *IndexSong {
+	if s := m.data.Songs[id]; s != nil {
+		return s
+	}
+	if s := m.seed.Songs[id]; s != nil {
+		c := *s
+		c.ID = id
+		m.data.Songs[id] = &c
+		return &c
+	}
 	return nil
 }
 
@@ -804,7 +888,7 @@ func (n *Node) noteSongSaved(id, video, local string) {
 	m := n.mbIndex()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if s := m.data.Songs[id]; s != nil {
+	if s := m.songLocked(id); s != nil {
 		s.Video, s.Local, s.Used, s.Miss = video, local, n.now().UTC(), ""
 		_ = n.saveIndexLocked(m)
 	}
@@ -814,7 +898,7 @@ func (n *Node) noteSongMiss(id, why string) {
 	m := n.mbIndex()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if s := m.data.Songs[id]; s != nil {
+	if s := m.songLocked(id); s != nil {
 		s.Miss = clip(why, 200)
 		_ = n.saveIndexLocked(m)
 	}

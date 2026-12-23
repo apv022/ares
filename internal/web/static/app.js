@@ -1775,6 +1775,31 @@
     try { localStorage.setItem(searchesKey, JSON.stringify(list)); } catch (_) {}
   }
   function runSearch(q) { $('q').value = q; $('search-suggest').hidden = true; $('search-form').requestSubmit(); }
+  // Songs from the music index on this device, while typing: no request leaves the device
+  // (live:false), so typing never asks MusicBrainz or YouTube. A tap plays the song; pressing
+  // search still asks the services for anything the index doesn't have. Answers to older
+  // keystrokes are dropped.
+  let suggestSeq = 0, suggestTimer = 0;
+  function suggestFromIndex(q) {
+    clearTimeout(suggestTimer);
+    const seq = ++suggestSeq;
+    suggestTimer = setTimeout(async () => {
+      let r; try { r = await act('ares.index_search', { query: q, live: false }); } catch (_) { return; }
+      if (seq !== suggestSeq || $('q').value.trim().toLocaleLowerCase() !== q) return;
+      const box = $('search-suggest');
+      box.querySelectorAll('.sugg.song').forEach(x => x.remove());
+      const songs = (r.songs || []).slice(0, 5);
+      for (const s of songs) {
+        const b = el('button', 'sugg song'); b.type = 'button';
+        b.append(svg('i-play', 16), el('span', null, s.title + ' · ' + s.artist), el('span', 'kind', 'Song'));
+        b.addEventListener('mousedown', (e) => e.preventDefault());
+        b.addEventListener('click', guard(async () => { box.hidden = true; $('q').blur(); playNow(idxEntry(s), 'Search'); }));
+        box.append(b);
+      }
+      if (songs.length) box.hidden = false;
+    }, 120);
+  }
+
   function renderSuggest() {
     const box = $('search-suggest');
     const q = $('q').value.trim().toLocaleLowerCase();
@@ -1799,6 +1824,7 @@
     for (const r of recentSearches()) add(r, 'Recent');
     for (const f of followCache || []) if (f.catalog) add(f.catalog.name, 'Artist');
     for (const it of savedTracks || []) { add(it.name, 'Artist'); add(it.title, 'Track'); add(it.album, 'Album'); }
+    suggestFromIndex(q);
     if (!out.length) { box.hidden = true; return; }
     for (const [text, kind] of out) {
       const b = el('button', 'sugg'); b.type = 'button';

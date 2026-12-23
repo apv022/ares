@@ -26,7 +26,21 @@ co-author or credit line.
   peer sources later. This comes right after the one-library release, ahead of the list below.
   Today: suggestions while typing (`renderSuggest` in `app.js`) come only from the library and
   past searches; pressing search asks MusicBrainz and YouTube Music live (`YTSearch`).
-  Suggested design (not built yet):
+  Started on branch `search-index` (not released):
+  - Done: a prebuilt index (`music-seed.json.gz` in the Ares data folder, the same JSON shape
+    as `music-index.json`) is loaded read only and searched with what the device has seen
+    (`mbindex.go`: `loadSeed`, `allSongsLocked`; a played seed song is copied into the device's
+    own index). Suggestions while typing (`suggestFromIndex` in `app.js`) ask `ares.index_search`
+    with `live:false`, so nothing leaves the device; a tap plays the song. Tests:
+    `TestSeedSearchOffline`, `TestSeedSuggestionsInBrowser` (no request reaches the services).
+  - Next, in order: (1) a builder (`cmd/aresseed`) that makes the seed from MusicBrainz's CC0
+    JSON dumps, picking songs by popularity (check ListenBrainz's popularity data and licence),
+    and measure the file size and search time on a phone; (2) ship it as a separate release
+    asset that Ares downloads once and updates, checked against SHA256SUMS; (3) a token index
+    if a linear scan is too slow at that size; (4) the "find audio for this song" interface with
+    yt-dlp as one source; (5) remember and share which video matched which song (the `source`
+    events); (6) a clear "Search YouTube" row for what the index lacks.
+  Original design:
   - a prebuilt index file (MusicBrainz core data is CC0; check ListenBrainz popularity data and
     its licence for picking and ranking songs), shipped as a separate download and searched on
     the device while typing with no network; size it by measuring on a phone;
@@ -49,10 +63,13 @@ co-author or credit line.
 - Work happens on branch `ci/desktop-qjs`. **Every push to `master` publishes a public release**
   (`.github/workflows/android-release.yml`), so push master only when a release is intended.
   Pushes to `ci/**` run the Android APK checks (`android-ci.yml`) without releasing.
+- Search index work is on branch `search-index`, from `ci/desktop-qjs` after 0.1.40.
 - The published release is v0.1.40 (Dec 23, master 039bed0), with everything below. It has no
   `sol-channel.bin` yet (no channel key secret), so Sol's update list doesn't offer it; install
-  by hand. The "Real services" workflow fails on every push (live services from CI); it was
-  failing before this work too.
+  by hand. The "Real services" workflow fails on every push because YouTube answers GitHub's
+  runners with "Sign in to confirm you're not a bot" and MusicBrainz says it is busy
+  (shared data-center addresses). It isn't an Ares fault, but MusicBrainz's limit can reach
+  real users who search a lot, which the on-device index avoids.
 - Sol SDK: `github.com/apv022/sol` v0.3.29 (commit 4973a27), Sol's release with offloading.
 
 ## Done on the branch, and how it was tested
