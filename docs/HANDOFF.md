@@ -38,7 +38,10 @@ co-author or credit line.
   - anything missing from the index stays findable through a clear "Search YouTube" row.
   Test: a song not in the library shows while typing with the network off, nothing reaches
   Google while typing, and pressing play finds the right song.
-- After this release and the search work, in order: covers and artist pictures,
+- **Peers over Nostr (Dec 23):** Sol owns the Nostr connection, Ares decides what to publish;
+  audio goes directly between people over Sol; plan and open questions in `TASKS.md`
+  ("Peers over Nostr"). Ranked after the search index.
+- After this release, the search work and Nostr, in order: covers and artist pictures,
   roomier player spacing, live search as you type, album/playlist pre-download, smoother motion.
 
 ## Branch and release
@@ -96,9 +99,12 @@ prefetch, the old position is cleared, a song still downloading can be switched 
      playlists and history, some outside Sol Drive; update all; expect one library, nothing lost
      or doubled), and check an upgraded phone that listened through a laptop shows only
      My Anchor and This device.
-2. Playback cases above: add the missing tests, fix what fails.
-3. Phone player spacing: the play button touches the time row and the icon row while big gaps
-   sit above and below the cover (screenshot from APV, Pixel 9a). Even the gaps.
+2. Playback cases above: done in the browser test (`TestSwitchSongsMidPlayback`: tap mid-song,
+   slow start that then plays by itself, rapid taps, failed download then retry, after a restored
+   session). `android/paired.py` now switches songs mid-playback in My Anchor and fails if the new
+   song starts past 15 s. Lock screen and My Anchor beyond that: after the release.
+3. Phone player spacing: done (`app.css`, end of file; checked at 412 x 923 with
+   `ARES_SHOTS=dir go test -run TestPlayerShot ./internal/node`: even gaps, nothing touches).
 4. Then: `go test` everything, run the two-device test, push `ci/desktop-qjs`, wait for the
    Android checks, push master (release), confirm the release has the Linux bundles and APK.
 

@@ -758,3 +758,22 @@ dialog.np.moving::backdrop { background: transparent; }
 .home-notice { display: grid; gap: 10px; justify-items: start; margin: 0 0 18px; padding: 14px 16px;
   border: 1px solid var(--border, rgba(255,255,255,.12)); border-radius: 14px; background: var(--surface-1, rgba(255,255,255,.04)); }
 .home-notice p { margin: 0; line-height: 1.45; }
+
+/* Phone player: the cover sits higher and as big as the width allows, the title and its bar
+   stay together, and the rows below get even room, so the play button never touches the time
+   row or the tools (APV's Pixel 9a, Dec 23). Earlier phone rules nudged rows with transforms
+   and fixed heights; these replace them. */
+@media (max-width: 999px) {
+  .np-inner { padding-inline: 6vw; }
+  .np-main { justify-content: space-evenly; gap: 0; }
+  .np:not(.with-panel) .np-stage { flex: 0 0 auto; display: flex; justify-content: center; container-type: normal; padding-top: 0; }
+  .np.with-panel .np-stage { flex: 1 1 auto; min-height: 0; }
+  .np-art { width: min(100%, 50vh, calc(100dvh - 340px), 520px); flex: 0 0 auto; } /* short screens keep room for the controls */
+  .np:not(.with-panel) .np-meta { margin: 0 6px; }
+  .np:not(.with-panel) .np-seek { margin: -18px 6px 0; transform: none; }
+  .np:not(.with-panel) .np-controls { height: auto; margin: 0; transform: none; }
+  .np-controls .icon-btn { width: 50px; height: 50px; min-height: 50px; }
+  .np-controls .huge { width: 70px; height: 70px; min-height: 70px; }
+  .np:not(.with-panel) .np-tools { margin-top: 0; }
+  .np:not(.with-panel) .np-tool { padding-top: 0; }
+}

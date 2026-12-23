@@ -1,5 +1,39 @@
 # Ares tasks
 
+## Next, in order (Dec 23, 2026)
+
+1. Release 0.1.40: one library on every device, playback, phone player spacing (see `docs/HANDOFF.md`).
+2. Static search index searched on the device (see `docs/HANDOFF.md`, "Search").
+3. Peers over Nostr (below).
+
+## Peers over Nostr (APV, Dec 23, 2026; planned, not started)
+
+APV wants peer-based connections found through Nostr relays, with Sol Nostr-native. Split:
+
+- [ ] **Sol owns the Nostr connection:** the key, relays, publish and subscribe (in Sol's
+  TASKS.md). Ares uses it through the Sol SDK and has no relay client of its own.
+- [ ] **Ares decides what to publish and how to read it:** signed, opt-in records for songs,
+  releases and artists, feeding the same static search index and the existing signed index
+  records. Nostr is one more way to find records and peers, beside index nodes.
+- [ ] **Audio moves directly between people over Sol**, never through a relay; relays only carry
+  "here's how to reach me" and the records.
+- [ ] **Only music the artist or licence allows is offered to strangers.** Files saved through
+  yt-dlp, and a person's library, likes and history, are never announced or offered.
+- [ ] **Peer music is another source** behind the "find audio for this song" interface from the
+  search work, next to yt-dlp.
+- [ ] Idea to evaluate: a source tag on each song (YouTube, peer, yours) with a small badge, and
+  one song shown once across sources: match by MusicBrainz recording ID first, use an audio
+  fingerprint only to confirm a match.
+
+Open questions:
+- Which Nostr event kinds (an existing one, such as NIP-94 file metadata, or a new one) and how
+  Ares records map onto them; whether artist keys are Nostr keys or are linked to them.
+- Which relays by default, who runs one for Ares, and how a person picks their own.
+- How a stranger's Sol reaches a peer (Sol's own addressing over Tor) and rate limits for it.
+- Spam and fake releases on public relays: trust only records signed by the artist key the index knows?
+- Takedowns and withdrawals: how a withdrawal record spreads over relays.
+
+
 ## Live Songs follow-up
 
 - [x] Separate host-only extractor and explicit listener approval tested with a synthetic source response, private FLAC playback and seek through mobile Chromium. Exact ID, corrupted copies, unavailable service, timeout and library order covered.

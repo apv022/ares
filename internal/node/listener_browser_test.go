@@ -790,8 +790,14 @@ func TestPhoneListenerInBrowser(t *testing.T) {
 			check(`!document.querySelector('#audio').paused && document.querySelector('#audio').currentTime>0`)
 			run(`tap('#p-cover')`)
 			check(`document.querySelector('#now-playing').open && rect('#np-queue').bottom<=innerHeight+1 && (rect('#np-art').bottom<=rect('#np-pp').top || rect('#np-art').right<=rect('#np-pp').left)`)
-			if size[0] == 360 {
-				check(`Math.abs(rect('#np-art').width-300)<2 && Math.abs(rect('#np-art').top+24-173)<5 && Math.abs(rect('#np-pp').top+24+29-704)<9 && Math.abs(rect('#np-seek').top+24+12-637)<5`)
+			if size[0] < 1000 && size[1] > size[0] {
+				// Phone player (APV's screenshot, Dec 23): the cover is as wide as the player
+				// allows, nothing touches, and the room between the rows is even.
+				check(`(()=>{const h=rect('.np-head'),a=rect('#np-art'),m=rect('.np-meta'),k=rect('.np-seek'),c=rect('.np-controls'),o=rect('.np-tools');
+					const g=[a.top-h.bottom,m.top-a.bottom,c.top-k.bottom,o.top-c.bottom];
+					const roomy=innerHeight>=600, ok=m.top-a.bottom>=8 && c.top-k.bottom>=8 && o.top-c.bottom>=8 &&
+						(!roomy || a.width>=innerWidth*0.8 && Math.min(...g)>=12 && Math.max(...g)-Math.min(...g)<40);
+					if(!ok) document.title=JSON.stringify({w:a.width,iw:innerWidth,g}); return ok})()`)
 			}
 			check(`['np-lyrics','np-radio','np-speed','np-sleep','np-queue','np-pp'].every(id=>{
  const el=document.getElementById(id),r=el.getBoundingClientRect();

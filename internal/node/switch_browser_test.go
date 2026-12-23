@@ -44,15 +44,20 @@ func switchFixture(t *testing.T, delay, slow int) *Node {
 		if name == "Five" {
 			wait = slow
 		}
+		failOnce := ""
+		if name == "Four" {
+			// Song Four's first download fails, as a dropped connection does; the next works.
+			failOnce = fmt.Sprintf(`if [ ! -e '%s' ]; then : > '%s'; exit 1; fi; `, filepath.Join(dir, "failed-once"), filepath.Join(dir, "failed-once"))
+		}
 		cases = append(cases, fmt.Sprintf(` 'https://music.youtube.com/watch?v=%[1]s')
-   sleep %[6]d
+   %[11]ssleep %[6]d
    mkdir -p 'Switcher - Mix'; f='Switcher - Mix/0%[2]d Song %[3]s.m4a'
    echo '{"id":"%[1]s","title":"Song %[3]s","track":"Song %[3]s","artist":"Switcher","album":"Mix","ext":"m4a","filesize":%[4]d}' > 'Switcher - Mix/0%[2]d Song %[3]s.info.json'
    head -c %[5]d '%[7]s' > "$f.part"
    sleep %[8]d
    tail -c +%[9]d '%[7]s' >> "$f.part"; mv "$f.part" "$f"; echo %[1]s ;;
  'https://music.youtube.com/watch?v=%[1]s&list=RDAMVM%[1]s') echo '{"entries":[%[10]s]}' ;;
-`, id, i+1, name, size.Size(), size.Size()/2, wait, f, delay, size.Size()/2+1, "RADIO"))
+`, id, i+1, name, size.Size(), size.Size()/2, wait, f, delay, size.Size()/2+1, "RADIO", failOnce))
 	}
 	all := strings.Join(entries, ",")
 	script := "#!/bin/sh\nset -eu\nfor last; do :; done\ncase \"$last\" in\n 'https://music.youtube.com/search?q=Switch#songs') echo '{\"entries\":[" + all + "]}' ;;\n" +
@@ -72,7 +77,7 @@ func TestSwitchSongsMidPlayback(t *testing.T) {
 	if exe == "" || testing.Short() {
 		t.Skip("set ARES_CHROMIUM")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
 	defer cancel()
 	n := switchFixture(t, 8, 30)
 	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Listener: true, Token: "test"}))
@@ -181,6 +186,9 @@ func TestSwitchSongsMidPlayback(t *testing.T) {
 	run(`document.querySelector('#pp').click()`) // play while finding: the last song must not come back
 	time.Sleep(700 * time.Millisecond)
 	check("nothing else plays while finding", `document.querySelector('#now-title').textContent==='Song Five' && !(`+audio+`.getAttribute('src')||'').includes('switchsong1')`, 2*time.Second)
+	// When it finally arrives, it starts by itself from its own start: no going back and
+	// forward to make it play.
+	check("slow song starts by itself from 0:00", heard("Five", 10), 45*time.Second)
 	// 8. Restart: back on Song One mid-way, a reload brings it back paused at that point.
 	run(`document.querySelector('#bottom-nav [data-tab=library]').click()`)
 	run(`[...document.querySelectorAll('#library-list .trow')].find(r=>r.textContent.includes('Song One')).querySelector('.trow-main').click()`)
@@ -192,4 +200,65 @@ func TestSwitchSongsMidPlayback(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("restored where it was", `document.querySelector('#now-title')?.textContent==='Song One' && `+audio+`.currentTime>32 && `+audio+`.currentTime<35`, 15*time.Second)
+	// 9. From that restored position, several quick taps on songs: only the last plays, from
+	// its start, and the earlier downloads never take over the player.
+	run(`document.querySelector('#bottom-nav [data-tab=search]').click();document.querySelector('#q').value='Switch';document.querySelector('#search-form').requestSubmit()`)
+	check("results after restart", row("Three"), 15*time.Second)
+	run(`{const r=(t)=>[...document.querySelectorAll('#results .trow.result')].find(x=>x.querySelector('.t1')?.textContent==='Song '+t).querySelector('.trow-main');
+		r('Three').click(); setTimeout(()=>r('Five').click(),150); setTimeout(()=>r('Two').click(),300)}`)
+	check("last of quick taps", heard("Two", 6), 6*time.Second)
+	time.Sleep(3 * time.Second)
+	check("earlier taps never take over", `document.querySelector('#now-title').textContent==='Song Two' && !/switchsong[35]/.test(`+audio+`.getAttribute('src')||'') && `+audio+`.currentTime<9`, 2*time.Second)
+	// 10. A download that fails: the song says so, and trying it again plays it from 0:00.
+	seek(25)
+	run(row("Four") + `.querySelector('.trow-main').click()`)
+	check("failed download is not the old song", `document.querySelector('#now-title').textContent==='Song Four' && !(`+audio+`.getAttribute('src')||'').includes('switchsong2') && document.querySelector('#t-cur').textContent==='0:00'`, 10*time.Second)
+	time.Sleep(4 * time.Second)
+	run(row("Four") + `.querySelector('.trow-main').click()`)
+	check("retry plays from the start", heard("Four", 8), 15*time.Second)
+}
+
+// TestPlayerShot saves the full player at a Pixel 9a's size (ARES_SHOTS=dir).
+func TestPlayerShot(t *testing.T) {
+	exe, dir := browsertest.Executable(), os.Getenv("ARES_SHOTS")
+	if exe == "" || dir == "" {
+		t.Skip("set ARES_CHROMIUM and ARES_SHOTS")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	n := switchFixture(t, 1, 0)
+	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Listener: true, Token: "test"}))
+	defer srv.Close()
+	b, err := browsertest.Launch(ctx, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	p, err := b.NewPage(ctx, 412, 923, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.Go(ctx, srv.URL+"/login?token=test"); err != nil {
+		t.Fatal(err)
+	}
+	wait := func(q string) {
+		t.Helper()
+		if err := p.WaitFor(ctx, q, 20*time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait(`document.querySelector('#bottom-nav [data-tab=search]')`)
+	_ = p.Eval(ctx, `document.querySelector('#bottom-nav [data-tab=search]').click();document.querySelector('#q').value='Switch';document.querySelector('#search-form').requestSubmit()`, nil)
+	wait(`document.querySelector('#results .trow.result .trow-main')`)
+	_ = p.Eval(ctx, `document.querySelector('#results .trow.result .trow-main').click()`, nil)
+	wait(`!document.querySelector('#audio').paused`)
+	_ = p.Eval(ctx, `document.getElementById('p-expand').click()`, nil)
+	time.Sleep(1500 * time.Millisecond)
+	var gaps string
+	_ = p.Eval(ctx, `(()=>{const r=s=>document.querySelector(s).getBoundingClientRect();const a=r('.np-art'),m=r('.np-meta'),k=r('.np-seek'),c=r('.np-controls'),o=r('.np-tools'),h=r('.np-head');
+		return JSON.stringify({headToArt:Math.round(a.top-h.bottom),artToMeta:Math.round(m.top-a.bottom),metaToSeek:Math.round(k.top-m.bottom),seekToControls:Math.round(c.top-k.bottom),controlsToTools:Math.round(o.top-c.bottom),toolsToBottom:Math.round(innerHeight-o.bottom),art:Math.round(a.width),stage:Math.round(r('.np-stage').height),main:Math.round(r('.np-main').height),flex:getComputedStyle(document.querySelector('.np-stage')).flex,artCss:document.querySelector('.np-art').getAttribute('style')})})()`, &gaps)
+	t.Log(gaps)
+	if err := p.Screenshot(ctx, filepath.Join(dir, "player-phone.png")); err != nil {
+		t.Fatal(err)
+	}
 }

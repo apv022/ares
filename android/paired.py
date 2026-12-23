@@ -288,8 +288,8 @@ def device(sol, drive):
     capture("wake")
     shell("wm", "dismiss-keyguard")
     shell("am", "start", "-W", "-n", activity)
-    control("Pause")
-    playback(2)
+    # Low Tide keeps playing, well past a minute in, while a never-played song is picked.
+    playing_at = playback(3, 60000)
     control("Close player")
     control("Search")
     control("Search music field")
@@ -300,8 +300,14 @@ def device(sol, drive):
     wait("one YouTube Music query", lambda: trace.exists() and trace.read_text().splitlines() == ["search"], 30)
     reveal("Play Harbor by Fixture Singer")
     capture("songs")
+    tapped = time.monotonic()
     control("Play Harbor by Fixture Singer")
-    playback(3, title="Harbor")
+    # My Anchor: the new song starts from its own start while the Anchor fetches it,
+    # never at Low Tide's position.
+    first = playback(3, title="Harbor")
+    print("Harbor heard %.1fs after the tap, at %d ms (Low Tide was at %d ms)" % (time.monotonic() - tapped, first, playing_at), flush=True)
+    if first > 15000:
+        raise RuntimeError("Harbor started at %d ms, not from its start" % first)
     copies = list((drive / "Ares" / "Music").rglob("*.wav"))
     if len(copies) != 1 or copies[0].read_bytes() != (work / "original.wav").read_bytes():
         raise RuntimeError("Expected one byte-identical SolDrive recording")
