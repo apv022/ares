@@ -503,10 +503,29 @@
           },
           "id": {
             "type": "string"
+          },
+          "recording": {
+            "type": "string"
           }
         }
       },
       "effect": "write"
+    },
+    {
+      "name": "ares.index_find",
+      "description": "Find the YouTube upload for an index song with YouTube Music's API (title, artist and length must agree), so it can play while it downloads. Returns the saved track, the video, or nothing.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
     },
     {
       "name": "ares.song_report",

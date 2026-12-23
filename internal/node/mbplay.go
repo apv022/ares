@@ -367,3 +367,71 @@ func sortSongs(a []IndexSong) {
 		return a[i].Title < a[j].Title
 	})
 }
+
+// FindIndexVideo finds the YouTube upload for an index song quickly, so the song can play
+// while it downloads like any Songs result (APV, Dec 23: "instantaneous play isn't there
+// yet"). Up to 0.1.42 an index song waited for a yt-dlp search (a second program run before
+// the download) and then for the whole download. This asks YouTube Music's own API, which
+// answers in a fraction of a second, and keeps the same matching rules (title, artist,
+// length). It returns the saved track when the song is already in the library, the video
+// to stream otherwise, or nothing, and then the app falls back to index_play.
+func (n *Node) FindIndexVideo(ctx context.Context, id string) (map[string]string, error) {
+	if !mbIDPattern.MatchString(id) {
+		return nil, sol.Errorf("bad_request", "not a music index song")
+	}
+	s := n.indexSong(id)
+	if s == nil {
+		return nil, sol.Errorf("not_found", "search for the song again")
+	}
+	for _, l := range n.Locals() {
+		if l.Recording == id || s.Local != "" && l.ID == s.Local {
+			return map[string]string{"artist": n.ArtistID(), "track": l.ID}, nil
+		}
+	}
+	if l, ok := n.localSong(s.Title, s.Artist, 0); ok {
+		n.linkLocalRecording(l, id)
+		return map[string]string{"artist": n.ArtistID(), "track": l}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	list, err := n.YTMSearchSongs(ctx, s.Artist+" "+s.Title)
+	if err != nil || len(list) == 0 {
+		return map[string]string{}, nil
+	}
+	if len(list) > 10 {
+		list = list[:10]
+	}
+	songs := n.ytmSongs(list) // offered, so song_stream and song_save take them
+	cands := make([]ytCandidate, 0, len(songs))
+	for _, y := range songs {
+		c := ytCandidate{ID: y.ID, Title: y.Title, Duration: float64(y.DurationMS) / 1000, Channel: y.Artist}
+		if y.VideoType == "MUSIC_VIDEO_TYPE_ATV" {
+			c.Channel = y.Artist + " - Topic" // the album's own audio, as a label's Topic upload
+		}
+		cands = append(cands, c)
+	}
+	vid, _ := bestCandidate(s, cands)
+	if s.Video != "" {
+		for _, y := range songs {
+			if y.ID == s.Video {
+				vid = s.Video // the upload this song was saved from before
+			}
+		}
+	}
+	for _, y := range songs {
+		if y.ID == vid {
+			return map[string]string{"video": y.ID, "title": y.Title, "artist": y.Artist, "album": y.Album, "thumb": y.Thumb}, nil
+		}
+	}
+	return map[string]string{}, nil
+}
+
+// linkSavedVideo marks a song saved from a Songs result as the index song it was found for,
+// so the library and the index know them as one song.
+func (n *Node) linkSavedVideo(recording, video, track string) {
+	if !mbIDPattern.MatchString(recording) || track == "" || n.indexSong(recording) == nil {
+		return
+	}
+	n.linkLocalRecording(track, recording)
+	n.noteSongSaved(recording, video, track)
+}

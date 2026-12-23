@@ -268,3 +268,65 @@ func TestMusicBrainzArtistQueryFindsPartsAndTypos(t *testing.T) {
 		}
 	}
 }
+
+// ytmSearchRow is one Songs search result as YouTube Music sends it.
+func ytmSearchRow(id, title, artist, length, kind string) map[string]any {
+	return map[string]any{"musicResponsiveListItemRenderer": map[string]any{
+		"playlistItemData": map[string]any{"videoId": id},
+		"flexColumns": []any{
+			map[string]any{"musicResponsiveListItemFlexColumnRenderer": map[string]any{"text": map[string]any{"runs": []any{
+				map[string]any{"text": title, "navigationEndpoint": map[string]any{"watchEndpoint": map[string]any{"videoId": id,
+					"watchEndpointMusicSupportedConfigs": map[string]any{"watchEndpointMusicConfig": map[string]any{"musicVideoType": "MUSIC_VIDEO_TYPE_" + kind}}}}}}}}},
+			map[string]any{"musicResponsiveListItemFlexColumnRenderer": map[string]any{"text": map[string]any{"runs": []any{
+				map[string]any{"text": artist, "navigationEndpoint": map[string]any{"browseEndpoint": map[string]any{"browseId": "UCfixtureArtist0000000000"}}},
+				map[string]any{"text": " • "},
+				map[string]any{"text": "OK Computer", "navigationEndpoint": map[string]any{"browseEndpoint": map[string]any{"browseId": "MPREb_fixtureAlbum"}}},
+				map[string]any{"text": " • "},
+				map[string]any{"text": length},
+			}}}},
+		},
+	}}
+}
+
+// An index song finds its upload through YouTube Music's API, in one quick request with no
+// yt-dlp run, keeping the matching rules (the live version and a wrong-length upload are
+// skipped); saving that result links it to the index song. The app then plays it while it
+// downloads (0.1.43, APV: "instantaneous play isn't there yet").
+func TestFindIndexVideo(t *testing.T) {
+	t.Setenv("SOL_FILES", t.TempDir())
+	n := openTestNode(t)
+	var calls atomic.Int32
+	mb := fakeMusicBrainz(t, &calls)
+	defer mb.Close()
+	n.mbIndex().base = mb.URL
+	ctx := context.Background()
+	if _, err := n.SearchIndex(ctx, "karma police", true); err != nil {
+		t.Fatal(err)
+	}
+	var asked atomic.Int32
+	ytm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{"contents": map[string]any{"tabbedSearchResultsRenderer": map[string]any{"tabs": []any{
+			map[string]any{"tabRenderer": map[string]any{"content": map[string]any{"sectionListRenderer": map[string]any{"contents": []any{
+				map[string]any{"musicShelfRenderer": map[string]any{"contents": []any{
+					ytmSearchRow("livever0000", "Karma Police (Live)", "Radiohead", "4:40", "ATV"),
+					ytmSearchRow("longver0000", "Karma Police", "Radiohead", "5:30", "OMV"),
+					ytmSearchRow("albumatv000", "Karma Police", "Radiohead", "4:24", "ATV"),
+				}}},
+			}}}}},
+		}}}})
+	}))
+	defer ytm.Close()
+	n.ytmURL = ytm.URL + "/"
+	n.bundled = filepath.Join(t.TempDir(), "never") // no yt-dlp run may happen
+	got, err := n.FindIndexVideo(ctx, mbKarma)
+	if err != nil || got["video"] != "albumatv000" || asked.Load() != 1 {
+		t.Fatalf("found %v (%v), %d requests", got, err, asked.Load())
+	}
+	n.songs.om.Lock()
+	offered := n.songs.offered["albumatv000"]
+	n.songs.om.Unlock()
+	if !n.now().Before(offered.until) {
+		t.Fatal("the found upload isn't offered, so song_stream and song_save would refuse it")
+	}
+}

@@ -425,13 +425,25 @@
   // fetched before its turn (the next in Up next): those wait their turn one after another,
   // and the host puts them off for a song someone picks. A song being played never waits
   // behind them.
+  // An index song's YouTube upload, found through YouTube Music's API in a fraction of a
+  // second, so it can play while it downloads like any Songs result. Nothing found: the
+  // slower index_play path finds and saves it as before.
+  function findVideo(e) {
+    if (!e || e.yt || !e.idx) return Promise.resolve(null);
+    if (!e.finding) e.finding = act('ares.index_find', { id: e.idx }).then((f) => {
+      if (f && f.video) Object.assign(e, { yt: f.video, thumb: e.thumb || f.thumb || e.thumb });
+      return f;
+    }).catch(() => null);
+    return e.finding;
+  }
   function resolveEntry(e, ahead) {
     if (!e || !e.pending) return Promise.resolve(e);
     if (e.resolving) return e.resolving;
     const work = async () => {
       let ref;
+      await findVideo(e);
       if (e.yt) {
-        const hint = ahead ? { id: e.yt, ahead: true } : { id: e.yt };
+        const hint = Object.assign(ahead ? { id: e.yt, ahead: true } : { id: e.yt }, e.idx ? { recording: e.idx } : {});
         try { ref = await act('ares.song_save', hint); }
         catch (err) {
           // After a restart the host no longer remembers which results it offered: look the
@@ -467,7 +479,6 @@
       $('player').hidden = false;
       renderNow(); renderQueues(); markPlaying(); tick(); mediaMeta(); nativeLoadArt(e); nativeUpdate();
       $('now-sub').textContent = 'Finding ' + e.title + '…';
-      const saved = resolveEntry(e);
       const fail = (err) => {
           if (serial !== loadSerial) return;
           const m = /on YouTube: (.*?)\. Nothing/.exec(err.message);
@@ -495,12 +506,17 @@
           next();
         };
       // A YouTube song starts playing while it downloads when the host can stream it;
-      // otherwise the player waits for the saved copy, as before.
-      const stream = e.yt && !e.noStream ? act('ares.song_stream', { id: e.yt }).catch(() => null) : Promise.resolve(null);
-      return stream.then((s) => {
+      // otherwise the player waits for the saved copy, as before. An index song first gets
+      // its upload (findVideo), then streams the same way.
+      return findVideo(e).then(() => {
         if (serial !== loadSerial) return;
-        if (s && s.url) return playStream(e, s.url, autoplay, saved, fail);
-        return saved.then((r) => { if (serial === loadSerial) return load(r, autoplay, position); });
+        const saved = resolveEntry(e);
+        const stream = e.yt && !e.noStream ? act('ares.song_stream', { id: e.yt }).catch(() => null) : Promise.resolve(null);
+        return stream.then((s) => {
+          if (serial !== loadSerial) return;
+          if (s && s.url) return playStream(e, s.url, autoplay, saved, fail);
+          return saved.then((r) => { if (serial === loadSerial) return load(r, autoplay, position); });
+        });
       }).catch(fail);
     }
     flushListen(P.current);

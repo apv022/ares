@@ -354,11 +354,12 @@ var Actions = []Action{
 			return n.songRadio(ctx, in.Video, in.Title, in.Artist)
 		}),
 	act("ares.song_save", "Save a recent Songs result, with its cover art and tags, in the private host library.", sol.EffectWrite,
-		obj([]string{"id"}, map[string]*sol.Schema{"id": str(), "authorized": boolean(), "ahead": boolean()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str(), "authorized": boolean(), "ahead": boolean(), "recording": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct {
 				ID         string
-				Authorized bool // accepted from older clients; no longer required
-				Ahead      bool // fetched ahead for Up next: a song someone picks goes first
+				Authorized bool   // accepted from older clients; no longer required
+				Ahead      bool   // fetched ahead for Up next: a song someone picks goes first
+				Recording  string // the index song this result was found for (index_find)
 			}
 			if err := decode(c, &in); err != nil {
 				return nil, err
@@ -366,7 +367,19 @@ var Actions = []Action{
 			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
 				return nil, sol.Errorf("forbidden", "Only the listener can approve saving audio.")
 			}
-			return n.saveSongAs(ctx, in.ID, in.Ahead)
+			out, err := n.saveSongAs(ctx, in.ID, in.Ahead)
+			if err == nil && in.Recording != "" {
+				n.linkSavedVideo(in.Recording, in.ID, out["track"])
+			}
+			return out, err
+		}),
+	act("ares.index_find", "Find the YouTube upload for an index song with YouTube Music's API (title, artist and length must agree), so it can play while it downloads. Returns the saved track, the video, or nothing.", sol.EffectRead,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.FindIndexVideo(ctx, in.ID)
 		}),
 	act("ares.song_report", "Show what happened on a song's latest download: yt-dlp version, JavaScript runtime, player clients tried and each result. Links and tokens are left out.", sol.EffectRead,
 		obj(nil, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
