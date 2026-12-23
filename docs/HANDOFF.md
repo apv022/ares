@@ -50,10 +50,13 @@ co-author or credit line.
     (data.metabrainz.org), which this cloud session can't reach. Either APV allows that host
     for the session, or approves a release workflow job that downloads the dumps on GitHub and
     attaches `ares-music-index.json.gz` to each release (several GB of download per build).
-  - Next after that: build the real file, check the column names, measure size and search speed
-    on the Android emulator, add the release job; then the "find audio for this song"
-    interface (today `mbplay.go` finds the YouTube video for an index song directly) with
-    yt-dlp as one source, and share which video matched which song (the `source` events).
+  - Done: "find audio for this song" is the `audioSource` interface (`audiosource.go`: Name,
+    Find, Save). `PlayIndexSong` asks the sources in order; yt-dlp (`youtubeSource`) is the only
+    one today. A peer source is a new type in that list. Test: `TestAudioSources`.
+  - Next after the data question: build the real file, check the column names, measure size and
+    search speed on the Android emulator, add the release job; share which video matched which
+    song across devices (the `source` events hold the hash and source; the index song's Video
+    could be filled from them).
   Original design:
   - a prebuilt index file (MusicBrainz core data is CC0; check ListenBrainz popularity data and
     its licence for picking and ranking songs), shipped as a separate download and searched on

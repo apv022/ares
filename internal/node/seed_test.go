@@ -32,8 +32,8 @@ func writeSeed(t *testing.T, n *Node) {
 	_ = json.NewEncoder(zw).Encode(mbIndexFile{
 		Artists: map[string]*IndexArtist{"a1111111-1111-1111-1111-111111111111": {Name: "Harbor Lights"}},
 		Songs: map[string]*IndexSong{
-			"r2222222-2222-2222-2222-222222222222": {Title: "Starlight Hollow", Artist: "Harbor Lights", ArtistID: "a1111111-1111-1111-1111-111111111111", Releases: 9},
-			"r3333333-3333-3333-3333-333333333333": {Title: "Other Song", Artist: "Someone Else", Releases: 1},
+			"b2222222-2222-4222-8222-222222222222": {Title: "Starlight Hollow", Artist: "Harbor Lights", ArtistID: "a1111111-1111-1111-1111-111111111111", Releases: 9},
+			"c3333333-3333-4333-8333-333333333333": {Title: "Other Song", Artist: "Someone Else", Releases: 1},
 		},
 	})
 	zw.Close()
@@ -54,19 +54,19 @@ func TestSeedSearchOffline(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(r.Songs) == 0 || r.Songs[0].Title != "Starlight Hollow" || r.Songs[0].ID != "r2222222-2222-2222-2222-222222222222" {
+		if len(r.Songs) == 0 || r.Songs[0].Title != "Starlight Hollow" || r.Songs[0].ID != "b2222222-2222-4222-8222-222222222222" {
 			t.Fatalf("%q: %+v", q, r.Songs)
 		}
 	}
-	if s := n.indexSong("r2222222-2222-2222-2222-222222222222"); s == nil || s.Artist != "Harbor Lights" {
+	if s := n.indexSong("b2222222-2222-4222-8222-222222222222"); s == nil || s.Artist != "Harbor Lights" {
 		t.Fatalf("seed song not playable by its ID: %+v", s)
 	}
 	if asked.Load() != 0 {
 		t.Fatalf("searching the seed asked MusicBrainz %d times", asked.Load())
 	}
 	// Playing it records what was found in this device's own index, not in the seed file.
-	n.noteSongSaved("r2222222-2222-2222-2222-222222222222", "abcdefghijk", "")
-	if s := n.indexSong("r2222222-2222-2222-2222-222222222222"); s == nil || s.Video != "abcdefghijk" {
+	n.noteSongSaved("b2222222-2222-4222-8222-222222222222", "abcdefghijk", "")
+	if s := n.indexSong("b2222222-2222-4222-8222-222222222222"); s == nil || s.Video != "abcdefghijk" {
 		t.Fatalf("after a play: %+v", s)
 	}
 }

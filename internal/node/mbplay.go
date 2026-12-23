@@ -157,46 +157,49 @@ func (n *Node) PlayIndexSong(ctx context.Context, id string) (map[string]string,
 		return nil, err
 	}
 	defer release()
-	vid := s.Video
-	if vid == "" {
-		ctx2, cancel := context.WithTimeout(ctx, 20*time.Second)
-		dir, err := os.MkdirTemp(n.dir, ".songs-")
+	var lastErr error
+	why := ""
+	for _, src := range n.sources() {
+		ref, miss, err := src.Find(ctx, s)
 		if err != nil {
-			cancel()
-			return nil, sol.Errorf("source_failed", "Host storage unavailable.")
+			lastErr = err
+			continue
 		}
-		query := "ytsearch8:" + s.Artist + " - " + s.Title
-		data, err := n.songTool(ctx2, dir, "--flat-playlist", "--skip-download", "--dump-single-json", "--", query)
-		os.RemoveAll(dir)
-		cancel()
+		if ref == "" {
+			if why == "" {
+				why = miss
+			}
+			continue
+		}
+		source := src.Name() + ":" + ref
+		video := ""
+		if src.Name() == "youtube" {
+			video = ref
+		}
+		for _, l := range n.Locals() {
+			if l.Source == source {
+				n.linkLocalRecording(l.ID, id)
+				n.noteSongSaved(id, video, l.ID)
+				return result(l.ID), nil
+			}
+		}
+		track, err := src.Save(ctx, ref, s)
 		if err != nil {
-			return nil, err
+			lastErr = err
+			continue
 		}
-		var page struct{ Entries []ytCandidate }
-		if json.Unmarshal(data, &page) != nil {
-			return nil, sol.Errorf("source_failed", "No valid search response.")
-		}
-		var why string
-		vid, why = bestCandidate(s, page.Entries)
-		if vid == "" {
-			n.noteSongMiss(id, why)
-			return nil, sol.Errorf("not_found", "Couldn't match "+s.Title+" by "+s.Artist+" on YouTube: "+why+". Nothing was saved.")
-		}
+		n.linkLocalRecording(track, id)
+		n.noteSongSaved(id, video, track)
+		return result(track), nil
 	}
-	for _, l := range n.Locals() {
-		if l.Source == "youtube:"+vid {
-			n.linkLocalRecording(l.ID, id)
-			n.noteSongSaved(id, vid, l.ID)
-			return result(l.ID), nil
+	if why != "" || lastErr == nil {
+		if why == "" {
+			why = "no source had it"
 		}
+		n.noteSongMiss(id, why)
+		return nil, sol.Errorf("not_found", "Couldn't match "+s.Title+" by "+s.Artist+" on YouTube: "+why+". Nothing was saved.")
 	}
-	track, err := n.downloadVideo(ctx, vid, s)
-	if err != nil {
-		return nil, err
-	}
-	n.linkLocalRecording(track, id)
-	n.noteSongSaved(id, vid, track)
-	return result(track), nil
+	return nil, lastErr
 }
 
 // downloadVideo saves one YouTube recording into the library. With an index song, its labels

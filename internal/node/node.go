@@ -109,9 +109,11 @@ type Node struct {
 	syncStarted atomic.Bool
 	syncRun     sync.Mutex // one SyncLibrary at a time
 	adoptRun    sync.Mutex // one AdoptLibraryFolder at a time
-	onConfig    func()     // called after settings change (restarts listeners)
-	lst         *listeners
-	wg          sync.WaitGroup
+	// audioSources, when set (tests), replace the default sources (yt-dlp).
+	audioSources []audioSource
+	onConfig     func() // called after settings change (restarts listeners)
+	lst          *listeners
+	wg           sync.WaitGroup
 }
 
 // Open loads (or creates) a node in opts.Dir.
