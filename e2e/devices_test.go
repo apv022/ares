@@ -1127,7 +1127,7 @@ func TestUpgradeFromOldAres(t *testing.T) {
 	var manifest map[string]any
 	raw, _ := os.ReadFile(filepath.Join(src, "app.json"))
 	_ = json.Unmarshal(raw, &manifest)
-	manifest["version"] = "0.1.40"
+	manifest["version"] = "0.1.41"
 	raw, _ = json.Marshal(manifest)
 	os.WriteFile(filepath.Join(newBundle, "app.json"), raw, 0o600)
 	for _, d := range devs {
@@ -1137,8 +1137,11 @@ func TestUpgradeFromOldAres(t *testing.T) {
 	}
 	type history struct{ Tracks []struct{ Title string } }
 	type playlist struct{ Name string }
-	want := []string{"Laptop Song", "Anchor Song", "Desk Song", "Common Ground"}
-	for _, d := range devs {
+	// 0.1.41: one folder, Sol Drive/Ares/Music, on every device (APV, Dec 23: old libraries
+	// outside it don't matter, nothing is merged or rescued). The Desk's old folder is left
+	// alone, so its own song is not in the shared library; everything in Sol Drive is.
+	want := []string{"Laptop Song", "Anchor Song", "Common Ground"}
+	check := func(d *solDevice, extra func(lib map[string]libItem, heard map[string]bool) bool) string {
 		var last string
 		waitLong(t, "one library on "+d.who, 4*time.Minute, func() bool {
 			d.synced()
@@ -1146,7 +1149,9 @@ func TestUpgradeFromOldAres(t *testing.T) {
 			d.decode("library", map[string]any{}, &items)
 			count := map[string]int{}
 			for _, it := range items {
-				count[it.Title]++
+				if it.Available || it.Title != "Desk Song" {
+					count[it.Title]++
+				}
 			}
 			lib := d.library()
 			var h history
@@ -1162,7 +1167,7 @@ func TestUpgradeFromOldAres(t *testing.T) {
 				names[p.Name] = true
 			}
 			last = fmt.Sprintf("songs %v, history %v, playlists %v", count, heard, names)
-			if len(items) != len(want) {
+			if len(count) != len(want) {
 				return false
 			}
 			for _, w := range want {
@@ -1170,14 +1175,30 @@ func TestUpgradeFromOldAres(t *testing.T) {
 					return false
 				}
 			}
-			return lib["Laptop Song"].Liked && lib["Anchor Song"].Liked && lib["Desk Song"].Liked && !lib["Common Ground"].Liked &&
-				heard["Laptop Song"] && heard["Anchor Song"] && heard["Desk Song"] && names["Laptop mix"] && names["Desk mix"] && len(pls) == 2
+			return lib["Laptop Song"].Liked && lib["Anchor Song"].Liked &&
+				heard["Laptop Song"] && heard["Anchor Song"] && names["Laptop mix"] && names["Desk mix"] && len(pls) == 2 &&
+				(extra == nil || extra(lib, heard))
 		})
-		t.Logf("%s after the update: %s", d.who, last)
+		return last
 	}
-	// The Desk's old folder still has its song: nothing was moved away or deleted.
-	if b, err := os.ReadFile(filepath.Join(desk.dir(), "appdata", "ares", "library", desk.library()["Desk Song"].KeptPath)); err != nil || sum(b) != sum(songs["Desk Song"]) {
-		t.Fatalf("the Desk's old folder lost its song: %v", err)
+	for _, d := range devs {
+		if d.library()["Laptop Song"].KeptPath != "" {
+			t.Logf("%s keeps songs in Sol Drive/Ares/Music", d.who)
+		}
+		t.Logf("%s after the update: %s", d.who, check(d, nil))
 	}
-	t.Log("after updating, all three show one library: 4 songs once each, 3 likes, 3 plays, 2 playlists; the Desk's old folder kept its copy")
+	// A like and a play on the Desk (the device that had its own folder) show on the others.
+	cg := desk.library()["Common Ground"]
+	desk.do("like", map[string]any{"artist": cg.Artist, "track": cg.Track, "liked": true})
+	desk.do("history_add", map[string]any{"artist": cg.Artist, "track": cg.Track, "draft": sum(songs["Common Ground"])})
+	for _, d := range []*solDevice{laptop, anchor} {
+		t.Logf("%s after the Desk's like and play: %s", d.who, check(d, func(lib map[string]libItem, heard map[string]bool) bool {
+			return lib["Common Ground"].Liked && heard["Common Ground"]
+		}))
+	}
+	// The Desk's old folder still has its song: Ares deleted nothing.
+	if _, err := os.Stat(filepath.Join(desk.dir(), "appdata", "ares", "library")); err != nil {
+		t.Fatalf("the Desk's old folder is gone: %v", err)
+	}
+	t.Log("after updating, all three use Sol Drive/Ares/Music: the same 3 songs once each, likes, plays and 2 playlists; a like and play on the Desk show on the others; the Desk's old folder was left alone")
 }

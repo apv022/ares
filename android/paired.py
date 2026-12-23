@@ -480,6 +480,9 @@ def move(drive):
     reveal("My Anchor.*")
     control("My Anchor.*")
     control("Choose Sol Drive")
+    # The emulator's picker can open on the phone's own storage; go to Sol's root like a person.
+    picker("Show roots")
+    picker("Sol")
     picker("Use this folder")
     picker("Allow")
     tapped = time.monotonic()
