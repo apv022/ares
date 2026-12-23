@@ -143,7 +143,7 @@ jobs:
         # Here a key made for this run signs real desktop bundles and a stand-in APK, and a
         # copy of Sol's own release check, told to trust that key for Ares, verifies them.
         env:
-          SOL_REF: 4973a27fc70eb8bd601864c4e3870ea4769de1e4
+          SOL_REF: 473e25844132c180b82b6e8003e64e902f91345c
         run: |
           set -euo pipefail
           git clone -q https://github.com/apv022/sol "$RUNNER_TEMP/sol"

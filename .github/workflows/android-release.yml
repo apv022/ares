@@ -134,7 +134,7 @@ jobs:
         env:
           CHANNEL_B64: ${{ secrets.ARES_CHANNEL_KEY_B64 }}
           VERSION: ${{ needs.build.outputs.version }}
-          SOL_REF: 4973a27fc70eb8bd601864c4e3870ea4769de1e4
+          SOL_REF: 473e25844132c180b82b6e8003e64e902f91345c
         run: |
           set -euo pipefail
           if [[ -z ${CHANNEL_B64:-} ]]; then echo "No ARES_CHANNEL_KEY_B64 secret: skipping the Sol update offer."; exit 0; fi
