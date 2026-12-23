@@ -49,11 +49,12 @@ co-author or credit line.
 - Work happens on branch `ci/desktop-qjs`. **Every push to `master` publishes a public release**
   (`.github/workflows/android-release.yml`), so push master only when a release is intended.
   Pushes to `ci/**` run the Android APK checks (`android-ci.yml`) without releasing.
-- The published release is v0.1.40 (Dec 23, master 039bed0), with everything below. It has no
+- v0.1.41 (Dec 23) is released from branch `ci/anchor-send`: one Ares folder and the instant
+  switch to My Anchor (section below). Before it, v0.1.40 (master 039bed0). It has no
   `sol-channel.bin` yet (no channel key secret), so Sol's update list doesn't offer it; install
   by hand. The "Real services" workflow fails on every push (live services from CI); it was
   failing before this work too.
-- Sol SDK: `github.com/apv022/sol` v0.3.29 (commit 4973a27), Sol's release with offloading.
+- Sol SDK: `github.com/apv022/sol` v0.3.30 (commit 473e258), which trusts Ares's update key.
 
 ## Done on the branch, and how it was tested
 
@@ -120,6 +121,13 @@ Fix (branch `ci/anchor-send`, based on master; no search-index work):
   sending, killed halfway, reopened, every copy byte-identical, the phone's music unchanged,
   then This device and back show the same history. The CI test APK is debuggable
   (`ARES_DEBUGGABLE=1`) only so the test can place songs with run-as.
+- This device: while Ares is open the phone copies Sol Drive's changes every 30 s
+  (`MainActivity.tick`), Home asks the node to merge them first (`ares.sync_status`) and
+  redraws when new ones arrive (`window.aresSynced`). Not while a move to the Anchor is
+  pending: Android resumes Ares right after the folder picker, still in This device mode, and
+  that sync copied the whole shared library down (found by the emulator test).
+- Sol SDK v0.3.30 (473e258), which trusts Ares's update key; the release signs
+  `sol-channel.bin` with secret ARES_CHANNEL_KEY_B64 and checks it with that Sol.
 - Not changed (said in the report): **This device** mode (`syncDrive`, every resume) still
   runs `DriveSync.run`, which copies every song in Sol Drive down to the phone (`pull`), so a
   big shared library can fill the phone. Its upload half now uses `SongSender`.
