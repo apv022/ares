@@ -114,6 +114,44 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.44: group 2 (a library that organizes itself)
+
+- Labels inside the files: filetags.go and `media/mp4tag.go`. Before a downloaded song enters
+  the library, `tagDownloaded` writes title, artist, album, album artist, track number, year,
+  the square cover and YouTube Music's lyrics into the M4A (iTunes `moov/udta/meta/ilst`), so
+  any player shows them; the hash is final from the start. `WithMP4Tags` changes only the
+  metadata: when moov comes before the audio it moves `stco`/`co64` offsets and a fragment
+  index (`mfra`/`tfra`) by the same amount; the decoded audio is bit for bit the same (test
+  `TestWithMP4Tags`: moov last, faststart, fragmented, YouTube-style dash with sidx).
+  `RetagFiles` does songs saved earlier once (marker `tags-v1`, after `FillLyrics`, on Start
+  and in phone mode): only M4A files Ares saved from YouTube that carry no labels yet; the song
+  keeps its ID, place and like and the library takes the new hash (`rehashChanged`). Files
+  people added themselves are never written. Tests: `TestSavedSongFileCarriesLabels`,
+  `TestRetagSavedFiles`. FLAC/Opus/MP3 downloads are not written (Ares saves M4A).
+- Reading: `readFileLabels` (one helper for import and Sol Drive adoption) now also reads
+  M4A labels, and the year and album artist (`release_year`, `album_artist`/`album_artists`
+  in yt-dlp's info). `LocalTrack.AlbumArtist`, `LocalTrack.Year`; the library rows carry
+  `album_artist` and `year`.
+- Compilations: a song with an album artist other than its own artist is filed under the
+  album artist (`Various Artists/Album/...`), and the Library's Albums group by album artist
+  or artist plus album (app.js `albumKey`), so a compilation is one album and two artists'
+  albums with the same name stay apart. Test: `TestCompilationFiledTogether`.
+- One song across uploads: `localSong` compares `songTitleKey` (featured credit outside
+  brackets dropped too: "Song feat. X") and `leadArtistKey` ("A, B", "A & B", "A feat. B",
+  "A - Topic" are A), still within 4 s of length. Not cut at "with". Test: `TestSameSongKeys`.
+  A single and its album version of the same length are one song (the first saved file).
+- Save a whole album: saveall.go. `ares.save_all` {title, songs[{video, recording, title,
+  artist}]} saves the songs one after another on the host (goes on with the app closed, up
+  to 300, songs already saved count at once, a second tap on the same title joins the run);
+  `ares.save_runs` shows saved, failed with reasons, and the current song; `ares.save_retry`
+  and `ares.save_stop`. The album pages (YouTube Music and index) have "Save album" (or
+  EP/single) beside Play and Shuffle; it shows "Saving 3 of 12", then "Saved". The Library
+  shows a card per run with a progress bar, failed songs and Try again. Tests:
+  `TestSaveAllRun`, and the desktop part of `TestIndexSearchPlayAndPagesInBrowser`.
+- Fixed: `ares.index_find` (0.1.43's quick start for index songs) was refused through the
+  listener (My Anchor from a phone) because it wasn't in `listenerAction`; it is now, with the
+  save actions.
+
 ## 0.1.43: group 1 (player fixes, play delay, Radio, lyrics)
 
 - Covers: `media.SquareCover` trims flat bars (`trimBars`: black above/below, grey at the
@@ -201,31 +239,12 @@ Fix (branch `ci/anchor-send`, based on master; no search-index work):
 
 ## In progress (exact next step)
 
-1. Upgrade path from v0.1.39 so every device ends up with one library without Settings:
-   - Under Sol, `Node.Start` now copies a library that isn't in Sol Drive into
-     `Sol Drive/Ares/Music` once (`ShareLibrary`, marker file `auto-shared`); a name already
-     taken by a different song gets "Title (2)". Nothing is deleted.
-   - Done: the same YouTube song saved on two devices as different files shows once (each
-     device shares a `source` event per saved YouTube song; a file whose source is already in
-     the library isn't adopted again). Home shows a notice with a one-tap "Share this library"
-     when the library isn't in Sol Drive, and says so when the device is alone in its Sol.
-   - Done: `e2e` `TestUpgradeFromOldAres` (needs `ARES_TEST_OLD_ARES`, a v0.1.39 bundle folder:
-     `git worktree add /tmp/ares-old v0.1.39`, build `./cmd/ares` with
-     `-ldflags "-X main.fixtureMode=test"` and copy `app.json` and `icon.svg` beside it): three
-     Sol devices on v0.1.39 with their own songs, likes, playlists, plays, one library outside Sol
-     Drive and one file on two devices; after the update every device shows the same four songs
-     once each, all likes, plays and playlists. It found and fixed two scans at once adding the
-     same file twice (`SyncLibrary` and `AdoptLibraryFolder` now run one at a time).
-   - A phone upgraded from listening through a laptop: by code, the saved laptop setting is
-     dropped at start and only My Anchor / This device are offered; not run on a device.
-2. Playback cases above: done in the browser test (`TestSwitchSongsMidPlayback`: tap mid-song,
-   slow start that then plays by itself, rapid taps, failed download then retry, after a restored
-   session). `android/paired.py` now switches songs mid-playback in My Anchor and fails if the new
-   song starts past 15 s. Lock screen and My Anchor beyond that: after the release.
-3. Phone player spacing: done (`app.css`, end of file; checked at 412 x 923 with
-   `ARES_SHOTS=dir go test -run TestPlayerShot ./internal/node`: even gaps, nothing touches).
-4. Then: `go test` everything, run the two-device test, push `ci/desktop-qjs`, wait for the
-   Android checks, push master (release), confirm the release has the Linux bundles and APK.
+Group 3, in this order (see "Goal and APV's decisions"): following any artist (Follow on
+every artist page; Following tab, Library Artists and Home's "Your artists" with pictures;
+new songs on Home, checked sparingly; follows synced across devices), then Discography
+(full albums/EPs/singles list loaded only when opened and cached; `YTMArtist` in ytmusic.go
+reads only the carousels today), then "Search all of YouTube" on tap and pasted YouTube links.
+Then group 4: peer features under an Advanced place, nothing deleted. Release after each group.
 
 ## Build, test, release
 

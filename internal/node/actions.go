@@ -373,6 +373,46 @@ var Actions = []Action{
 			}
 			return out, err
 		}),
+	act("ares.save_all", "Save every song of an album, EP, playlist or artist in the private host library, one after another on the host. Songs already saved count at once. Returns the run, which ares.save_runs follows.", sol.EffectWrite,
+		obj([]string{"title", "songs"}, map[string]*sol.Schema{"title": str(), "songs": {Type: "array", Items: obj(nil, map[string]*sol.Schema{
+			"video": str(), "recording": str(), "title": str(), "artist": str()})}}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				Title string
+				Songs []SaveAllItem
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can approve saving audio.")
+			}
+			return n.SaveAll(in.Title, in.Songs)
+		}),
+	act("ares.save_runs", "Show how far saving whole albums has got: saved, failed with reasons, and the song being saved now.", sol.EffectRead,
+		obj(nil, nil), func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.SaveAllJobs(), nil }),
+	act("ares.save_retry", "Try a saving run's failed songs again.", sol.EffectWrite,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can approve saving audio.")
+			}
+			return n.RetrySaveAll(in.ID)
+		}),
+	act("ares.save_stop", "Stop a saving run. Songs it saved stay.", sol.EffectWrite,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can stop saving.")
+			}
+			n.StopSaveAll(in.ID)
+			return map[string]bool{"ok": true}, nil
+		}),
 	act("ares.index_find", "Find the YouTube upload for an index song with YouTube Music's API (title, artist and length must agree), so it can play while it downloads. Returns the saved track, the video, or nothing.", sol.EffectRead,
 		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct{ ID string }

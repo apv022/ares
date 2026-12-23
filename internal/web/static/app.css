@@ -783,3 +783,15 @@ dialog.np.moving::backdrop { background: transparent; }
   .np:not(.with-panel) .np-tools { margin-top: 0; }
   .np:not(.with-panel) .np-tool { padding-top: 0; }
 }
+
+/* Whole albums being saved (Library). */
+#save-runs { display: grid; gap: 10px; margin: 4px 0 14px; }
+.save-run { display: grid; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--surface-2); }
+.save-run-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.save-run-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.save-run progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: 3px; background: rgb(255 255 255 / .12); overflow: hidden; }
+.save-run progress::-webkit-progress-bar { background: rgb(255 255 255 / .12); }
+.save-run progress::-webkit-progress-value { background: var(--tint); border-radius: 3px; }
+.save-run progress::-moz-progress-bar { background: var(--tint); }
+.save-run .t2, .save-run p { margin: 0; }
+.save-miss { color: var(--label-2); }

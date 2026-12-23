@@ -49,7 +49,7 @@ func (n *Node) serveListenerStream(conn net.Conn) {
 
 func listenerAction(name string, args []byte) bool {
 	switch strings.TrimPrefix(name, "ares.") {
-	case "songs", "song_radio", "song_save", "song_stream", "has_songs", "sync_status", "song_report", "yt_search", "yt_album", "yt_artist", "index_search", "index_home", "index_artist", "index_album", "index_radio", "index_play", "play_log", "library", "history", "history_add", "history_set", "listening", "session_save", "private_session", "stats", "playlists", "playlist_make", "playlist_append", "playlist_edit", "playlist_remove", "playlist_save", "radio", "open", "search", "follow", "follows", "unfollow", "refresh", "like", "save", "unsave", "library_edit":
+	case "songs", "song_radio", "song_save", "song_stream", "has_songs", "index_find", "save_all", "save_runs", "save_retry", "save_stop", "sync_status", "song_report", "yt_search", "yt_album", "yt_artist", "index_search", "index_home", "index_artist", "index_album", "index_radio", "index_play", "play_log", "library", "history", "history_add", "history_set", "listening", "session_save", "private_session", "stats", "playlists", "playlist_make", "playlist_append", "playlist_edit", "playlist_remove", "playlist_save", "radio", "open", "search", "follow", "follows", "unfollow", "refresh", "like", "save", "unsave", "library_edit":
 		return true
 	case "lyrics", "set":
 		var m map[string]json.RawMessage

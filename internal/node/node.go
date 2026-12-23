@@ -59,6 +59,7 @@ type Options struct {
 // Node is one Ares node.
 type Node struct {
 	songs   songSession
+	saveAll saveAllRuns // whole albums saved in one tap (saveall.go)
 	bundled string
 	mb      mbState
 	// pythonHome and helperEnv run the bundled helper on Android.

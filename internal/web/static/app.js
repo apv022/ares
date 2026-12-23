@@ -2275,7 +2275,8 @@
     meta.append(document.createTextNode([al.type || 'Album', al.year, songs.length ? songs.length + ' songs' : '', total ? Math.round(total / 60000) + ' min' : ''].filter(Boolean).join(' · ')));
     info.append(el('span', 'eyebrow', al.type || 'Album'), el('h1', null, al.title), meta);
     const acts = el('div', 'row-actions');
-    if (songs.length) acts.append(button('Play', 'primary', () => playCollection(songs, al.title)), button('Shuffle', 'plain', () => playCollection(shuffleArray(songs.slice()), al.title)));
+    if (songs.length) acts.append(button('Play', 'primary', () => playCollection(songs, al.title)), button('Shuffle', 'plain', () => playCollection(shuffleArray(songs.slice()), al.title)),
+      saveAllButton([al.title, al.artist].filter(Boolean).join(' · '), songs, 'Save ' + (al.type || 'album').toLowerCase()));
     info.append(acts); hero.append(info);
     box.append(backButton(), hero);
     const list = el('section', 'result-sec');
@@ -2287,6 +2288,74 @@
     if (!songs.length) list.append(el('p', 'empty-note', 'No tracks are listed for this release.'));
     box.append(list);
   }
+  // ---------- Saving whole albums ----------
+  // One tap saves every song of an album, EP or list on the host, one after another, so it goes
+  // on with the app closed. The Library shows how far it got, and failed songs can be retried.
+  let saveRuns = [], saveWatch = null;
+  function saveAllButton(title, entries, label = 'Save album') {
+    const b = button(label, 'plain', async () => {
+      const songs = entries.filter(e => e && e.pending && (e.yt || e.idx)).map(e => ({ video: e.yt || '', recording: e.idx || '', title: e.title || '', artist: e.name || '' }));
+      if (!songs.length) { toast('Everything here is already in your library.'); return; }
+      b.disabled = true;
+      try {
+        await act('ares.save_all', { title, songs });
+        toast('Saving ' + songs.length + (songs.length === 1 ? ' song' : ' songs') + ' from ' + title + '. You can keep listening.');
+        watchSaves();
+      } finally { b.disabled = false; }
+    });
+    b.prepend(svg('i-download', 16)); b.dataset.saveTitle = title; b.dataset.saveLabel = label;
+    b.disabled = !entries.some(e => e && e.pending);
+    if (b.disabled) b.lastChild.textContent = 'Saved';
+    paintSaveButton(b);
+    return b;
+  }
+  function paintSaveButton(b) {
+    const r = saveRuns.find(x => x.title === b.dataset.saveTitle);
+    if (!r) return;
+    const label = b.lastChild;
+    if (r.running) { label.textContent = 'Saving ' + (r.saved + r.failed.length) + ' of ' + r.total; b.disabled = true; }
+    else if (r.failed.length) { label.textContent = b.dataset.saveLabel; b.disabled = false; }
+    else { label.textContent = 'Saved'; b.disabled = true; }
+  }
+  function renderSaveRuns() {
+    const box = $('save-runs');
+    box.replaceChildren();
+    const shown = saveRuns.filter(r => r.running || r.failed.length);
+    box.hidden = !shown.length;
+    for (const r of shown) {
+      const card = el('div', 'save-run');
+      const done = r.saved + r.failed.length;
+      const head = el('div', 'save-run-head');
+      head.append(el('strong', null, r.title || 'Saving songs'), el('span', 't2', r.running ? done + ' of ' + r.total : r.saved + ' of ' + r.total + ' saved'));
+      const bar = el('progress'); bar.max = r.total; bar.value = done;
+      card.append(head, bar);
+      if (r.running && r.current) card.append(el('p', 't2', 'Now: ' + r.current));
+      if (r.failed.length) {
+        const why = r.failed.slice(0, 3).map(f => (f.title || 'A song') + ': ' + f.reason).join(' · ');
+        card.append(el('p', 't2 save-miss', r.failed.length + (r.failed.length === 1 ? ' song didn’t save. ' : ' songs didn’t save. ') + why));
+      }
+      const acts = el('div', 'row-actions');
+      if (r.failed.length) acts.append(button('Try again', 'tinted small', async () => { await act('ares.save_retry', { id: r.id }); watchSaves(); }));
+      if (r.running) acts.append(button('Stop', 'plain small', async () => { await act('ares.save_stop', { id: r.id }); watchSaves(); }));
+      else acts.append(button('Dismiss', 'plain small', () => { saveRuns = saveRuns.filter(x => x !== r); renderSaveRuns(); }));
+      card.append(acts);
+      box.append(card);
+    }
+    document.querySelectorAll('[data-save-title]').forEach(paintSaveButton);
+  }
+  async function watchSaves() {
+    clearTimeout(saveWatch);
+    let runs;
+    try { runs = await act('ares.save_runs'); } catch { return; }
+    const before = new Map(saveRuns.map(r => [r.id, r.saved]));
+    saveRuns = runs || [];
+    // New songs saved: show them in the Library.
+    if (saveRuns.some(r => r.saved !== (before.get(r.id) ?? 0))) { await loadLibraryData().catch(() => {}); if (!$('library').hidden) renderLibrary(); }
+    renderSaveRuns();
+    if (saveRuns.some(r => r.running)) saveWatch = setTimeout(watchSaves, 3000);
+  }
+  setTimeout(watchSaves, 1500);
+
   async function openIndexAlbum(id, fromHistory) {
     const box = $('artist');
     box.replaceChildren(el('div', 'skeleton-row'), el('div', 'skeleton-row'));
@@ -2307,7 +2376,8 @@
     const meta = el('p', 't2'); meta.append(by, document.createTextNode(' · ' + [al.type || 'Album', al.year, songs.length ? songs.length + ' songs' : '', total ? Math.round(total / 60000) + ' min' : ''].filter(Boolean).join(' · ')));
     info.append(el('span', 'eyebrow', al.type || 'Album'), el('h1', null, al.title), meta);
     const acts = el('div', 'row-actions');
-    if (songs.length) acts.append(button('Play', 'primary', () => playCollection(songs, al.title)), button('Shuffle', 'plain', () => playCollection(shuffleArray(songs.slice()), al.title)));
+    if (songs.length) acts.append(button('Play', 'primary', () => playCollection(songs, al.title)), button('Shuffle', 'plain', () => playCollection(shuffleArray(songs.slice()), al.title)),
+      saveAllButton([al.title, al.artist].filter(Boolean).join(' · '), songs, 'Save ' + (al.type || 'album').toLowerCase()));
     info.append(acts); hero.append(info);
     box.append(back, hero);
     const list = el('section', 'result-sec');

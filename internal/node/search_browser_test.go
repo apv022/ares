@@ -145,6 +145,34 @@ func TestIndexSearchPlayAndPagesInBrowser(t *testing.T) {
 		run(`[...document.querySelectorAll('#artist .card-tile .tile-main')].find(b=>b.textContent.includes('OK Computer')).click()`)
 		check(`location.hash==='#idx-album/` + mbOKC + `' && document.querySelectorAll('#artist .trow').length===3 && document.querySelector('#artist .trow-num')`)
 		shot("album")
+		if size.name == "desktop" {
+			// Save album saves the songs not saved yet on the host, one after another; the
+			// Library shows how far it got and offers to try failed songs again.
+			check(`document.querySelector('#artist [data-save-title]') && !document.querySelector('#artist [data-save-title]').disabled`)
+			run(`document.querySelector('#artist [data-save-title]').click()`)
+			var job SaveAllJob
+			for i := 0; i < 300; i++ {
+				if jobs := n.SaveAllJobs(); len(jobs) == 1 && !jobs[0].Running {
+					job = jobs[0]
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			if job.Total != 2 || job.Saved+len(job.Failed) != 2 {
+				var dump string
+				_ = p.Eval(ctx, `document.querySelector("#artist [data-save-title]")?.outerHTML + " toast: " + document.querySelector("#toast")?.textContent`, &dump)
+				t.Fatalf("save album run: %+v %+v %v %s", job, n.SaveAllJobs(), p.Errors, dump)
+			}
+			if len(job.Failed) > 0 {
+				check(`document.querySelector('#save-runs .save-run')?.textContent.includes('Try again')`)
+			}
+			shot("save-album")
+			run(`location.hash='#library'`)
+			check(`!document.querySelector('#library').hidden`)
+			shot("save-runs")
+			run(`history.back()`)
+			check(`location.hash==='#idx-album/` + mbOKC + `'`)
+		}
 		run(`window.aresBack()`)
 		check(`location.hash==='#idx-artist/` + mbRadiohead + `'`)
 		if size.name == "phone" {

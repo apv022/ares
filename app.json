@@ -512,6 +512,83 @@
       "effect": "write"
     },
     {
+      "name": "ares.save_all",
+      "description": "Save every song of an album, EP, playlist or artist in the private host library, one after another on the host. Songs already saved count at once. Returns the run, which ares.save_runs follows.",
+      "input": {
+        "type": "object",
+        "required": [
+          "title",
+          "songs"
+        ],
+        "properties": {
+          "songs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "artist": {
+                  "type": "string"
+                },
+                "recording": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "video": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.save_runs",
+      "description": "Show how far saving whole albums has got: saved, failed with reasons, and the song being saved now.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.save_retry",
+      "description": "Try a saving run's failed songs again.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.save_stop",
+      "description": "Stop a saving run. Songs it saved stay.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
       "name": "ares.index_find",
       "description": "Find the YouTube upload for an index song with YouTube Music's API (title, artist and length must agree), so it can play while it downloads. Returns the saved track, the video, or nothing.",
       "input": {
