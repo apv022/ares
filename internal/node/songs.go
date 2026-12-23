@@ -42,6 +42,7 @@ type offer struct {
 	title, artist string
 	durationMS    int64  // the length YouTube Music listed, when it did
 	cover         string // the album cover, for a song offered from an album page
+	upload        bool   // from the YouTube pill: saved under the upload's own name (uploads.go)
 }
 
 type song struct {
@@ -285,7 +286,7 @@ func (n *Node) downloadSong(ctx context.Context, id string, ahead func() bool, w
 	// A different length is a different version (a music video against the album track),
 	// and stays a song of its own. The copy found remembers this YouTube song, so its heart
 	// and the playing mark follow it (see LocalTrack.Aliases).
-	if l, ok := n.localSong(offered.title, offered.artist, offered.durationMS); ok {
+	if l, ok := n.localSong(offered.title, offered.artist, offered.durationMS); ok && !offered.upload {
 		n.addAlias(l, source)
 		return result(l), nil
 	}
@@ -300,14 +301,18 @@ func (n *Node) downloadSong(ctx context.Context, id string, ahead func() bool, w
 		return nil, sol.Errorf("source_failed", "Host storage unavailable.")
 	}
 	defer os.RemoveAll(dir)
-	data, err := n.ytDownload(ctx, dir, id, watch)
+	data, err := n.ytDownload(ctx, dir, id, offered.upload, watch)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(string(data)) != id {
 		return nil, sol.Errorf("source_failed", "Source identity changed. Nothing imported.")
 	}
-	fillLabels(dir, offered.title, offered.artist)
+	if offered.upload {
+		uploadLabels(dir, offered)
+	} else {
+		fillLabels(dir, offered.title, offered.artist)
+	}
 	if offered.cover != "" {
 		n.useAlbumCover(ctx, dir, offered.cover)
 	}
@@ -319,6 +324,9 @@ func (n *Node) downloadSong(ctx context.Context, id string, ahead func() bool, w
 	track, err := n.importDownloaded(ctx, dir, source, lyrics)
 	if err != nil {
 		return nil, err
+	}
+	if offered.upload {
+		n.markUpload(track)
 	}
 	return result(track), nil
 }
@@ -381,7 +389,7 @@ var fixtureMediaURL string
 // own retries reuse that link, so a refusal is tried again with a fresh lookup, then with
 // another player client. With QuickJS bundled, yt-dlp uses its usual clients; the last
 // try uses clients that ask for no proof-of-origin token in yt-dlp 2026.12.12.
-func (n *Node) ytDownload(ctx context.Context, dir, id string, watch func(dir string) (stop func())) ([]byte, error) {
+func (n *Node) ytDownload(ctx context.Context, dir, id string, upload bool, watch func(dir string) (stop func())) ([]byte, error) {
 	// The last try uses other clients that need no proof-of-origin token: tv_downgraded
 	// (with the JavaScript runtime) and ios_producer.
 	last := "youtube:player_client=ios_producer"
@@ -400,6 +408,9 @@ func (n *Node) ytDownload(ctx context.Context, dir, id string, watch func(dir st
 		}
 		args := append([]string{"--no-playlist", "--no-simulate", "--no-progress", "--print", "after_move:%(id)s"}, extra...)
 		link := "https://music.youtube.com/watch?v=" + id
+		if upload {
+			link = "https://www.youtube.com/watch?v=" + id // any video, not only music
+		}
 		if fixtureMediaURL != "" {
 			link = fixtureMediaURL + id + ".m4a"
 		}
@@ -541,6 +552,9 @@ func (n *Node) localSong(title, artist string, durationMS int64) (string, bool) 
 		return "", false
 	}
 	for _, l := range n.Locals() {
+		if l.Upload {
+			continue // saved under its own name: not matched to other songs
+		}
 		if songTitleKey(l.Title) == t && leadArtistKey(l.Artist) == a {
 			if durationMS > 0 && l.DurationMS > 0 && absMS(durationMS-l.DurationMS) > 4000 {
 				continue

@@ -312,6 +312,28 @@ var Actions = []Action{
 			}
 			return n.YTSearch(ctx, q), nil
 		}),
+	act("ares.yt_uploads", "Search all of YouTube (any upload, not only music the index or YouTube Music knows), or open a pasted YouTube link. Songs played from it are saved under the upload's own title and channel.", sol.EffectRead,
+		obj([]string{"query"}, map[string]*sol.Schema{"query": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Query string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can request an external search.")
+			}
+			return n.YouTubeUploads(ctx, in.Query)
+		}),
+	act("ares.song_rename", "Change a saved song's title and artist, in the library and inside its file.", sol.EffectWrite,
+		obj([]string{"track", "title"}, map[string]*sol.Schema{"track": str(), "title": str(), "artist": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Track, Title, Artist string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return nil, nil
+			}
+			return n.RenameSong(ctx, in.Track, in.Title, in.Artist)
+		}),
 	act("ares.yt_album", "Open a YouTube Music album: its details and tracks.", sol.EffectRead,
 		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct{ ID string }

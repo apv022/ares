@@ -129,6 +129,28 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.45: the YouTube pill (APV, Dec 23, 9:12 PM)
+
+- Search has a "YouTube" pill beside All, Songs, Albums, Artists (app.js `setFilter`,
+  `loadUploads`, `drawUploads`). It runs `ares.yt_uploads` (uploads.go, `YouTubeUploads`:
+  yt-dlp `ytsearch20:` flat search) only when the pill is tapped or a search is sent with it
+  chosen, never while typing. All and Songs end with "Not the one? Search all of YouTube", also
+  shown when nothing is found. A pasted YouTube link (watch, youtu.be, shorts, live, music)
+  opens that upload (`youTubeLinkID`). Live streams and uploads over 3 hours are listed with
+  why and aren't offered, so they can't be saved.
+- Saved under its own name: offers from the pill carry `upload`; `downloadSong` then downloads
+  from www.youtube.com (any video), writes only title and channel (`uploadLabels`, nothing
+  yt-dlp guessed, no album), marks `LocalTrack.Upload`, and `localSong` never matches an upload
+  to another song or the reverse. The Library shows "From YouTube" (collection and tab).
+- Rename: the song menu's "Edit title, artist, album" (saved files) calls `ares.song_rename`
+  and `ares.library_edit`; both now work on saved files (library_edit refused them before) and
+  write the labels into the file (`rewriteFileTags`); `rehashChanged` reads M4A labels back,
+  so a rename on one device reaches the others through the file.
+- Error text from the host no longer shows Go's "sol: code:" prefix (`plainError`).
+- Tests: `TestYouTubeLinkID`, `TestYouTubeUploads`, `TestYouTubePillInBrowser` (phone and
+  desktop). YouTube itself can't be reached from the cloud machine; the Real services workflow
+  logs what the pill finds for "alan parsons project freudiana".
+
 ## 0.1.44: group 2 (a library that organizes itself)
 
 - Labels inside the files: filetags.go and `media/mp4tag.go`. Before a downloaded song enters
@@ -254,13 +276,8 @@ Fix (branch `ci/anchor-send`, based on master; no search-index work):
 
 ## In progress (exact next step)
 
-1. YouTube pill in search (one word, "YouTube"): searches all of YouTube only on a tap (or
-   Enter on that pill), never while typing, and is offered when nothing matches. Rows show the
-   upload's own title, channel and length; play, like, add to playlist, download, synced like
-   any saved song. Saved under the upload's own name (no artist/album matching); the files are
-   left alone by later lookups and shown in the Library. A pasted YouTube link opens that
-   upload. Title and artist editable after saving. Live streams and very long videos get a
-   clear limit. Test with a long full-album upload.
+1. YouTube pill: done in 0.1.45 (above). Possible later: split a full-album upload by its
+   chapters.
 2. Artists: Follow on every artist page, Following tab and Home "Your artists" with pictures,
    new songs on Home checked sparingly, synced across devices; Discography (full list on open,
    cached; `YTMArtist` reads only carousels today).

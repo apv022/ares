@@ -63,15 +63,17 @@ type LocalTrack struct {
 	Album       string        `json:"album,omitempty"`
 	TrackNumber int           `json:"track_number,omitempty"`
 	// AlbumArtist files a compilation together ("Various Artists"); Year is its release year.
-	AlbumArtist string    `json:"album_artist,omitempty"`
-	Year        int       `json:"year,omitempty"`
-	Path        string    `json:"path"`
-	Hash        string    `json:"hash"`
-	Type        string    `json:"type"`
-	Size        int64     `json:"size"`
-	DurationMS  int64     `json:"duration_ms,omitempty"`
-	Source      string    `json:"source,omitempty"`
-	Added       time.Time `json:"added"`
+	AlbumArtist string `json:"album_artist,omitempty"`
+	Year        int    `json:"year,omitempty"`
+	// Upload marks a song saved from the YouTube pill under the upload's own name.
+	Upload     bool      `json:"upload,omitempty"`
+	Path       string    `json:"path"`
+	Hash       string    `json:"hash"`
+	Type       string    `json:"type"`
+	Size       int64     `json:"size"`
+	DurationMS int64     `json:"duration_ms,omitempty"`
+	Source     string    `json:"source,omitempty"`
+	Added      time.Time `json:"added"`
 	// Artwork is cover art found in or beside the file, kept as a square JPEG.
 	Artwork *record.Media `json:"artwork,omitempty"`
 	// Recording is the music index song (MusicBrainz recording ID) this file was saved for.

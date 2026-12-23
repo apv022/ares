@@ -5,6 +5,8 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   let state = null;
 
+  // Server errors can carry Go's "sol: code:" prefix from a wrapped error; people see the words.
+  const plainError = (m) => String(m || '').replace(/\bsol: [a-z_]+: /g, '');
   async function api(path, opts = {}) {
     const headers = Object.assign({ 'X-Ares': '1' }, opts.headers || {});
     const res = await fetch(path, Object.assign({ credentials: 'same-origin' }, opts, { headers }));
@@ -14,7 +16,7 @@
     const text = await res.text();
     let body = null;
     try { body = text ? JSON.parse(text) : null; } catch (_) { body = null; }
-    if (!res.ok) throw new Error((body && body.error && body.error.message) || ('HTTP ' + res.status));
+    if (!res.ok) throw new Error(plainError((body && body.error && body.error.message) || ('HTTP ' + res.status)));
     return body;
   }
   const act = (name, args) => api('/api/action/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args || {}) });
@@ -255,7 +257,7 @@
         if (it.elsewhere) items.push({ label: 'Download to this device', icon: 'i-download', fn: () => bringBack([it.track], it.title) });
         else items.push({ label: 'Offload to free space', icon: 'i-download', hint: 'Keep it on your Anchor or another computer', fn: () => openOffload([it.track], it.title) });
       }
-      items.push({ label: 'Edit album labels', fn: () => editLabels(it) });
+      items.push({ label: it.local_file ? 'Edit title, artist, album' : 'Edit album labels', fn: () => editLabels(it) });
       items.push({ label: 'Remove from Library', icon: 'i-x', fn: async () => { await act('ares.unsave', { artist: it.artist, track: it.track }); await loadLibraryData(); toast('Removed from Library'); rerenderLibraryIfOpen(); } });
     }
     return items;
@@ -449,7 +451,8 @@
           // After a restart the host no longer remembers which results it offered: look the
           // song up again, then save it.
           if (!/search again/i.test(err.message || '')) throw err;
-          await act('ares.songs', { query: (e.name ? e.name + ' ' : '') + e.title }).catch(() => []);
+          if (e.upload) await act('ares.yt_uploads', { query: 'https://youtu.be/' + e.yt }).catch(() => []);
+          else await act('ares.songs', { query: (e.name ? e.name + ' ' : '') + e.title }).catch(() => []);
           ref = await act('ares.song_save', hint);
         }
       } else ref = await act('ares.index_play', { id: e.idx });
@@ -1808,10 +1811,45 @@
   let searchSerial = 0, lastSearch = null, searchFilter = 'all';
   $('search-filter').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    searchFilter = b.dataset.filter;
-    for (const x of $('search-filter').children) x.setAttribute('aria-pressed', String(x === b));
-    renderResults();
+    setFilter(b.dataset.filter);
   });
+  // ---------- All of YouTube ----------
+  // The YouTube pill searches every upload (APV: obscure albums the catalogs don't have), only
+  // when it is tapped or a search is sent with it chosen. What plays from it is saved under the
+  // upload's own title and channel, with no matching to an artist or album.
+  const isYouTubeLink = (q) => /^(https?:\/\/)?((www|m|music)\.)?(youtu\.be\/|youtube\.com\/(watch|shorts\/|live\/|embed\/))/i.test(q.trim());
+  function uploadEntry(u) {
+    return { artist: 'yt', track: 'yt:' + u.id, yt: u.id, upload: true, pending: true, title: u.title || 'YouTube video', name: u.channel || '',
+      album: '', artwork: null, durationMs: u.duration_ms || 0, credits: [], from: 'YouTube', thumb: u.thumb || '' };
+  }
+  async function loadUploads() {
+    const r = lastSearch;
+    if (!r || r.uploads || r.uploadsLoading) return;
+    r.uploadsLoading = true; r.uploadsError = '';
+    renderResults();
+    try { r.uploads = await act('ares.yt_uploads', { query: r.query }); }
+    catch (err) { r.uploadsError = err.message || 'YouTube didn’t answer.'; }
+    r.uploadsLoading = false;
+    if (r === lastSearch) renderResults();
+  }
+  function drawUploads(box, r) {
+    if (r.uploadsLoading || (!r.uploads && !r.uploadsError)) { for (let i = 0; i < 6; i++) box.append(el('div', 'skeleton-row')); return; }
+    if (r.uploadsError) { box.append(el('p', 'empty-note', 'YouTube search didn’t work this time. ' + r.uploadsError)); return; }
+    if (!r.uploads.length) { box.append(el('p', 'empty-note', 'Nothing on YouTube for “' + r.query + '”.')); return; }
+    box.append(el('p', 'hint', 'Everything on YouTube. What you play is saved under the upload’s own name.'));
+    const ok = r.uploads.filter(u => !u.note).map(uploadEntry);
+    for (const u of r.uploads) {
+      if (u.note) { box.append(resultRow({ art: idxArt(u.title, 'sm', ytImg(u.thumb)), title: u.title || 'YouTube video', sub: [u.channel, u.note].filter(Boolean).join(' · '), onTap: () => toast(u.note, true) })); continue; }
+      const i = ok.findIndex(e => e.yt === u.id);
+      box.append(songRow(ok[i], ok, i, 'YouTube'));
+    }
+  }
+  function youTubeOffer(box, q) {
+    const p = el('p', 'hint center yt-offer');
+    const b = button('Search all of YouTube', 'tinted small', () => setFilter('youtube')); b.prepend(svg('i-search', 16));
+    p.append(document.createTextNode('Not the one? '), b);
+    box.append(p);
+  }
 
   // Search history (this browser only) and suggestions from what this host already knows.
   const searchesKey = 'ares-searches';
@@ -1869,7 +1907,10 @@
     // On a phone, put the keyboard away so the results get the whole screen.
     if (matchMedia('(pointer: coarse)').matches) $('q').blur();
     const serial = ++searchSerial;
-    lastSearch = { query: q, peer: null, index: null, live: false, loading: true, yt: null, ytError: '', indexError: '' };
+    lastSearch = { query: q, peer: null, index: null, live: false, loading: true, yt: null, ytError: '', indexError: '', uploads: null };
+    // A pasted YouTube link opens that upload.
+    if (isYouTubeLink(q)) { lastSearch.loading = false; setFilter('youtube'); return; }
+    if (searchFilter === 'youtube') loadUploads();
     renderResults();
     const keep = (r) => serial === searchSerial ? r : Promise.reject(new Error('stale'));
     const peer = act('ares.search', { query: q }).then(keep).then(async (r) => { await loadLibraryData(); lastSearch.peer = r; renderResults(); }).catch(() => {});
@@ -2011,7 +2052,7 @@
     }
     return prev[b.length] <= (b.length >= 8 ? 2 : 1);
   }
-  function setFilter(f) { searchFilter = f; for (const x of $('search-filter').children) x.setAttribute('aria-pressed', String(x.dataset.filter === f)); renderResults(); }
+  function setFilter(f) { searchFilter = f; for (const x of $('search-filter').children) x.setAttribute('aria-pressed', String(x.dataset.filter === f)); if (f === 'youtube') loadUploads(); renderResults(); }
   // Results arrive from several sources a moment apart. A tap must never be lost to that:
   // while a finger or button is down on the list, updates wait until it lifts (and its click
   // has landed), and an update that would draw the same rows leaves the rows in place.
@@ -2041,6 +2082,7 @@
     const ix = r.index || { songs: [], artists: [], albums: [] };
     const peer = r.peer || { hits: [], library: [] };
     const q = r.query;
+    if (searchFilter === 'youtube') { drawUploads(box, r); return; }
     // Songs: what is saved first, then the index, one row per song.
     const saved = (peer.library || []).map(it => Object.assign(entryFromLib(it), it.recording ? { idx: it.recording } : {}));
     const savedIdx = new Set(saved.map(e => e.idx).filter(Boolean));
@@ -2078,8 +2120,9 @@
       return;
     }
     if (!songs.length && !artists.length && !albums.length && !peerArtists.length) {
-      const why = [r.indexError, r.ytError ? 'YouTube: ' + r.ytError : ''].filter(Boolean).join(' ');
+      const why = plainError([r.indexError, r.ytError ? 'YouTube: ' + r.ytError : ''].filter(Boolean).join(' '));
       box.append(el('p', 'empty-note', r.loading ? 'Searching…' : why ? 'Search didn’t work this time. ' + why : 'Nothing found for “' + q + '”. Check the spelling or try the artist’s name.'));
+      if (!r.loading) youTubeOffer(box, q);
       return;
     }
     const sec = (title, filter, count) => {
@@ -2135,6 +2178,7 @@
       for (const a of albums) box.append(resultRow({ art: idxArt(a.title, 'sm', a.yt ? ytImg(a.thumb) : coverURL(a.id)), title: a.title, sub: [a.type || 'Album', a.artist, a.year].filter(Boolean).join(' · '), onTap: () => a.yt ? openYTAlbum(a.id) : openIndexAlbum(a.id) }));
     }
     if (r.loading) box.append(el('p', 'hint center', 'Looking up more…'));
+    else if (searchFilter === 'all' || searchFilter === 'songs') youTubeOffer(box, q);
   }
 
   // ---------- Index artist and album pages ----------
@@ -2467,6 +2511,11 @@
   let editingLabel = null;
   function editLabels(it, tags = {}) {
     editingLabel = { artist: it.artist, track: it.track };
+    // A saved file's title and artist can change too (written into the file as well).
+    const file = !!it.local_file;
+    $('library-song-title-row').hidden = $('library-artist-row').hidden = !file;
+    $('library-song-title').value = it.title || ''; $('library-artist').value = it.name || '';
+    editingLabel.file = file ? { title: it.title || '', artist: it.name || '' } : null;
     $('library-album').setCustomValidity('');
     $('library-album').value = it.album || tags.album || '';
     $('library-track-number').value = it.track_number || tags.track_number || '';
@@ -2480,7 +2529,9 @@
     const submit = e.submitter;
     if (submit) submit.disabled = true;
     try {
-      await act('ares.library_edit', { ...editingLabel, album: $('library-album').value,
+      const f = editingLabel.file, title = $('library-song-title').value.trim(), artist = $('library-artist').value.trim();
+      if (f && title && (title !== f.title || artist !== f.artist)) await act('ares.song_rename', { track: editingLabel.track, title, artist });
+      await act('ares.library_edit', { artist: editingLabel.artist, track: editingLabel.track, album: $('library-album').value,
         track_number: Number($('library-track-number').value || 0) });
       $('library-editor').close();
       await loadLibrary();
@@ -2676,7 +2727,7 @@
       for (const [id, label, items] of [
         ['liked','Liked tracks', savedTracks.filter(it => it.liked)],
         ['artists','Artists',followCache],
-        ['playlists','Playlists',savedPlaylists],['albums','Albums',Array.from(new Map(savedTracks.filter(it => it.album).map(it => [albumKey(it),it])).values())],['downloads','On this host',savedTracks.filter(it => it.local_file || it.verified_on_host || it.own_source)]]) {
+        ['playlists','Playlists',savedPlaylists],['uploads','From YouTube',savedTracks.filter(it => it.upload)],['albums','Albums',Array.from(new Map(savedTracks.filter(it => it.album).map(it => [albumKey(it),it])).values())],['downloads','On this host',savedTracks.filter(it => it.local_file || it.verified_on_host || it.own_source)]].filter(([id, , items]) => id !== 'uploads' || items.length)) {
         const b = el('button','collection'); b.dataset.shortcut = id;
         const text = el('span','txt'); text.append(el('strong',null,label),el('small',null,items.length + ' ' + (['artists','albums','playlists'].includes(id) ? id : 'tracks').replace(/s$/,items.length===1?'':'s')));
         b.append(text);
@@ -2696,12 +2747,17 @@
     $('stats').hidden = libTab !== 'stats';
     if (libTab === 'stats') { $('library-controls').hidden = true; $('library-export').hidden = true; renderStats(); return; }
     if (!state.listener && libTab === 'downloads') act('ares.library_folder').then((f) => { $('incoming-path').textContent = 'Library folder: ' + f.dir + ' · incoming: ' + f.incoming; }).catch(() => {});
-    const listTab = ['saved', 'liked', 'downloads'].includes(libTab);
+    $('library-tabs').querySelector('[data-lib="uploads"]').hidden = !savedTracks.some(it => it.upload) && libTab !== 'uploads';
+    const listTab = ['saved', 'liked', 'downloads', 'uploads'].includes(libTab);
     $('library-controls').hidden = !listTab && libTab !== 'albums';
     $('library-sort').parentElement.hidden = libTab !== 'saved';
     $('library-export').hidden = libTab !== 'saved' && libTab !== 'albums';
-    if (libTab === 'saved' || libTab === 'liked' || libTab === 'downloads') {
+    if (libTab === 'saved' || libTab === 'liked' || libTab === 'downloads' || libTab === 'uploads') {
       let list = filtered(savedTracks);
+      if (libTab === 'uploads') {
+        list = list.filter(it => it.upload);
+        note.textContent = 'Uploads you played from the YouTube pill in Search, saved under their own names. Rename one from its menu.';
+      }
       if (libTab === 'liked') {
         list = list.filter(it => it.liked).sort((a, b) => (b.liked_at || '').localeCompare(a.liked_at || ''));
         note.textContent = 'Likes are private to this host. Liking a track saves it.';

@@ -90,6 +90,7 @@
       <button type="button" data-filter="songs" aria-pressed="false">Songs</button>
       <button type="button" data-filter="albums" aria-pressed="false">Albums</button>
       <button type="button" data-filter="artists" aria-pressed="false">Artists</button>
+      <button type="button" data-filter="youtube" aria-pressed="false" title="Search all of YouTube, for uploads the music catalogs don't have">YouTube</button>
     </div>
     <p class="hint" id="discover-hint"></p>
     <div id="results" class="results" aria-live="polite"></div>
@@ -124,6 +125,7 @@
       <button type="button" data-lib="liked" aria-pressed="false">Liked</button>
       <button type="button" data-lib="albums" aria-pressed="false">Albums</button>
       <button type="button" data-lib="artists" aria-pressed="false">Artists</button>
+      <button type="button" data-lib="uploads" aria-pressed="false" hidden>From YouTube</button>
       <button type="button" data-lib="downloads" aria-pressed="false">Downloads</button>
       <button type="button" data-lib="history" aria-pressed="false">History</button>
       <button type="button" data-lib="stats" aria-pressed="false">Stats</button>
@@ -471,9 +473,11 @@
 </dialog>
 
 <dialog id="library-editor" aria-labelledby="library-editor-title">
-  <h2 id="library-editor-title">Private library labels</h2>
+  <h2 id="library-editor-title">Edit song details</h2>
   <p class="hint">Labels organize your collection on this host. They do not change the artist’s catalog.</p>
   <form id="library-editor-form">
+    <label id="library-song-title-row" hidden>Title <input id="library-song-title" maxlength="200"></label>
+    <label id="library-artist-row" hidden>Artist <input id="library-artist" maxlength="120"></label>
     <label>Album <input id="library-album" maxlength="120"></label>
     <label>Track number <input id="library-track-number" type="number" min="1" max="999" step="1"></label>
     <div class="row-actions">

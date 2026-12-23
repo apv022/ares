@@ -468,10 +468,21 @@ func (n *Node) rehashChanged(root string) {
 			continue
 		}
 		quality, _ := inspectFile(st.path, typ, size)
+		// Labels inside the file win: a song renamed on another device comes back renamed.
+		var tags media.MP4Tags
+		if typ == "audio/mp4" && size <= 64<<20 {
+			if data, err := os.ReadFile(st.path); err == nil {
+				tags, _ = media.ReadMP4Tags(data)
+			}
+		}
 		lf.mu.Lock()
 		if st.i < len(lf.local) && lf.local[st.i].Hash == st.old {
 			lt := &lf.local[st.i]
 			lt.Hash, lt.Size, lt.Type, lt.Mod = hash, size, typ, info.ModTime().UnixNano()
+			if strings.TrimSpace(tags.Title) != "" {
+				lt.Title = clip(strings.TrimSpace(tags.Title), 200)
+				lt.Artist = firstNonEmpty(clip(tags.Artist, 120), lt.Artist)
+			}
 			if quality.Duration > 0 {
 				lt.Quality, lt.DurationMS = quality, quality.Duration
 			}

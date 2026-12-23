@@ -436,6 +436,45 @@
       "effect": "read"
     },
     {
+      "name": "ares.yt_uploads",
+      "description": "Search all of YouTube (any upload, not only music the index or YouTube Music knows), or open a pasted YouTube link. Songs played from it are saved under the upload's own title and channel.",
+      "input": {
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.song_rename",
+      "description": "Change a saved song's title and artist, in the library and inside its file.",
+      "input": {
+        "type": "object",
+        "required": [
+          "track",
+          "title"
+        ],
+        "properties": {
+          "artist": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
       "name": "ares.yt_album",
       "description": "Open a YouTube Music album: its details and tracks.",
       "input": {

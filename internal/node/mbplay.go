@@ -209,7 +209,7 @@ func (n *Node) downloadVideo(ctx context.Context, vid string, s *IndexSong) (str
 		return "", sol.Errorf("source_failed", "Host storage unavailable.")
 	}
 	defer os.RemoveAll(dir)
-	data, err := n.ytDownload(ctx, dir, vid, nil)
+	data, err := n.ytDownload(ctx, dir, vid, false, nil)
 	if err != nil {
 		return "", err
 	}

@@ -593,6 +593,18 @@ func (n *Node) EditLibraryMetadata(artist, track, album string, number int, dry 
 	if album == "" && number != 0 {
 		return nil, sol.Errorf("bad_request", "name the album before adding a track number")
 	}
+	// A saved file: the labels change in the library and inside the file.
+	if artist == n.ArtistID() {
+		if lt := n.localByID(track); lt != nil {
+			it := &LibraryItem{Artist: artist, Track: track, Title: lt.Title, Name: lt.Artist, Album: album, TrackNumber: number, LocalImport: true}
+			if dry {
+				return it, nil
+			}
+			n.editLocal(track, func(l *LocalTrack) bool { l.Album, l.TrackNumber = album, number; return true })
+			n.rewriteFileTags(track)
+			return it, nil
+		}
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for i, old := range n.library {
@@ -655,6 +667,7 @@ type LibraryView struct {
 	// AlbumArtist and Year are a saved file's (LocalTrack).
 	AlbumArtist string `json:"album_artist,omitempty"`
 	Year        int    `json:"year,omitempty"`
+	Upload      bool   `json:"upload,omitempty"`
 	// Artwork is the catalog's artwork, for tracks without their own.
 	Artwork *record.Media `json:"artwork,omitempty"`
 }
@@ -691,7 +704,7 @@ func (n *Node) Library() []LibraryView {
 		lt := locals[i]
 		lv := LibraryView{LibraryItem: LibraryItem{Artist: n.key.ID(), Track: lt.ID, Title: lt.Title, Name: lt.Artist, Added: lt.Added,
 			Album: lt.Album, TrackNumber: lt.TrackNumber, LocalImport: true, Liked: lt.Liked, LikedAt: lt.LikedAt}, Quality: lt.Quality, LocalFile: true, Source: lt.Source, Aliases: lt.Aliases, KeptPath: lt.Path, Recording: lt.Recording,
-			IndexArtist: indexed[lt.ID][0], IndexAlbum: indexed[lt.ID][1], AlbumArtist: lt.AlbumArtist, Year: lt.Year}
+			IndexArtist: indexed[lt.ID][0], IndexAlbum: indexed[lt.ID][1], AlbumArtist: lt.AlbumArtist, Year: lt.Year, Upload: lt.Upload}
 		info, err := os.Lstat(filepath.Join(root, lt.Path))
 		here := err == nil && info.Size() == lt.Size
 		// Not on this device, but in Sol Drive: it plays from my other devices.

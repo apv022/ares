@@ -20,6 +20,22 @@ func TestRealServices(t *testing.T) {
 	n.ytmURL = "" // the real YouTube Music API
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
+	// The YouTube pill: an album the catalogs don't have (APV's example, Dec 23), posted as one
+	// long upload. Logged so the Real services run shows what people would see.
+	if ups, err := n.YouTubeUploads(ctx, "alan parsons project freudiana"); err != nil || len(ups) == 0 {
+		t.Errorf("YouTube uploads: %d, %v", len(ups), err)
+	} else {
+		long := 0
+		for i, u := range ups[:min(8, len(ups))] {
+			t.Logf("YouTube upload %d: %s %q by %q, %d min %s", i, u.ID, u.Title, u.Channel, u.DurationMS/60000, u.Note)
+			if u.DurationMS > 30*60*1000 {
+				long++
+			}
+		}
+		if long == 0 {
+			t.Logf("no upload over 30 minutes in the first results")
+		}
+	}
 	// YouTube Music's own API, read the way ytmusicapi does.
 	if songs, err := n.YTMSearchSongs(ctx, "xxxtentacion"); err != nil || len(songs) == 0 {
 		t.Errorf("YTM songs: %d, %v", len(songs), err)
