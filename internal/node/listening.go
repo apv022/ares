@@ -524,6 +524,21 @@ func (n *Node) Lyrics(ctx context.Context, artist, track, draft string) (map[str
 	}
 	tags, local, why := n.flacTagsReason(ctx, ref)
 	out := map[string]any{"available": false}
+	if tags.Lyrics == "" && artist == n.ArtistID() {
+		// A saved song: lyrics kept beside it, fetched from YouTube Music if not yet.
+		if lt := n.localByID(track); lt != nil {
+			if text := n.fetchLyrics(ctx, *lt); text != "" {
+				if tags.HasGain {
+					out["gain_db"] = tags.TrackGainDB
+				}
+				out["available"], out["text"], out["source"] = true, text, "YouTube Music, kept with the song"
+				if lines := parseLRC(text); len(lines) > 0 {
+					out["synced"] = lines
+				}
+				return out, nil
+			}
+		}
+	}
 	if tags.HasGain {
 		// ReplayGain from the same verified file, for volume leveling.
 		out["gain_db"] = tags.TrackGainDB

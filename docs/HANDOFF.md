@@ -114,6 +114,31 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.43: group 1 (player fixes, play delay, Radio, lyrics)
+
+- Covers: `media.SquareCover` trims flat bars (`trimBars`: black above/below, grey at the
+  sides of a YouTube video picture) when what's left is square; a plain cover keeps its frame.
+  `RepairCovers` (coverrepair.go) redoes saved covers once (marker `covers-v2`), on Start and
+  in phone mode. YouTube thumbnails are cached again (`thumbs-v2`, `/api/ytimg?v=2`).
+  Tests: `TestSquareCoverDropsVideoBars`, `TestRepairCovers`.
+- Full player on wide screens: the volume slider and the lyric line have grid places (they
+  were auto-placed at the top); the repeat-one "1" sits inside the icon. `TestPlayerShot`
+  (ARES_SHOTS) takes the player at 412, 1024, 1280, 1642 and 1920 px.
+- Radio button: `startRadio` (app.js) plays YouTube Music's mix for the song (ares.song_radio),
+  after songs queued by hand, turns repeat off, falls back to Ares catalogs, and says when
+  nothing was found. Before, it asked only Ares catalogs and the toast was hidden. Test:
+  `TestRadioButton`.
+- Play delay: an index song used a yt-dlp search run and then waited for the whole download.
+  `ares.index_find` (`FindIndexVideo`, mbplay.go) finds the upload with YouTube Music's API
+  and the same matching rules; the app then streams it like a Songs result and `song_save`
+  with `recording` links it. Test: `TestFindIndexVideo`. Real YouTube times can't be measured
+  from the cloud machine (YouTube's bot check); saved songs and My Anchor start at once.
+- Lyrics: songlyrics.go. A song saved from YouTube gets YouTube Music's lyrics (watch page,
+  lyrics tab) beside the audio as `<name>.lrc` in the library folder; `Lyrics()` reads it (or
+  fetches it once); `FillLyrics` does earlier songs once, 5 s apart (marker `lyrics-v1`); a
+  song with none is not asked again for 30 days. Not synced yet. Test: `TestSavedSongLyrics`
+  (made-up text).
+
 ## 0.1.42: My Anchor on computers (APV, Dec 23, laptop "solarae", server "Homelab")
 
 My Anchor on a computer did nothing, with no message. Three causes, all fixed:

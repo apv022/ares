@@ -441,6 +441,7 @@ func (n *Node) importDownloaded(ctx context.Context, dir, source string) (string
 		return "", sol.Errorf("source_failed", "The song downloaded but couldn’t be saved: "+clip(err.Error(), 160))
 	}
 	if len(r.Imported) == 1 {
+		n.lyricsLater(r.Imported[0].ID) // kept beside the song (songlyrics.go)
 		return r.Imported[0].ID, nil
 	}
 	if len(r.Imported) == 0 && len(r.Existing) == 1 {

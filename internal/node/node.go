@@ -97,6 +97,8 @@ type Node struct {
 	anchorClose func()
 	// thumbFake stands in for fetching YouTube pictures in tests (no network there).
 	thumbFake func(raw string) ([]byte, error)
+	// lyricsGap spaces out the one-time lyrics pass for songs saved before 0.1.43.
+	lyricsGap time.Duration
 	sync      *librarySync
 	lib       *libraryFolder
 	torrents  *torrentState
@@ -125,7 +127,7 @@ func Open(opts Options) (*Node, error) {
 	_ = os.Chmod(opts.Dir, 0o700)
 	n := &Node{bundled: opts.Bundled, pythonHome: opts.PythonHome, helperEnv: opts.HelperEnv, jsRuntime: opts.JSRuntime, place: opts.Place, dir: opts.Dir, sol: opts.Sol, logf: opts.Logf, now: opts.Now,
 		follows: map[string]*Follow{}, records: map[string]*cachedRecord{}, bad: map[string]time.Time{},
-		fetching: map[string]chan struct{}{}}
+		fetching: map[string]chan struct{}{}, lyricsGap: 5 * time.Second}
 	if n.logf == nil {
 		n.logf = log.Printf
 	}
@@ -318,7 +320,7 @@ func (n *Node) Start(ctx context.Context) {
 		}()
 	}
 	n.wg.Add(1)
-	go func() { defer n.wg.Done(); n.RepairCovers(ctx) }()
+	go func() { defer n.wg.Done(); n.RepairCovers(ctx); n.FillLyrics(ctx) }()
 	n.StartLibrarySync(ctx)
 }
 
