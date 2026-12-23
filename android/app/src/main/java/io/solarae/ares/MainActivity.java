@@ -158,10 +158,13 @@ public final class MainActivity extends Activity {
         // A send to Sol Drive that Android or the person stopped goes on from where it was.
         SendService.resume(getApplicationContext());
         SendService.listener = this::showSend;
+        ticker.removeCallbacks(tick);
+        ticker.postDelayed(tick, 30000);
         if (SendService.running()) showSend(SendService.sent(), SendService.total(), false, false);
     }
 
     @Override protected void onPause() {
+        ticker.removeCallbacks(tick);
         SendService.listener = null;
         super.onPause();
     }
@@ -186,8 +189,22 @@ public final class MainActivity extends Activity {
 
     private void syncDrive() {
         final java.io.File lib = library();
-        new Thread(() -> DriveSync.run(getApplicationContext(), lib), "ares-drive").start();
+        new Thread(() -> {
+            int copied = DriveSync.run(getApplicationContext(), lib);
+            if (copied > 0) runOnUiThread(() -> { if (view != null) view.evaluateJavascript("window.aresSynced && window.aresSynced()", null); });
+        }, "ares-drive").start();
     }
+
+    /** This device with Sol Drive: while Ares is open, changes from the other devices come in
+     *  every 30 seconds, not only when the app is opened. */
+    private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if ("phone".equals(prefs.getString("mode", "")) && !prefs.getString("drive", "").isEmpty()
+                && !prefs.getBoolean(SendService.PENDING, false)) syncDrive();
+            ticker.postDelayed(this, 30000);
+        }
+    };
 
     private void chooseDrive() {
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);

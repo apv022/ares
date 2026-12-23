@@ -1703,9 +1703,14 @@
   $('phone-drive-pick').onclick = () => window.AresNative?.chooseDriveFolder?.();
   window.aresDriveChanged = () => { if (window.AresNative?.driveFolder) $('phone-drive-name').textContent = window.AresNative.driveFolder() || 'No folder chosen'; };
   const syncDrive = () => { try { window.AresNative?.syncDrive?.(); } catch (_) {} };
+  // The phone (This device) copied new changes from Sol Drive: Home shows them at once.
+  window.aresSynced = () => { if (tabNow === 'home') guard(renderHome)(); };
   // ---------- Home ----------
   async function renderHome() {
     checkOneLibrary();
+    // This device on a phone: pick up what the other devices played, liked and saved first
+    // (Sol Drive's copies arrive through the app), so Recents and likes match them.
+    if (window.AresNative?.syncDrive && state && !state.in_sol && !state.listener) await act('ares.sync_status').catch(() => {});
     const [hist, follows, lists] = await Promise.all([act('ares.history', { limit: 12 }), act('ares.follows'), act('ares.playlists')]);
     await loadLibraryData();
     const box = $('home-shelves'); box.replaceChildren();

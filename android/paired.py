@@ -567,8 +567,19 @@ def move(drive):
     control("Settings")
     reveal("This device.*")
     control("This device.*")
-    control("Home", True)
-    wait("Harbor in Listen again on This device", lambda: any(re.search("Harbor", t) for t, _ in screen_labels()), 180)
+    control("Home|Search|Library", False)
+
+    def home_has(title):
+        def probe():
+            # A person opening Home again from the bar at the bottom.
+            homes = [b for t, b in screen_labels() if t == "Home"]
+            if homes:
+                x, y, r, bb = map(int, re.findall(r"-?\d+", max(homes, key=lambda b: int(re.findall(r"-?\d+", b)[1]))))
+                shell("input", "tap", str((x + r) // 2), str((y + bb) // 2))
+            time.sleep(2)
+            return any(re.search(title, t) for t, _ in screen_labels())
+        return probe
+    wait("Harbor in Listen again on This device", home_has("Harbor"), 180)
     capture("device-history")
     print("PASS This device shows what was played on My Anchor", flush=True)
     control("Settings")
@@ -577,7 +588,7 @@ def move(drive):
     control("My Anchor.*")
     control("Home|Search|Library", False)
     print("Back on My Anchor %.1fs after the tap" % (time.monotonic() - switched), flush=True)
-    wait("Harbor in Listen again on My Anchor", lambda: any(re.search("Harbor", t) for t, _ in screen_labels()), 60)
+    wait("Harbor in Listen again on My Anchor", home_has("Harbor"), 60)
     print("PASS both ways, same history", flush=True)
 
 
