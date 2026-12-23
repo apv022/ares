@@ -113,9 +113,11 @@ type Node struct {
 	syncStarted atomic.Bool
 	syncRun     sync.Mutex // one SyncLibrary at a time
 	adoptRun    sync.Mutex // one AdoptLibraryFolder at a time
-	onConfig    func()     // called after settings change (restarts listeners)
-	lst         *listeners
-	wg          sync.WaitGroup
+	// audioSources, when set (tests), replace the default sources (yt-dlp).
+	audioSources []audioSource
+	onConfig     func() // called after settings change (restarts listeners)
+	lst          *listeners
+	wg           sync.WaitGroup
 }
 
 // Open loads (or creates) a node in opts.Dir.
@@ -326,6 +328,7 @@ func (n *Node) Start(ctx context.Context) {
 	n.wg.Add(1)
 	go func() { defer n.wg.Done(); n.watchFollowed(ctx) }()
 	n.StartLibrarySync(ctx)
+	n.StartSeedFetch(ctx)
 }
 
 // libraryInSolDrive reports whether the library folder is inside Sol Drive, where every

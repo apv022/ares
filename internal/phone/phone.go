@@ -86,6 +86,7 @@ func Start(o Options) (*Running, error) {
 		n.FillLyrics(context.Background())
 		n.RetagFiles(context.Background())
 	}()
+	n.StartSeedFetch(context.Background()) // the music index searched while typing
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		n.Stop()

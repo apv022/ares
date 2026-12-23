@@ -1,0 +1,79 @@
+name: Music index
+# Builds the song list Ares searches on the device while you type (ares-music-index.json.gz)
+# from MusicBrainz's canonical data (CC0, https://musicbrainz.org/doc/Canonical_MusicBrainz_data),
+# on GitHub so nobody's machine does the work (APV, Dec 23). It attaches the file to the
+# "music-index" release, a pre-release that is never "latest", so it doesn't change the app's
+# release, version numbers or Sol's update list. App releases come only from pushes to master
+# (android-release.yml); this workflow never pushes.
+on:
+  workflow_dispatch:
+    inputs:
+      songs:
+        description: How many songs to keep
+        default: '200000'
+  schedule:
+    - cron: '17 6 3,18 * *' # after MusicBrainz's dumps on the 1st and 15th
+permissions:
+  contents: read
+concurrency:
+  group: music-index
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Find the newest canonical dump
+        id: dump
+        run: |
+          set -euo pipefail
+          base=https://data.metabrainz.org/pub/musicbrainz/canonical_data/
+          dir=$(curl -fsSL --retry 3 "$base" | grep -oE 'musicbrainz-canonical-dump-[0-9]{8}-[0-9]{6}/' | sort -u | tail -1)
+          test -n "$dir"
+          file=$(curl -fsSL --retry 3 "$base$dir" | grep -oE 'musicbrainz-canonical-dump-[0-9]{8}-[0-9]{6}\.tar\.zst' | sort -u | tail -1)
+          test -n "$file"
+          echo "url=$base$dir$file" >> "$GITHUB_OUTPUT"
+          echo "name=${dir%/}" >> "$GITHUB_OUTPUT"
+          echo "Newest dump: $base$dir$file"
+      - name: Download and unpack the two files needed
+        env:
+          URL: ${{ steps.dump.outputs.url }}
+        run: |
+          set -euo pipefail
+          mkdir -p dump && cd dump
+          curl -fSL --retry 3 -o dump.tar.zst "$URL"
+          ls -l dump.tar.zst
+          tar --zstd -tf dump.tar.zst | head -20
+          tar --zstd -xf dump.tar.zst --wildcards '*canonical_musicbrainz_data.csv' '*canonical_recording_redirect.csv'
+          rm dump.tar.zst
+          find . -name '*.csv' -exec ls -l {} \; -exec sh -c 'head -3 "$1"' _ {} \;
+      - name: Build the index
+        env:
+          SONGS: ${{ github.event.inputs.songs || '200000' }}
+        run: |
+          set -euo pipefail
+          canon=$(find dump -name canonical_musicbrainz_data.csv | head -1)
+          red=$(find dump -name canonical_recording_redirect.csv | head -1)
+          go run ./cmd/aresseed -canonical "$canon" -redirects "$red" -songs "$SONGS" -out ares-music-index.json.gz
+          sha256sum ares-music-index.json.gz > SHA256SUMS
+          cat SHA256SUMS
+          zcat ares-music-index.json.gz | head -c 600; echo
+      - name: Attach to the music-index release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DUMP: ${{ steps.dump.outputs.name }}
+        run: |
+          set -euo pipefail
+          notes="The song list Ares searches on the device, built from MusicBrainz canonical data ($DUMP, CC0). Not an app release."
+          if ! gh release view music-index --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create music-index --repo "$GITHUB_REPOSITORY" --title "Music index" --notes "$notes" --prerelease --latest=false --target "$GITHUB_SHA"
+          else
+            gh release edit music-index --repo "$GITHUB_REPOSITORY" --notes "$notes" --prerelease --latest=false
+          fi
+          gh release upload music-index ares-music-index.json.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber

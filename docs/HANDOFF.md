@@ -66,7 +66,38 @@ Open: what This device keeps on the phone (today it copies all of Sol Drive) is 
   peer sources later. This comes right after the one-library release, ahead of the list below.
   Today: suggestions while typing (`renderSuggest` in `app.js`) come only from the library and
   past searches; pressing search asks MusicBrainz and YouTube Music live (`YTSearch`).
-  Suggested design (not built yet):
+  Started on branch `search-index` (not released):
+  - Done: a prebuilt index (`music-seed.json.gz` in the Ares data folder, the same JSON shape
+    as `music-index.json`) is loaded read only and searched with what the device has seen
+    (`mbindex.go`: `loadSeed`, `allSongsLocked`; a played seed song is copied into the device's
+    own index). Suggestions while typing (`suggestFromIndex` in `app.js`) ask `ares.index_search`
+    with `live:false`, so nothing leaves the device; a tap plays the song. Tests:
+    `TestSeedSearchOffline`, `TestSeedSuggestionsInBrowser` (no request reaches the services).
+  - Done: `cmd/aresseed` builds the seed from MusicBrainz's canonical recordings CSV (columns
+    found by name; CC0) plus an optional popularity CSV (recording_mbid and a listen count),
+    keeping the most played songs (`-songs 200000`). Tested on sample rows only: the column
+    names are from MetaBrainz's documentation and need checking against a real dump.
+  - Done: search looks only at seed songs sharing the first three letters of each query word
+    (`indexSeedLocked`, `seedCandidatesLocked`). Measured with `ARES_SEED_BENCH=200000 go test
+    -run TestSeedScale ./internal/node` on the cloud machine (made-up titles): 5.3 MB file,
+    1.1 s to load, slowest search 0.12 s. Not measured on a phone yet.
+  - Done: `seedfetch.go` downloads `ares-music-index.json.gz` from the latest release about a
+    minute after start and checks it monthly; it must be listed in the release's SHA256SUMS
+    and match, or nothing changes (`TestFetchSeed`). Redirects only to GitHub's file hosts.
+  - Done: a "Search online for …" row under the suggestions runs the full search (MusicBrainz
+    and YouTube) for what the index lacks.
+  - **Blocked on APV:** building the real file needs MetaBrainz's dump site
+    (data.metabrainz.org), which this cloud session can't reach. Either APV allows that host
+    for the session, or approves a release workflow job that downloads the dumps on GitHub and
+    attaches `ares-music-index.json.gz` to each release (several GB of download per build).
+  - Done: "find audio for this song" is the `audioSource` interface (`audiosource.go`: Name,
+    Find, Save). `PlayIndexSong` asks the sources in order; yt-dlp (`youtubeSource`) is the only
+    one today. A peer source is a new type in that list. Test: `TestAudioSources`.
+  - Next after the data question: build the real file, check the column names, measure size and
+    search speed on the Android emulator, add the release job; share which video matched which
+    song across devices (the `source` events hold the hash and source; the index song's Video
+    could be filled from them).
+  Original design:
   - a prebuilt index file (MusicBrainz core data is CC0; check ListenBrainz popularity data and
     its licence for picking and ranking songs), shipped as a separate download and searched on
     the device while typing with no network; size it by measuring on a phone;
