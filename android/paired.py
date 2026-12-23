@@ -474,8 +474,13 @@ def move(drive):
     except RuntimeError:
         pass
     control("Home|Search|Library", False)
-    phone = "cd files/Music && find . -type f \\( -name '*.m4a' -o -name '*.wav' -o -name '*.mp3' -o -name '*.opus' -o -name '*.webm' \\) | sort; sha256sum Moved/*"
-    phone_before = shell(*ares, "sh", "-c", phone)
+    # Every audio file in the phone's library, by content: the phone's node may sort files into
+    # folders, but none may be added (copied down) or removed.
+    phone = "cd files/Music && find . -type f \\( -name '*.m4a' -o -name '*.wav' -o -name '*.mp3' -o -name '*.opus' -o -name '*.flac' -o -name '*.webm' \\) -exec sha256sum {} +"
+
+    def phone_audio():
+        return sorted(line.split()[0] for line in shell(*ares, "sh", "-c", phone).splitlines() if line.strip())
+    phone_before = phone_audio()
     control("Settings")
     reveal("My Anchor.*")
     control("My Anchor.*")
@@ -544,8 +549,12 @@ def move(drive):
     got = {line.split("  ", 1)[1]: line.split("  ", 1)[0] for line in sums.splitlines()}
     if got != songs:
         raise RuntimeError("Sol Drive's copies differ from the phone's songs")
-    if shell(*ares, "sh", "-c", phone) != phone_before:
-        raise RuntimeError("the phone's own music changed (something was copied down or removed)")
+    phone_after = phone_audio()
+    if phone_after != phone_before:
+        print("Phone library now:", shell(*ares, "sh", "-c", phone)[-2000:], flush=True)
+        raise RuntimeError("the phone's own music changed: %d audio files before, %d after" % (len(phone_before), len(phone_after)))
+    if len(phone_before) < count:
+        raise RuntimeError("the test songs are missing from the phone")
     host = list((drive / "Ares" / "Music" / "Moved").glob("*.m4a")) if (drive / "Ares" / "Music" / "Moved").is_dir() else []
     print("The Anchor's Sol Drive has %d of the %d songs so far" % (len(host), count), flush=True)
     capture("move-done")
