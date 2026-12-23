@@ -150,7 +150,11 @@ public final class MainActivity extends Activity {
     /** Coming back to Ares picks up what other devices changed in Sol Drive meanwhile. */
     @Override protected void onResume() {
         super.onResume();
-        if ("phone".equals(prefs.getString("mode", "")) && !prefs.getString("drive", "").isEmpty()) syncDrive();
+        // Not while the phone is moving to the Anchor: Android resumes Ares right after the
+        // folder picker, before the Anchor has connected, and This device's sync would copy
+        // the whole shared library down to the phone.
+        if ("phone".equals(prefs.getString("mode", "")) && !prefs.getString("drive", "").isEmpty()
+            && !prefs.getBoolean(SendService.PENDING, false)) syncDrive();
         // A send to Sol Drive that Android or the person stopped goes on from where it was.
         SendService.resume(getApplicationContext());
         SendService.listener = this::showSend;
