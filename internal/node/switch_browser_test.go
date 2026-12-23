@@ -225,42 +225,53 @@ func TestPlayerShot(t *testing.T) {
 	if exe == "" || dir == "" {
 		t.Skip("set ARES_CHROMIUM and ARES_SHOTS")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
 	n := switchFixture(t, 1, 0)
 	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Listener: true, Token: "test"}))
 	defer srv.Close()
-	b, err := browsertest.Launch(ctx, exe)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.Close()
-	p, err := b.NewPage(ctx, 412, 923, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = p.Go(ctx, srv.URL+"/login?token=test"); err != nil {
-		t.Fatal(err)
-	}
-	wait := func(q string) {
-		t.Helper()
-		if err := p.WaitFor(ctx, q, 20*time.Second); err != nil {
-			t.Fatal(err)
-		}
-	}
-	wait(`document.querySelector('#bottom-nav [data-tab=search]')`)
-	_ = p.Eval(ctx, `document.querySelector('#bottom-nav [data-tab=search]').click();document.querySelector('#q').value='Switch';document.querySelector('#search-form').requestSubmit()`, nil)
-	wait(`document.querySelector('#results .trow.result .trow-main')`)
-	_ = p.Eval(ctx, `document.querySelector('#results .trow.result .trow-main').click()`, nil)
-	wait(`!document.querySelector('#audio').paused`)
-	_ = p.Eval(ctx, `document.getElementById('p-expand').click()`, nil)
-	time.Sleep(1500 * time.Millisecond)
-	var gaps string
-	_ = p.Eval(ctx, `(()=>{const r=s=>document.querySelector(s).getBoundingClientRect();const a=r('.np-art'),m=r('.np-meta'),k=r('.np-seek'),c=r('.np-controls'),o=r('.np-tools'),h=r('.np-head');
-		return JSON.stringify({headToArt:Math.round(a.top-h.bottom),artToMeta:Math.round(m.top-a.bottom),metaToSeek:Math.round(k.top-m.bottom),seekToControls:Math.round(c.top-k.bottom),controlsToTools:Math.round(o.top-c.bottom),toolsToBottom:Math.round(innerHeight-o.bottom),art:Math.round(a.width),stage:Math.round(r('.np-stage').height),main:Math.round(r('.np-main').height),flex:getComputedStyle(document.querySelector('.np-stage')).flex,artCss:document.querySelector('.np-art').getAttribute('style')})})()`, &gaps)
-	t.Log(gaps)
-	if err := p.Screenshot(ctx, filepath.Join(dir, "player-phone.png")); err != nil {
-		t.Fatal(err)
+	for _, size := range []struct {
+		name   string
+		w, h   int
+		mobile bool
+	}{{"phone", 412, 923, true}, {"desktop-1642", 1642, 970, false}, {"desktop-1280", 1280, 720, false}, {"desktop-1920", 1920, 1080, false}, {"tablet-1024", 1024, 768, false}} {
+		func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			b, err := browsertest.Launch(ctx, exe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer b.Close()
+			p, err := b.NewPage(ctx, size.w, size.h, size.mobile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = p.Go(ctx, srv.URL+"/login?token=test"); err != nil {
+				t.Fatal(err)
+			}
+			wait := func(q string) {
+				t.Helper()
+				if err := p.WaitFor(ctx, q, 20*time.Second); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wait(`document.querySelector('[data-tab=search]')`)
+			_ = p.Eval(ctx, `[...document.querySelectorAll('[data-tab=search]')].find(b=>b.offsetParent).click();document.querySelector('#q').value='Switch';document.querySelector('#search-form').requestSubmit()`, nil)
+			wait(`document.querySelector('#results .trow.result .trow-main')`)
+			_ = p.Eval(ctx, `document.querySelector('#results .trow.result .trow-main').click()`, nil)
+			wait(`!document.querySelector('#audio').paused`)
+			_ = p.Eval(ctx, `document.getElementById('p-expand').click()`, nil)
+			time.Sleep(1200 * time.Millisecond)
+			// Repeat one, as in APV's screenshot.
+			_ = p.Eval(ctx, `(()=>{const r=document.querySelector('#np-repeat,[data-np=repeat],.np-controls [aria-label*=epeat]');if(r){r.click();r.click();}})()`, nil)
+			time.Sleep(500 * time.Millisecond)
+			var layout string
+			_ = p.Eval(ctx, `(()=>{const q=s=>document.querySelector(s);const r=s=>{const e=q(s);if(!e)return null;const b=e.getBoundingClientRect();return [Math.round(b.left),Math.round(b.top),Math.round(b.width),Math.round(b.height),e.offsetParent?1:0]};
+				return JSON.stringify({art:r('.np-art'),controls:r('.np-controls'),tools:r('.np-tools'),seek:r('.np-seek'),vol:r('.np-volume,#np-volume,.np-vol'),repeat:r('.np-controls [aria-label*=epeat]'),one:r('.np-controls .rep-one,.np-controls [class*=one]')})})()`, &layout)
+			t.Logf("%s: %s", size.name, layout)
+			if err := p.Screenshot(ctx, filepath.Join(dir, "player-"+size.name+".png")); err != nil {
+				t.Fatal(err)
+			}
+		}()
 	}
 }
 

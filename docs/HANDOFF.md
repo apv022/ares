@@ -6,6 +6,31 @@ co-author or credit line.
 
 ## Goal and APV's decisions (newest wins)
 
+**Dec 23, 7:35 PM (APV, newest):** "we shouldnt even think about peers yet lets just make this
+as good as possible for listneing on demand AND growing your music library in one go without
+having to organize shit and stuff so make it easy for users to own thier libraries".
+So: no peer work now. On demand first (search, tap, hear it; speed first). The library builds
+itself (played or liked songs saved with artist, album, track number, year, cover, lyrics; no
+sorting by hand). People own their library (ordinary audio files in the one Ares folder, tags,
+cover and lyrics embedded so other players read them). Saving an album or discography is one
+tap with progress and retry. Peer features (torrents, peer catalogs, follow by link or key,
+Studio, publishing) move out of the main navigation to an Advanced place; no code or data
+deleted, existing follows and catalogs keep working.
+
+Order, a release after each group:
+1. Player fixes (cover with video bars, volume slider and repeat-one "1" placement), play
+   delay (measure tap to sound on desktop, My Anchor, This device), Radio button, lyrics saved
+   with downloads and linked to songs (no syncing yet), existing songs included.
+2. Library that organizes itself, embedded tags/cover/lyrics (existing files too, audio
+   unchanged), one-tap album saving.
+3. Follow any artist from its page (Following tab, Library Artists, Home "Your artists", new
+   songs on Home checked sparingly, synced on all devices); Discography button (all albums, EPs,
+   singles, newest first, loaded only when opened, cached); "Search all of YouTube" on tap for
+   underground uploads (and pasted YouTube links), editable title and artist after saving.
+4. Navigation cleanup (peer features to Advanced).
+Open: what This device keeps on the phone (today it copies all of Sol Drive) is APV's call.
+
+
 - **One cohesive Ares across a person's Sol devices** (laptop, phone, Anchor server): one
   library, same likes, playlists, history and player everywhere. This is the top priority
   ("COHESIVE EXPERIENCE", Dec 23).

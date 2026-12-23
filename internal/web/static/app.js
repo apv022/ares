@@ -1528,20 +1528,42 @@
     });
   }
 
-  // Radio from catalogs this host already verified. Explicit queue entries stay first.
+  // Radio for a song: YouTube Music's mix for it (similar songs, not the same artist's search
+  // results), after the songs you queued yourself; it refills as it runs low. The full
+  // player's Radio button, the menus' "Start radio" and an album's Radio all start it. It
+  // turns repeat off, since repeat one would never leave the song, and says when no mix is
+  // found instead of doing nothing (APV, Dec 23: "the radio button doesn't play radio").
   async function startRadio(seed) {
-    const r = await act('ares.radio', { artist: seed.artist, track: seed.track, limit: 40 });
-    const known = new Set([...P.queue.map(e => tkey(e.artist, e.track)), P.current ? tkey(P.current.artist, P.current.track) : '']);
-    const entries = (r.tracks || []).map(v => Object.assign(entryFromView(v), { auto: 'radio' })).filter(e => !known.has(tkey(e.artist, e.track)));
-    if (!entries.length) { toast(r.note || 'No more tracks for this radio yet', true); return; }
-    const room = 100 - P.queue.length;
-    const add = entries.slice(0, Math.max(0, room));
-    if (!add.length) { toast('Up next is full (100 tracks)', true); return; }
+    if (!seed) return;
+    if (P.repeat !== 'off') { P.repeat = 'off'; audio.loop = false; renderControls(); }
+    const current = !!P.current && (P.current === seed || sameSong(P.current, seed));
+    const target = current ? P.current : seed;
+    target.songRadio = true;
+    const keep = (x) => !x.auto && !sameSong(x, target);
+    P.queue = P.queue.filter(keep); if (P.unshuffled) P.unshuffled = P.unshuffled.filter(keep);
+    P.from = 'Radio · ' + target.title;
+    autoplayFor = tkey(target.artist, target.track);
+    if (!current) playNow(target, P.from); else $('np-from').textContent = P.from;
+    let add = [], why = '';
+    try {
+      const seen = new Set([target, ...P.played.slice(-80), ...P.queue].flatMap(x => [x.yt || videoOf(x), songKey(x.title, x.name)]).filter(Boolean));
+      const list = await act('ares.song_radio', { video: target.yt || videoOf(target) || '', title: target.title || '', artist: target.name || '' });
+      add = (list || []).filter(y => !seen.has(y.id) && !seen.has(songKey(y.title, y.artist))).map(y => Object.assign(ytEntry(y), { auto: 'radio' }));
+    } catch (err) { why = err.message || 'no answer'; }
+    if (!add.length) {
+      // Songs from Ares catalogs this device knows, when YouTube Music has no mix.
+      try {
+        const r = await act('ares.radio', { artist: target.artist, track: target.track, limit: 40 });
+        const known = new Set([...P.queue.map(e => tkey(e.artist, e.track)), tkey(target.artist, target.track)]);
+        add = (r.tracks || []).filter(v => v.available !== false).map(v => Object.assign(entryFromView(v), { auto: 'radio' })).filter(e => !known.has(tkey(e.artist, e.track)));
+      } catch (_) { /* nothing else to try */ }
+    }
+    if (!(P.current === target || sameSong(P.current, target))) return; // another song started meanwhile
+    add = add.slice(0, Math.max(0, Math.min(25, 100 - P.queue.length)));
+    if (!add.length) { renderQueues(); toast('Couldn’t find a radio mix for “' + target.title + '”' + (why ? ': ' + why : '. Try again in a moment.'), true); return; }
     P.queue.push(...add); if (P.unshuffled) P.unshuffled.push(...add);
-    P.from = 'Radio · ' + seed.title;
-    if (!P.current || tkey(P.current.artist, P.current.track) !== tkey(seed.artist, seed.track)) await playNow(seed, P.from);
-    else { $('np-from').textContent = P.from; renderQueues(); saveSoon(); }
-    toast('Radio: ' + add.length + ' tracks from ' + r.catalogs + (r.catalogs === 1 ? ' catalog' : ' catalogs') + ' on this host');
+    renderControls(); renderQueues(); saveSoon(); nativeUpdate(); prefetchNext();
+    toast('Radio: ' + add.length + ' songs like “' + target.title + '”');
   }
 
   // Lyrics, when the artist embedded them in the signed file.
@@ -1870,7 +1892,7 @@
       album: song.album || '', artwork: null, durationMs: song.duration_ms || 0, credits: [], from: 'Search',
       thumb: song.thumb || '', ytArtist: song.artist_id || '', ytAlbum: song.album_id || '' };
   }
-  const ytImg = (u) => u ? '/api/ytimg?u=' + encodeURIComponent(u) : '';
+  const ytImg = (u) => u ? '/api/ytimg?v=2&u=' + encodeURIComponent(u) : ''; // v=2: pictures without video bars
   const songKey = (title, artist) => fold((title || '').replace(/\s*[([][^)\]]*[)\]]/g, '')) + '\0' + fold(artist);
   const hue = (name) => { let h = 0; for (const c of name || '') h = (h * 31 + c.codePointAt(0)) % 360; return h; };
   // Index entries have no cover until saved: a coloured tile with the initials stands in.

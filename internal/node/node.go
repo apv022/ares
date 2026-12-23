@@ -317,6 +317,8 @@ func (n *Node) Start(ctx context.Context) {
 			_ = os.WriteFile(n.path("auto-shared"), []byte(n.now().UTC().Format(time.RFC3339)+"\n"), 0o600)
 		}()
 	}
+	n.wg.Add(1)
+	go func() { defer n.wg.Done(); n.RepairCovers(ctx) }()
 	n.StartLibrarySync(ctx)
 }
 

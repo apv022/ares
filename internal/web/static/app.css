@@ -56,7 +56,8 @@ label.switch { display: flex; align-items: center; gap: 10px; color: var(--label
 .like.on { color: var(--tint); }
 .toggle.on { color: var(--tint); }
 .toggle.on::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: currentColor; }
-.repeat .one { display: none; position: absolute; top: 3px; right: 3px; font-size: 9px; font-weight: 800; }
+/* The "1" of repeat one sits inside the loop of the icon, whatever the button's size. */
+.repeat .one { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -52%); font-size: 9px; line-height: 1; font-weight: 800; pointer-events: none; }
 .repeat[data-mode="one"] .one { display: block; }
 
 /* ---------- Shell ---------- */
@@ -261,12 +262,16 @@ dialog.np[open] { animation: np-in .28s ease-out; }
 .np-tool[aria-pressed="true"], .np-tool.on { background: #fff; color: #000; }
 dialog.np .trow .icon-btn, dialog.np .qrow .icon-btn { color: rgb(255 255 255 / .75); }
 @media (min-width: 1000px) {
-  .np-main { max-width: 1100px; display: grid; grid-template-columns: minmax(0, 1fr) 420px; grid-template-rows: 1fr auto auto auto auto 1fr; column-gap: 56px; row-gap: 18px; }
+  .np-main { max-width: 1100px; display: grid; grid-template-columns: minmax(0, 1fr) 420px; grid-template-rows: 1fr auto auto auto auto auto auto 1fr; column-gap: 56px; row-gap: 18px; }
   .np-stage { grid-column: 1; grid-row: 1 / -1; }
   .np-meta { grid-column: 2; grid-row: 2; }
-  .np-seek { grid-column: 2; grid-row: 3; }
-  .np-controls { grid-column: 2; grid-row: 4; }
-  .np-tools { grid-column: 2; grid-row: 5; }
+  .np-main .np-line { grid-column: 2; grid-row: 3; text-align: left; }
+  .np-seek { grid-column: 2; grid-row: 4; }
+  .np-controls { grid-column: 2; grid-row: 5; }
+  /* The volume slider sits under the controls; without a place of its own the grid put it
+     alone at the top of the page (APV, Dec 23). */
+  .np-vol { grid-column: 2; grid-row: 6; max-width: none; margin: 0; }
+  .np-tools { grid-column: 2; grid-row: 7; }
   .np-art { width: min(100%, 68vh); }
   .np-panel { max-height: 74vh; }
 }

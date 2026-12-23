@@ -627,7 +627,7 @@ func (n *Node) YTThumb(ctx context.Context, raw string) ([]byte, error) {
 		return n.thumbFake(raw)
 	}
 	sum := sha256.Sum256([]byte(raw))
-	cache := n.path(filepath.Join("thumbs", hex.EncodeToString(sum[:16])+".jpg"))
+	cache := n.path(filepath.Join("thumbs-v2", hex.EncodeToString(sum[:16])+".jpg"))
 	if b, err := os.ReadFile(cache); err == nil {
 		return b, nil
 	}
