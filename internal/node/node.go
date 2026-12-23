@@ -107,7 +107,9 @@ type Node struct {
 	// runCtx ends with Stop; syncStarted keeps one library sync loop.
 	runCtx      context.Context
 	syncStarted atomic.Bool
-	onConfig    func() // called after settings change (restarts listeners)
+	syncRun     sync.Mutex // one SyncLibrary at a time
+	adoptRun    sync.Mutex // one AdoptLibraryFolder at a time
+	onConfig    func()     // called after settings change (restarts listeners)
 	lst         *listeners
 	wg          sync.WaitGroup
 }

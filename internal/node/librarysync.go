@@ -210,6 +210,10 @@ func (n *Node) SyncLibrary(ctx context.Context) (adopted int, err error) {
 	if n.sharedDir() == "" {
 		return 0, nil
 	}
+	// One at a time: the sync loop, Settings and a library just moved into Sol Drive can ask
+	// together, and two scans at once would each add the same new file.
+	n.syncRun.Lock()
+	defer n.syncRun.Unlock()
 	n.shareSources()
 	adopted, err = n.AdoptLibraryFolder(ctx)
 	n.backfillShared()
@@ -492,6 +496,8 @@ func (n *Node) rehashChanged(root string) {
 // seen yet, where they are: files another device saved and Sol Drive copied here, or files
 // someone dropped in by hand. Nothing is moved, copied or deleted.
 func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
+	n.adoptRun.Lock() // two scans at once would each add the same new file
+	defer n.adoptRun.Unlock()
 	root := n.LibraryDir()
 	if _, err := os.Stat(root); err != nil {
 		return 0, nil

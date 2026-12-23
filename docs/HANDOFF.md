@@ -95,10 +95,15 @@ prefetch, the old position is cleared, a song still downloading can be switched 
      device shares a `source` event per saved YouTube song; a file whose source is already in
      the library isn't adopted again). Home shows a notice with a one-tap "Share this library"
      when the library isn't in Sol Drive, and says so when the device is alone in its Sol.
-   - Next: the upgrade test (three Sol devices on v0.1.39, each with different songs, likes,
-     playlists and history, some outside Sol Drive; update all; expect one library, nothing lost
-     or doubled), and check an upgraded phone that listened through a laptop shows only
-     My Anchor and This device.
+   - Done: `e2e` `TestUpgradeFromOldAres` (needs `ARES_TEST_OLD_ARES`, a v0.1.39 bundle folder:
+     `git worktree add /tmp/ares-old v0.1.39`, build `./cmd/ares` with
+     `-ldflags "-X main.fixtureMode=test"` and copy `app.json` and `icon.svg` beside it): three
+     Sol devices on v0.1.39 with their own songs, likes, playlists, plays, one library outside Sol
+     Drive and one file on two devices; after the update every device shows the same four songs
+     once each, all likes, plays and playlists. It found and fixed two scans at once adding the
+     same file twice (`SyncLibrary` and `AdoptLibraryFolder` now run one at a time).
+   - A phone upgraded from listening through a laptop: by code, the saved laptop setting is
+     dropped at start and only My Anchor / This device are offered; not run on a device.
 2. Playback cases above: done in the browser test (`TestSwitchSongsMidPlayback`: tap mid-song,
    slow start that then plays by itself, rapid taps, failed download then retry, after a restored
    session). `android/paired.py` now switches songs mid-playback in My Anchor and fails if the new

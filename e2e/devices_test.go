@@ -1041,3 +1041,143 @@ func TestSolOffloadCancel(t *testing.T) {
 		}
 	}
 }
+
+// TestUpgradeFromOldAres puts three of one person's Sol devices on an older Ares (set
+// ARES_TEST_OLD_ARES to a bundle folder of v0.1.39), each with its own songs, likes,
+// playlists and history, one with its library outside Sol Drive and two holding the same
+// file, then updates all three to this Ares and expects one library everywhere: every song
+// once, every like, playlist and play, with no step in Settings.
+func TestUpgradeFromOldAres(t *testing.T) {
+	solBin, oldBundle := os.Getenv("ARES_TEST_SOL"), os.Getenv("ARES_TEST_OLD_ARES")
+	if solBin == "" || oldBundle == "" {
+		t.Skip("set ARES_TEST_SOL and ARES_TEST_OLD_ARES")
+	}
+	root, err := os.MkdirTemp("", "ares-upgrade-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var devs []*solDevice
+	t.Cleanup(func() {
+		for _, d := range devs {
+			d.stop()
+		}
+		if t.Failed() {
+			t.Logf("kept %s for the Sol logs", root)
+			return
+		}
+		os.RemoveAll(root)
+	})
+	mk := func(who string) *solDevice {
+		d := &solDevice{t: t, who: who, root: root, bin: solBin}
+		devs = append(devs, d)
+		return d
+	}
+	laptop, anchor, desk := mk("Laptop"), mk("Anchor"), mk("Desk")
+	laptop.run("init", "--name", "Me", "--device", "Laptop", "--files", laptop.drive(), "--ui", freeAddr(t), "--listen", "127.0.0.1:0", "--transport", "clearnet")
+	laptop.start()
+	for _, d := range []*solDevice{anchor, desk} {
+		d.run("init", "--join", "--device", d.who, "--files", d.drive(), "--ui", freeAddr(t), "--listen", "127.0.0.1:0", "--transport", "clearnet")
+		d.start()
+		d.run("pair", laptop.run("invite", "--join"))
+	}
+	makeAnchor(t, laptop, "Anchor")
+	// The Desk's Ares keeps its library in its own folder, as installs from before Sol Drive did.
+	if err := os.MkdirAll(filepath.Join(desk.dir(), "appdata", "ares", "library"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range devs {
+		d.run("app", "install", oldBundle)
+		d.openAres()
+	}
+	work := filepath.Join(root, "work")
+	os.MkdirAll(work, 0700)
+	common := tone(t, work, "common.flac", "Common Ground", 520, 6)
+	songs := map[string][]byte{"Common Ground": common}
+	plan := map[*solDevice][]string{laptop: {"Laptop Song", "Common Ground"}, anchor: {"Anchor Song", "Common Ground"}, desk: {"Desk Song"}}
+	hz := 600
+	for d, titles := range plan {
+		ids := map[string]string{}
+		for _, title := range titles {
+			audio := songs[title]
+			if audio == nil {
+				hz += 40
+				audio = tone(t, work, strings.ReplaceAll(title, " ", "-")+".flac", title, hz, 6)
+				songs[title] = audio
+			}
+			addSong(t, d, title, audio, ids)
+		}
+		own := titles[0]
+		me := d.library()[own].Artist
+		d.do("like", map[string]any{"artist": me, "track": ids[own], "liked": true})
+		d.do("history_add", map[string]any{"artist": me, "track": ids[own], "draft": sum(songs[own])})
+		if d != anchor {
+			d.do("playlist_save", map[string]any{"name": d.who + " mix", "tracks": []any{map[string]any{"artist": me, "track": ids[own]}}})
+		}
+	}
+	t.Log("three devices on the old Ares, each with its own songs, like, play and (two of them) a playlist; the Desk's library outside Sol Drive")
+
+	// Update all three, the way Sol installs a new version of the app.
+	newBundle := filepath.Join(root, "new-bundle")
+	os.MkdirAll(newBundle, 0o700)
+	src := prepareBundle(t)
+	for _, f := range []string{"ares", "icon.svg"} {
+		b, _ := os.ReadFile(filepath.Join(src, f))
+		os.WriteFile(filepath.Join(newBundle, f), b, 0o700)
+	}
+	var manifest map[string]any
+	raw, _ := os.ReadFile(filepath.Join(src, "app.json"))
+	_ = json.Unmarshal(raw, &manifest)
+	manifest["version"] = "0.1.40"
+	raw, _ = json.Marshal(manifest)
+	os.WriteFile(filepath.Join(newBundle, "app.json"), raw, 0o600)
+	for _, d := range devs {
+		d.run("app", "install", newBundle)
+		waitLong(t, d.who+" on the new Ares", 60*time.Second, func() bool { return d.cmd("do", "ares.sync_status", "--json").Run() == nil })
+		d.openAres()
+	}
+	type history struct{ Tracks []struct{ Title string } }
+	type playlist struct{ Name string }
+	want := []string{"Laptop Song", "Anchor Song", "Desk Song", "Common Ground"}
+	for _, d := range devs {
+		var last string
+		waitLong(t, "one library on "+d.who, 4*time.Minute, func() bool {
+			d.synced()
+			var items []libItem
+			d.decode("library", map[string]any{}, &items)
+			count := map[string]int{}
+			for _, it := range items {
+				count[it.Title]++
+			}
+			lib := d.library()
+			var h history
+			d.decode("history", map[string]any{"limit": 20}, &h)
+			heard := map[string]bool{}
+			for _, x := range h.Tracks {
+				heard[x.Title] = true
+			}
+			var pls []playlist
+			d.decode("playlists", map[string]any{}, &pls)
+			names := map[string]bool{}
+			for _, p := range pls {
+				names[p.Name] = true
+			}
+			last = fmt.Sprintf("songs %v, history %v, playlists %v", count, heard, names)
+			if len(items) != len(want) {
+				return false
+			}
+			for _, w := range want {
+				if count[w] != 1 {
+					return false
+				}
+			}
+			return lib["Laptop Song"].Liked && lib["Anchor Song"].Liked && lib["Desk Song"].Liked && !lib["Common Ground"].Liked &&
+				heard["Laptop Song"] && heard["Anchor Song"] && heard["Desk Song"] && names["Laptop mix"] && names["Desk mix"] && len(pls) == 2
+		})
+		t.Logf("%s after the update: %s", d.who, last)
+	}
+	// The Desk's old folder still has its song: nothing was moved away or deleted.
+	if b, err := os.ReadFile(filepath.Join(desk.dir(), "appdata", "ares", "library", desk.library()["Desk Song"].KeptPath)); err != nil || sum(b) != sum(songs["Desk Song"]) {
+		t.Fatalf("the Desk's old folder lost its song: %v", err)
+	}
+	t.Log("after updating, all three show one library: 4 songs once each, 3 likes, 3 plays, 2 playlists; the Desk's old folder kept its copy")
+}
