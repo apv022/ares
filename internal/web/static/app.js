@@ -309,7 +309,8 @@
     $('off-bar').style.width = (j.bytes ? 100 * j.done_bytes / j.bytes : 0) + '%';
     $('off-msg').textContent = j.message || ''; $('off-msg').hidden = !j.message;
     $('off-cancel').hidden = !!j.finished;
-    const kept = (j.items || []).filter(i => i.state === 'kept');
+    // A song waiting for a device that went away isn't one that stayed: the job goes on.
+    const kept = (j.items || []).filter(i => i.state === 'kept' && !(i.reason === 'offline' && !j.finished));
     $('off-kept-head').hidden = !kept.length;
     $('off-kept-head').textContent = kept.length + (kept.length === 1 ? ' song stayed on this device' : ' songs stayed on this device');
     const list = $('off-kept'); list.replaceChildren();

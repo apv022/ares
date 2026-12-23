@@ -4,5 +4,7 @@ github.com/apv022/sol v0.3.29-0.20261222231348-49e1b1d99fd2 h1:ALrGbkRZLIx8Pqy2T
 github.com/apv022/sol v0.3.29-0.20261222231348-49e1b1d99fd2/go.mod h1:nMWNuxP+5/gPNp89kBhegwHduIT9Jbs1n57e9XS/LFg=
 github.com/apv022/sol v0.3.29-0.20261222234125-c6a48ddc7ca9 h1:OlsCzJ6NziRqGgqVqMJG9tFXkMeDgJAezUeDhDKrJpo=
 github.com/apv022/sol v0.3.29-0.20261222234125-c6a48ddc7ca9/go.mod h1:nYlc7LkXgD3pXroZ7A7Ab7YyMo4zD9M6+7Z9fqJiXVo=
+github.com/apv022/sol v0.3.29-0.20261223010014-d9a6cea45e67 h1:bZ5uLW7UNyqsqjaA2HLkEYziSZilQjlXOQT4+sLoiNk=
+github.com/apv022/sol v0.3.29-0.20261223010014-d9a6cea45e67/go.mod h1:PhInlLUJsUwP5UjoFw+r0BEom8yLgelf4G47zAtzKrY=
 golang.org/x/image v0.49.0 h1:Qtqdy1fMtVp/Lg1555q6Xv/m6KmImY62ehi5b+qsbxI=
 golang.org/x/image v0.49.0/go.mod h1:Z/n6QWDp5NMaE+pq/cGnoSYXTDNMrrvXbw32qa2azgM=

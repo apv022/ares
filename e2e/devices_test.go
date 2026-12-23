@@ -57,6 +57,7 @@ func (d *solDevice) run(args ...string) string {
 func (d *solDevice) start() {
 	d.t.Helper()
 	d.proc = d.cmd("run")
+	d.proc.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	logf, _ := os.OpenFile(filepath.Join(d.root, d.who+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	d.proc.Stdout, d.proc.Stderr = logf, logf
 	if err := d.proc.Start(); err != nil {
@@ -65,6 +66,19 @@ func (d *solDevice) start() {
 	d.done = make(chan struct{})
 	go func(c *exec.Cmd, done chan struct{}) { _ = c.Wait(); logf.Close(); close(done) }(d.proc, d.done)
 	waitLong(d.t, d.who+" Sol", 30*time.Second, func() bool { return d.cmd("status", "--json").Run() == nil })
+}
+
+// launch starts Sol without waiting for it to come up.
+func (d *solDevice) launch() {
+	d.proc = d.cmd("run")
+	d.proc.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	logf, _ := os.OpenFile(filepath.Join(d.root, d.who+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	d.proc.Stdout, d.proc.Stderr = logf, logf
+	if err := d.proc.Start(); err != nil {
+		d.t.Fatal(err)
+	}
+	d.done = make(chan struct{})
+	go func(c *exec.Cmd, done chan struct{}) { _ = c.Wait(); logf.Close(); close(done) }(d.proc, d.done)
 }
 
 // stop takes the device off the network, as when a laptop closes.
@@ -89,7 +103,7 @@ func (d *solDevice) stop() {
 // kill stops the device at once, as when its power goes.
 func (d *solDevice) kill() {
 	if d.proc != nil {
-		_ = d.proc.Process.Kill()
+		_ = syscall.Kill(-d.proc.Process.Pid, syscall.SIGKILL)
 		<-d.done
 		d.proc = nil
 	}
@@ -650,6 +664,183 @@ func runOffloadChecks(t *testing.T, laptop, anchor *solDevice, songs map[string]
 		}
 	}
 	t.Logf("after the Anchor came back the offload finished: done %d kept %d; every song plays", j.Done, j.Kept)
+
+	// --- More ways an offload stops: the Anchor shut down, this device's Sol stopped, a
+	// person cancelling, and Sol cut off while it starts. Each round uses new songs the
+	// Anchor doesn't have yet, so the stop lands while it is copying them.
+	round := 0
+	fresh := func(count, secs int) (map[string][]byte, map[string]string, []string) {
+		t.Helper()
+		round++
+		set, rel := map[string][]byte{}, map[string]string{}
+		var roundIDs []string
+		anchor.stop()
+		for i := 1; i <= count; i++ {
+			title := fmt.Sprintf("Round %d Song %d", round, i)
+			set[title] = noise(t, work, fmt.Sprintf("r%d-%d.flac", round, i), title, secs)
+			addSong(t, laptop, title, set[title], ids)
+			roundIDs = append(roundIDs, ids[title])
+		}
+		lib := laptop.library()
+		for title := range set {
+			rel[title] = filepath.Join("Ares", "Music", lib[title].KeptPath)
+		}
+		return set, rel, roundIDs
+	}
+	copying := func(j offloadJob) bool {
+		for _, it := range j.Items {
+			if it.State == "copying" || it.State == "checking" {
+				return true
+			}
+		}
+		return j.Done >= 1 || j.Finished
+	}
+	// whole says every song is complete on the Laptop or, once it left, on the Anchor.
+	whole := func(when string, set map[string][]byte, rel map[string]string) (here int) {
+		t.Helper()
+		for title, audio := range set {
+			if b, err := os.ReadFile(filepath.Join(laptop.drive(), rel[title])); err == nil {
+				if sum(b) != sum(audio) {
+					t.Fatalf("%s: %s on the Laptop is damaged", when, title)
+				}
+				here++
+				continue
+			}
+			if b, err := os.ReadFile(filepath.Join(anchor.drive(), rel[title])); err != nil || sum(b) != sum(audio) {
+				t.Fatalf("%s: %s is on neither device", when, title)
+			}
+		}
+		return here
+	}
+	noneGivenUp := func(when string, j offloadJob) {
+		t.Helper()
+		for _, it := range j.Items {
+			if it.State == "kept" || it.Reason == "cancelled" || it.Reason == "failed" {
+				t.Fatalf("%s: %s given up (%s: %s) though nobody cancelled", when, it.Title, it.Reason, it.Message)
+			}
+		}
+		if j.Finished {
+			t.Fatalf("%s: the job ended: %+v", when, j)
+		}
+	}
+
+	// The Anchor shuts down in the middle: the job waits, nothing is given up.
+	set, rel, roundIDs := fresh(4, 600)
+	laptop.decode("offload", map[string]any{"device": anchorID, "ids": roundIDs}, &j)
+	anchor.start()
+	j = laptop.follow(j, 2*time.Minute, copying)
+	anchor.stop()
+	j = laptop.follow(j, 2*time.Minute, func(j offloadJob) bool { return j.State == "paused" || j.Finished })
+	noneGivenUp("Anchor shut down", j)
+	here = whole("Anchor shut down", set, rel)
+	t.Logf("Anchor shut down mid-offload: job waits (%q), %d of 4 still on the Laptop", j.Message, here)
+	anchor.start()
+	j = laptop.follow(j, 5*time.Minute, func(j offloadJob) bool { return j.Finished })
+	whole("Anchor back", set, rel)
+	if j.Done != 4 || j.Kept != 0 {
+		t.Fatalf("after the Anchor came back: %+v", j)
+	}
+	t.Log("the Anchor came back and the offload finished by itself: 4 of 4")
+
+	// This device's Sol stops in the middle: after a restart the same job goes on.
+	set, rel, roundIDs = fresh(4, 600)
+	laptop.decode("offload", map[string]any{"device": anchorID, "ids": roundIDs}, &j)
+	anchor.start()
+	j = laptop.follow(j, 2*time.Minute, copying)
+	laptop.stop()
+	here = whole("Laptop's Sol stopped", set, rel)
+	laptop.start()
+	laptop.openAres()
+	j = laptop.follow(offloadJob{ID: j.ID}, 5*time.Minute, func(j offloadJob) bool { return j.Finished })
+	whole("Laptop's Sol back", set, rel)
+	if j.Done != 4 || j.Kept != 0 {
+		t.Fatalf("after the Laptop's Sol restarted: %+v", j)
+	}
+	for title, audio := range set {
+		if code, got := laptop.play(audio, http.Header{"Range": {"bytes=0-3"}}); code != 206 || string(got) != "fLaC" {
+			t.Fatalf("%s doesn't play after the restart: %d", title, code)
+		}
+	}
+	t.Logf("Laptop's Sol stopped mid-offload (%d of 4 still there): after the restart the same job finished, 4 of 4, all play", here)
+
+	// The person cancels in the middle: what left is safe on the Anchor, the rest stays.
+	set, rel, roundIDs = fresh(4, 600)
+	laptop.decode("offload", map[string]any{"device": anchorID, "ids": roundIDs}, &j)
+	anchor.start()
+	j = laptop.follow(j, 2*time.Minute, copying)
+	laptop.do("offload_cancel", map[string]any{"ids": roundIDs})
+	j = laptop.follow(j, time.Minute, func(j offloadJob) bool { return j.Finished })
+	here = whole("cancelled", set, rel)
+	if j.State != "cancelled" || j.Done+j.Kept != 4 {
+		t.Fatalf("cancel: %+v (%d on the Laptop)", j, here)
+	}
+	for _, it := range j.Items {
+		if it.State == "kept" && it.Reason != "cancelled" {
+			t.Fatalf("cancel: %s kept for %s", it.Title, it.Reason)
+		}
+		// What the job says stayed must be on this device.
+		if _, err := os.Stat(filepath.Join(laptop.drive(), rel[it.Title])); it.State == "kept" && err != nil {
+			t.Errorf("cancel: Sol says %s stayed on the Laptop, but it left (it is whole on the Anchor): %+v", it.Title, j)
+		}
+	}
+	t.Logf("cancelled mid-offload: %d offloaded, %d stayed as cancelled, every song whole", j.Done, j.Kept)
+
+	// Sol is cut off while it starts, again and again: the Ares folder stays as it was, on
+	// both devices.
+	snapshot := func(d *solDevice) map[string]string {
+		out := map[string]string{}
+		base := filepath.Join(d.drive(), "Ares")
+		_ = filepath.Walk(base, func(p string, info os.FileInfo, err error) error {
+			if err != nil || info.IsDir() {
+				return nil
+			}
+			b, _ := os.ReadFile(p)
+			rel, _ := filepath.Rel(base, p)
+			out[rel] = sum(b)
+			return nil
+		})
+		return out
+	}
+	laptop.synced()
+	time.Sleep(3 * time.Second)
+	before, anchorBefore := snapshot(laptop), snapshot(anchor)
+	laptop.stop()
+	for _, d := range []time.Duration{50, 200, 400, 700, 1000, 1500, 2500} {
+		laptop.launch()
+		time.Sleep(d * time.Millisecond)
+		laptop.kill()
+		if after := snapshot(laptop); len(after) < len(before) {
+			t.Fatalf("Laptop's Ares folder lost files after a start cut off at %d ms: %d of %d", d, len(after), len(before))
+		}
+	}
+	laptop.start()
+	laptop.openAres()
+	laptop.synced()
+	time.Sleep(5 * time.Second)
+	anchor.synced()
+	musicOf := func(m map[string]string) map[string]string {
+		out := map[string]string{}
+		for k, v := range m {
+			if strings.HasPrefix(k, "Music"+string(filepath.Separator)) {
+				out[k] = v
+			}
+		}
+		return out
+	}
+	for k, v := range musicOf(before) {
+		if got := snapshot(laptop)[k]; got != v {
+			t.Fatalf("after the cut-off starts, the Laptop's %s is %q, was %q", k, got, v)
+		}
+	}
+	for k, v := range musicOf(anchorBefore) {
+		if got := snapshot(anchor)[k]; got != v {
+			t.Fatalf("after the Laptop's cut-off starts, the Anchor's %s is %q, was %q", k, got, v)
+		}
+	}
+	if n := len(laptop.library()); n < len(ids) {
+		t.Fatalf("Ares lists %d songs after the cut-off starts, want %d", n, len(ids))
+	}
+	t.Logf("Sol cut off 7 times while starting: the Ares folder on both devices kept all %d song files", len(musicOf(before)))
 
 	// --- An older Sol: as a target, and running Ares itself ---
 	oldBin := os.Getenv("ARES_TEST_OLD_SOL")
