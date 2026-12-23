@@ -281,7 +281,8 @@ dialog.np .trow .icon-btn, dialog.np .qrow .icon-btn { color: rgb(255 255 255 / 
 .menu-item svg { color: var(--label-2); }
 @media (hover: hover) { .menu-item:hover { background: rgb(255 255 255 / .08); } }
 
-#toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--bar-h) + 16px + env(safe-area-inset-bottom)); z-index: 70; background: #2a2a33; color: var(--label);
+/* A popover, so a toast shows above an open dialog (Settings, the full player) too. */
+#toast { inset: auto; margin: 0; border: 0; overflow: visible; position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--bar-h) + 16px + env(safe-area-inset-bottom)); z-index: 70; background: #2a2a33; color: var(--label);
   padding: 10px 16px; border-radius: 22px; max-width: 90vw; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; box-shadow: 0 8px 24px rgb(0 0 0 / .4); }
 #toast.show { opacity: 1; }
 #toast.err { background: #4a1414; }

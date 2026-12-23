@@ -709,6 +709,7 @@ func (n *Node) OpenAnchor(ctx context.Context, back string) (map[string]any, err
 	defer cancel()
 	origin, closeFn, err := listener.ConnectBack(ctx, n.sol, info["id"].(string), back)
 	if err != nil {
+		n.logf("ares: My Anchor: connecting to %v: %v", info["name"], err)
 		return nil, sol.Errorf("unavailable", "Your Anchor, "+fmt.Sprint(info["name"])+", is on, but Ares isn't answering there. Install or update Ares on it.")
 	}
 	n.anchorClose = closeFn

@@ -22,7 +22,10 @@
   let toastTimer;
   function toast(msg, err) {
     const t = $('toast'); t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ''; }, 3500);
+    // Shown again each time, so it is the newest thing in the top layer: above Settings or the
+    // full player when they are open (a modal dialog hid toasts, and errors with them).
+    try { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } catch (_) {}
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ''; setTimeout(() => { if (!t.className) try { t.hidePopover(); } catch (_) {} }, 250); }, err ? 6000 : 3500);
   }
   const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { console.warn(e); toast(e.message, true); } };
 
@@ -3133,6 +3136,7 @@
       // On a computer: its own library, or the Anchor's through Sol.
       if (a.this_is_anchor) { $('s-home-anchor').disabled = true; $('s-home-anchor-state').textContent = 'This computer is your Anchor'; }
       else if (a.none || !a.sol) { $('s-home-anchor').disabled = true; note.hidden = false; note.textContent = a.sol ? 'You don’t have an Anchor yet. In Sol, make an always-on computer your Anchor, then come back here.' : 'Start Ares from Sol to play from your Anchor.'; }
+      else if (a.error) { note.hidden = false; note.textContent = 'Can’t reach your Anchor: ' + a.error; }
       else if (a.name) $('s-home-anchor-state').textContent = a.name + (a.online ? '' : ' · offline');
     }
     if (onAnchor) {
@@ -3162,11 +3166,19 @@
     if (window.AresNative?.chooseHost) { if (state.listener) (window.AresNative.useDevice || window.AresNative.chooseHost).call(window.AresNative); return; }
     if (state.listener) { localStorage.setItem('ares-home', 'device'); location.href = '/__ares_back'; }
   });
-  $('s-home-anchor').addEventListener('click', guard(async () => {
+  $('s-home-anchor').addEventListener('click', async () => {
     if (window.AresNative?.chooseHost) { if (!state.listener) (window.AresNative.useAnchor || window.AresNative.chooseHost).call(window.AresNative); return; }
     if (state.listener) return;
-    await openAnchor(true);
-  }));
+    // Busy while Sol connects to the Anchor, and the reason beside the button if it can't
+    // (APV, Dec 23: "the button ain't buttoning", with nothing shown).
+    const btn = $('s-home-anchor'), line = $('s-home-anchor-state'), note = $('s-home-note');
+    if (btn.getAttribute('aria-busy') === 'true') return;
+    const was = line.textContent;
+    btn.setAttribute('aria-busy', 'true'); line.textContent = 'Connecting to ' + (homeInfo?.anchor?.name || 'your Anchor') + '…'; note.hidden = true;
+    try { await openAnchor(true); }
+    catch (e) { line.textContent = was; note.hidden = false; note.textContent = e.message; toast(e.message, true); }
+    finally { btn.removeAttribute('aria-busy'); }
+  });
   async function openAnchor(asked) {
     const back = location.origin + '/?home=device';
     const r = await act('ares.anchor_open', { back });

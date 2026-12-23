@@ -9,7 +9,9 @@
   "scopes": [
     "feeds",
     "blobs",
-    "actions"
+    "actions",
+    "people",
+    "dial"
   ],
   "runs_on": [
     "any"

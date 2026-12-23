@@ -39,7 +39,11 @@ const BackPath = "/__ares_back"
 func ConnectBack(ctx context.Context, api sol.API, host, back string) (string, func(), error) {
 	if back != "" {
 		u, err := url.Parse(back)
-		if err != nil || u.Scheme != "http" || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") || u.User != nil {
+		// Sol serves each app at http://<app>.localhost:<port>, so the desktop's own page is
+		// there: *.localhost is loopback too (RFC 6761; browsers never send it to the network).
+		// Refusing it broke My Anchor on every computer up to 0.1.41.
+		h := strings.ToLower(u.Hostname())
+		if err != nil || u.Scheme != "http" || (h != "127.0.0.1" && h != "localhost" && !strings.HasSuffix(h, ".localhost")) || u.User != nil {
 			return "", nil, fmt.Errorf("bad back address")
 		}
 	}

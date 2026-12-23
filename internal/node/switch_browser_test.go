@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"fmt"
+	"image/png"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -260,5 +261,69 @@ func TestPlayerShot(t *testing.T) {
 	t.Log(gaps)
 	if err := p.Screenshot(ctx, filepath.Join(dir, "player-phone.png")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A toast shows above the full player and Settings, which are modal dialogs: before 0.1.42
+// a dialog covered every toast, so errors there (My Anchor in Settings) showed nothing.
+func TestToastAboveDialogs(t *testing.T) {
+	exe := browsertest.Executable()
+	if exe == "" {
+		t.Skip("set ARES_CHROMIUM")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	n := switchFixture(t, 1, 0)
+	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Listener: true, Token: "test"}))
+	defer srv.Close()
+	b, err := browsertest.Launch(ctx, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	p, err := b.NewPage(ctx, 1280, 800, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.Go(ctx, srv.URL+"/login?token=test"); err != nil {
+		t.Fatal(err)
+	}
+	wait := func(q string) {
+		t.Helper()
+		if err := p.WaitFor(ctx, q, 20*time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait(`document.querySelector('[data-tab=search]')`)
+	_ = p.Eval(ctx, `[...document.querySelectorAll('[data-tab=search]')].find(b=>b.offsetParent).click();document.querySelector('#q').value='Switch';document.querySelector('#search-form').requestSubmit()`, nil)
+	wait(`document.querySelector('#results .trow.result .trow-main')`)
+	_ = p.Eval(ctx, `document.querySelector('#results .trow.result .trow-main').click()`, nil)
+	wait(`!document.querySelector('#audio').paused`)
+	_ = p.Eval(ctx, `document.getElementById('p-expand').click()`, nil)
+	wait(`document.querySelector('dialog[open]')`)
+	time.Sleep(600 * time.Millisecond)
+	_ = p.Eval(ctx, `document.getElementById('np-repeat').click()`, nil) // toasts "Repeat all"
+	wait(`document.getElementById('toast').classList.contains('show')`)
+	time.Sleep(300 * time.Millisecond)
+	// What is painted where the toast is: its own dark background, not the player's art.
+	// (Hit-testing can't tell: a modal dialog makes everything outside it inert.)
+	var box []float64
+	_ = p.Eval(ctx, `(()=>{const r=document.getElementById('toast').getBoundingClientRect();return [r.left+12,r.top+r.height/2]})()`, &box)
+	shot := filepath.Join(t.TempDir(), "toast.png")
+	if err := p.Screenshot(ctx, shot); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(shot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(f)
+	f.Close()
+	if err != nil || len(box) != 2 {
+		t.Fatal(err, box)
+	}
+	r, g, bl, _ := img.At(int(box[0]), int(box[1])).RGBA()
+	if d := func(a, b uint32) int { x := int(a>>8) - int(b); return max(x, -x) }; d(r, 0x2a) > 12 || d(g, 0x2a) > 12 || d(bl, 0x33) > 12 {
+		t.Fatalf("the full player covers the toast: pixel %d %d %d at %v", r>>8, g>>8, bl>>8, box)
 	}
 }

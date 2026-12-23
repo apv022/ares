@@ -89,6 +89,23 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.42: My Anchor on computers (APV, Dec 23, laptop "solarae", server "Homelab")
+
+My Anchor on a computer did nothing, with no message. Three causes, all fixed:
+- app.json lacked Sol's "people" scope (GET /v1/devices) and "dial" scope (POST /v1/dial), so
+  `AnchorInfo` said "Sol couldn't list your devices." and the dial for `anchor_open` and
+  `anchor_check` failed. The Android tests register their own "ares-mobile" app with both, so
+  they never saw it. Now in app.json and `Manifest()` (actions.go).
+- `listener.ConnectBack` refused the back address `http://ares.localhost:PORT/...` (Sol serves
+  each app at `<app>.localhost`); *.localhost is now accepted (loopback, RFC 6761).
+- Toasts sat under modal dialogs (Settings, the full player), so the error never showed. The
+  toast is now a popover, shown again on each message. Settings shows the reason beside My
+  Anchor and "Connecting to …" while it connects.
+Test: `e2e/anchor_desktop_test.go` (real Sol daemons, the real app.json; first the 0.1.41
+manifest, then the update), `TestToastAboveDialogs` (pixel under the toast).
+Update: `sol update --app ares` on each computer installs it and files a notice that it may now
+also use people and dial (a manual update isn't held; an automatic one waits in Sol's Inbox).
+
 ## 0.1.41: moving the phone to My Anchor (APV's Pixel, Dec 22, 9:10 PM)
 
 APV saw "Sending this phone's songs, likes and history to Sol Drive…" for minutes on 0.1.40.
