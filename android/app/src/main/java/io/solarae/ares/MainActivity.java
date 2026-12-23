@@ -32,6 +32,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("sol", MODE_PRIVATE);
+        dropOtherFolder();
         // Two places music can live: the Anchor (an always-on device of the person's Sol) or
         // this phone. A phone an older Ares set to play from another device moves to the Anchor.
         String mode = prefs.getString("mode", "");
@@ -113,6 +114,22 @@ public final class MainActivity extends Activity {
                 }
             });
         }, "ares-phone").start();
+    }
+
+    /** Ares keeps music only in Sol Drive's own Ares folder, the one every device uses. A
+     *  folder saved by 0.1.40 or earlier (such as the old "Areēs" folder, which may be gone)
+     *  is forgotten here, so Ares asks once for Sol Drive itself. Nothing in it is touched. */
+    private void dropOtherFolder() {
+        String saved = prefs.getString("drive", "");
+        if (saved.isEmpty() || DriveSync.isSolDriveTop(Uri.parse(saved))) return;
+        try {
+            getContentResolver().releasePersistableUriPermission(Uri.parse(saved),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (SecurityException | IllegalArgumentException gone) {
+            // The folder or its permission is already gone.
+        }
+        prefs.edit().remove("drive").remove("drive_done").remove("drive_asked").remove(SendService.PENDING).apply();
+        android.util.Log.i("Ares", "forgot a Sol Drive folder other than Sol Drive itself");
     }
 
     /** The first time phone-only mode starts with Sol installed and no folder chosen, ask
@@ -459,6 +476,12 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (request == DRIVE && result == RESULT_OK && data != null && data.getData() != null) {
             Uri tree = data.getData();
+            if (!DriveSync.isSolDriveTop(tree)) {
+                // Only Sol Drive itself: Ares makes its one Ares folder at the top of it.
+                Toast.makeText(this, "Choose Sol Drive itself, the top folder named Sol, then tap \"Use this folder\".", Toast.LENGTH_LONG).show();
+                chooseDrive();
+                return;
+            }
             try {
                 getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             } catch (SecurityException e) {

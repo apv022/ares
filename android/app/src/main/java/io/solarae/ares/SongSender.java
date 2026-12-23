@@ -18,10 +18,8 @@ import java.util.Set;
  *    so the drive never holds a cut-short song under a real name.
  *  - Each finished file is recorded at once (done), so a run that is stopped goes on from
  *    there next time.
- *  - A file already there with the same size counts as sent. A shorter one whose bytes are
- *    the start of this song is a cut-short copy from an interrupted run: it is replaced.
- *    Any other file already under the name belongs to someone else's song: this one goes up
- *    beside it as "Name (phone).ext" (checked the same way on later runs). */
+ *  - A file already there under the same name counts as sent; nothing there is written
+ *    over or deleted, apart from this sender's own hidden ".Name.part" left by a stopped run. */
 final class SongSender {
     /** The drive folder, by paths relative to Ares/Music ("" is that folder). */
     interface Drive {
@@ -29,7 +27,6 @@ final class SongSender {
         Map<String, Long> files(String dir) throws IOException;
         void mkdirs(String dir) throws IOException;
         OutputStream create(String dir, String name) throws IOException;
-        InputStream open(String dir, String name) throws IOException;
         void rename(String dir, String from, String to) throws IOException;
         void delete(String dir, String name) throws IOException;
     }
@@ -92,21 +89,10 @@ final class SongSender {
 
     private static void sendOne(File f, Drive drive, String dir, String name, Map<String, Long> there) throws IOException {
         long size = f.length();
-        // The real name, then "Name (phone).ext", "Name (phone 2).ext", ... : the first that is
-        // free, already this song, or a cut-short copy of it.
-        String target = null;
-        for (int i = 0; i < 100 && target == null; i++) {
-            String candidate = nameFor(name, i);
-            Long have = there.get(candidate);
-            if (have == null) { target = candidate; break; }
-            if (have == size) return; // already sent
-            if (have >= 0 && have < size && startsLike(drive, dir, candidate, f, have)) {
-                drive.delete(dir, candidate); // a cut-short copy from an interrupted run
-                there.remove(candidate);
-                target = candidate;
-            }
-        }
-        if (target == null) throw new IOException("no free name for " + name);
+        // A song already in Sol Drive under this name counts as sent: nothing there is ever
+        // written over (it may be another device's song).
+        if (there.containsKey(name)) return;
+        String target = name;
         String tmp = "." + target + ".part";
         if (there.remove(tmp) != null) drive.delete(dir, tmp);
         try (InputStream in = new FileInputStream(f); OutputStream out = drive.create(dir, tmp)) {
@@ -117,37 +103,4 @@ final class SongSender {
         there.put(target, size);
     }
 
-    /** Whether the drive's shorter file holds exactly the first bytes of the phone's song. */
-    private static boolean startsLike(Drive drive, String dir, String name, File f, long have) throws IOException {
-        try (InputStream a = drive.open(dir, name); InputStream b = new FileInputStream(f)) {
-            byte[] x = new byte[65536], y = new byte[65536];
-            long left = have;
-            while (left > 0) {
-                int want = (int) Math.min(x.length, left);
-                int n = readFully(a, x, want), m = readFully(b, y, want);
-                if (n != want || m != want) return false;
-                for (int i = 0; i < want; i++) if (x[i] != y[i]) return false;
-                left -= want;
-            }
-            return true;
-        }
-    }
-
-    private static int readFully(InputStream in, byte[] buf, int want) throws IOException {
-        int got = 0;
-        while (got < want) {
-            int n = in.read(buf, got, want - got);
-            if (n < 0) break;
-            got += n;
-        }
-        return got;
-    }
-
-    /** name for i 0, then "Stem (phone).ext", "Stem (phone 2).ext", ... */
-    static String nameFor(String name, int i) {
-        if (i == 0) return name;
-        int dot = name.lastIndexOf('.');
-        String stem = dot > 0 ? name.substring(0, dot) : name, ext = dot > 0 ? name.substring(dot) : "";
-        return stem + (i == 1 ? " (phone)" : " (phone " + i + ")") + ext;
-    }
 }

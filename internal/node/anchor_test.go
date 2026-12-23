@@ -20,7 +20,9 @@ import (
 
 func anchorPair(t *testing.T) (dev, anchor *Node, person *memsol.Person, anchorDev *memsol.Device) {
 	t.Helper()
-	t.Setenv("SOL_FILES", t.TempDir())
+	// Each device keeps its own library folder here; under a real Sol each has its own
+	// Sol Drive (one process can't give two nodes two SOL_FILES).
+	t.Setenv("SOL_FILES", "")
 	person = memsol.New().AddPerson("Test")
 	person.Install(Manifest("0.1.0"), http.NotFoundHandler())
 	anchorDev = person.AddDevice("anchor", true)

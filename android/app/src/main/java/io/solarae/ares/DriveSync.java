@@ -41,9 +41,23 @@ final class DriveSync {
                     () -> prefs.edit().putStringSet("drive_done", new HashSet<>(done)).apply(), progress);
                 shareState(c, r, treeUri, ares, library);
                 return sent;
-            } catch (IOException | SecurityException | IllegalArgumentException e) {
+            } catch (IOException | RuntimeException e) {
+                // Sol's provider says why with IllegalStateException too (Sol not running).
                 return -1;
             }
+        }
+    }
+
+    /** Sol Drive's own top folder, the only folder Ares works in: Ares/Music and Ares/.ares
+     *  under it are the same folders every other device uses. */
+    static final String SOL_DOCUMENTS = "app.sol.documents", SOL_ROOT = "drive:";
+
+    static boolean isSolDriveTop(Uri tree) {
+        try {
+            return tree != null && SOL_DOCUMENTS.equals(tree.getAuthority())
+                && SOL_ROOT.equals(DocumentsContract.getTreeDocumentId(tree));
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 
@@ -105,11 +119,6 @@ final class DriveSync {
             if (out == null) throw new IOException("cannot write " + name);
             return out;
         }
-        @Override public InputStream open(String d, String name) throws IOException {
-            InputStream in = r.openInputStream(file(d, name));
-            if (in == null) throw new IOException("cannot read " + name);
-            return in;
-        }
         @Override public void rename(String d, String from, String to) throws IOException {
             Uri u = DocumentsContract.renameDocument(r, file(d, from), to);
             if (u == null) throw new IOException("cannot rename " + from);
@@ -140,7 +149,7 @@ final class DriveSync {
                 copied += shareState(c, r, treeUri, ares, library);
                 // Bigger music libraries: only names and sizes are kept, a few KB each.
                 if (done.size() > 20000) done.clear();
-            } catch (IOException | SecurityException | IllegalArgumentException e) {
+            } catch (IOException | RuntimeException e) {
                 return -1;
             } finally {
                 prefs.edit().putStringSet("drive_done", done).apply();

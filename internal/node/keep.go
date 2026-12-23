@@ -166,27 +166,19 @@ func (n *Node) folder() *libraryFolder {
 	return n.lib
 }
 
-// LibraryDir is the music library folder.
+// LibraryDir is the music library folder. Under Sol it is always Sol Drive/Ares/Music, on
+// every device, so all of a person's devices share one library (APV, Dec 23: "one folder,
+// Sol Drive root, called Ares. That's it."). A folder chosen in an older version and the old
+// "Areēs" spelling are not used any more; nothing in them is moved or deleted. Without Sol it
+// is the configured folder, or the data folder's library.
 func (n *Node) LibraryDir() string {
-	c := n.Config()
-	if c.LibraryDir != "" {
+	if root := os.Getenv("SOL_FILES"); n.sol != nil && filepath.IsAbs(root) {
+		return filepath.Join(root, "Ares", "Music")
+	}
+	if c := n.Config(); c.LibraryDir != "" {
 		return c.LibraryDir
 	}
-	legacy := filepath.Join(n.dir, "library")
-	// Never move a previous installation's files or shadow its relative paths.
-	if root := os.Getenv("SOL_FILES"); n.sol != nil && filepath.IsAbs(root) {
-		if _, err := os.Stat(legacy); errors.Is(err, os.ErrNotExist) {
-			// An existing folder from a build that spelled the name "Areēs" keeps being used.
-			for _, name := range []string{"Areēs", "Ares"} {
-				candidate := filepath.Join(root, name, "Music")
-				if info, e := os.Lstat(candidate); e == nil && info.IsDir() {
-					return candidate
-				}
-			}
-			return filepath.Join(root, "Ares", "Music")
-		}
-	}
-	return legacy
+	return filepath.Join(n.dir, "library")
 }
 
 var unsafeName = regexp.MustCompile(`[/\\:*?"<>|]`)
@@ -223,7 +215,7 @@ func libraryPath(artist, album string, number int, title, typ string) string {
 func openLibraryRoot(path string) (*os.Root, error) {
 	drive := os.Getenv("SOL_FILES")
 	if filepath.IsAbs(drive) {
-		for _, name := range []string{"Areēs", "Ares"} {
+		for _, name := range []string{"Ares"} {
 			rel := filepath.Join(name, "Music")
 			if path != filepath.Join(drive, rel) {
 				continue

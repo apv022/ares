@@ -73,14 +73,8 @@ func TestOffloadSongs(t *testing.T) {
 	if err := os.MkdirAll(lib, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Outside Sol Drive first.
-	private := filepath.Join(t.TempDir(), "Music")
-	if _, err := n.SetLocalPaths(&private, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := n.Offload(ctx, "", nil); err == nil || !strings.Contains(err.Error(), "Share this library through Sol Drive") {
-		t.Fatal(err)
-	}
+	// Under Sol the library is always Sol Drive/Ares/Music (0.1.41), so a library outside
+	// Sol Drive can't happen there any more.
 	if _, err := n.SetLocalPaths(&lib, nil); err != nil {
 		t.Fatal(err)
 	}

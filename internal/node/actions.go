@@ -1009,7 +1009,7 @@ func (n *Node) Call(ctx context.Context, name string, args json.RawMessage, dryR
 func Manifest(version string) *sol.Manifest {
 	m := &sol.Manifest{ID: "ares", Name: "Ares", Version: version,
 		Description: "Music you host yourself: publish signed catalogs, play and follow artists, and Discover through independent indexes.",
-		Folders:     []sol.FolderAccess{{Path: "Ares", Mode: "write"}, {Path: "Areēs", Mode: "write"}}, Exec: "ares", UI: "/", Icon: "icon.svg", Scopes: []string{"feeds", "blobs", "actions"}, RunsOn: []string{"any"}}
+		Folders:     []sol.FolderAccess{{Path: "Ares", Mode: "write"}}, Exec: "ares", UI: "/", Icon: "icon.svg", Scopes: []string{"feeds", "blobs", "actions"}, RunsOn: []string{"any"}}
 	for _, a := range Actions {
 		m.Actions = append(m.Actions, a.Spec)
 	}

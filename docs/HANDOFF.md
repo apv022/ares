@@ -95,26 +95,34 @@ Cause: `MainActivity.sendThenAnchor` blocked the whole screen on `DriveSync.run`
 **copied every song in Sol Drive down to the phone** (`pull`), then sent, wrote over files in
 place (a killed run left a cut-short song under its real name) and saved progress only at the end.
 
+Then APV on a call (Dec 23, 4:22 AM): "Just use one folder... New folder, Sol Drive root,
+called Ares. That's it." Old libraries don't matter to them (they wiped them): no merging, no
+rescue code, nothing deleted by Ares.
+
 Fix (branch `ci/anchor-send`, based on master; no search-index work):
+- One folder: under Sol, `LibraryDir` is always `Sol Drive/Ares/Music` on every device (config
+  and the old "Areēs" spelling ignored; removed from keep.go, actions.go, app.json). Test:
+  `TestOneAresFolderUnderSol`.
+- Phone: the Sol Drive pick must be Sol Drive itself (`DriveSync.isSolDriveTop`: authority
+  app.sol.documents, document "drive:"); another pick reopens the picker. A saved folder that
+  isn't (the old Areēs, maybe gone) is forgotten at start (`dropOtherFolder`), no error.
 - `sendThenAnchor` starts `SendService` and opens the Anchor's player at once.
 - `SendService` (foreground, type dataSync, notification with a count) runs
   `DriveSync.sendOnly`: likes/playlists/history logs, then `SongSender.send`. Nothing comes
   down; nothing is deleted. A bar over the app counts what's left (`MainActivity.showSend`).
 - `SongSender` (plain Java): each folder listed once; a song goes up as `.Name.part` and is
-  renamed when whole; progress (`drive_done`, same mark format as 0.1.40) saved after each file;
-  same size there = sent; a shorter file whose bytes are this song's start = cut-short copy,
-  replaced; a different song under the name stays and this one goes beside it as
-  "Name (phone).ext".
+  renamed when whole; progress (`drive_done`) saved after each file; a name already in Sol
+  Drive counts as sent and is never written over.
 - `send_pending` pref: if Android or the person stops the send, `onResume` starts it again.
-- Tests: `android/test/run.sh` (no SDK needed; CI host job): 3,000 songs, app killed in the 4th
-  song, 0.1.40 cut-short copy plus old marks, same name, slow drive. `android/paired.py` `move()`
-  (CI emulator, real Sol peer): 160 songs, player up while sending, killed halfway, reopened,
-  every copy byte-identical, the phone's music unchanged. The CI test APK is debuggable
+- Tests: `android/test/run.sh` (no SDK needed; CI host job): 3,000 songs, app killed in the
+  4th song, same name, slow drive. `android/paired.py` `move()` (CI emulator, real Sol peer,
+  real Android folder picker): stale Areēs folder forgotten, 160 songs, player up while
+  sending, killed halfway, reopened, every copy byte-identical, the phone's music unchanged,
+  then This device and back show the same history. The CI test APK is debuggable
   (`ARES_DEBUGGABLE=1`) only so the test can place songs with run-as.
-- Not changed yet (waiting on APV through the main chat): **This device** mode (`syncDrive`,
-  every resume) still runs `DriveSync.run`, which copies every song in Sol Drive down to the
-  phone (`pull`), so a big shared library can fill the phone. Its upload half now uses
-  `SongSender` (safe names, saved progress).
+- Not changed (said in the report): **This device** mode (`syncDrive`, every resume) still
+  runs `DriveSync.run`, which copies every song in Sol Drive down to the phone (`pull`), so a
+  big shared library can fill the phone. Its upload half now uses `SongSender`.
 
 ## In progress (exact next step)
 

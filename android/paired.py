@@ -421,12 +421,30 @@ def device(sol, drive):
     move(drive)
 
 
+def screen_labels():
+    shell("uiautomator", "dump", "/data/local/tmp/window.xml")
+    tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/window.xml"))
+    return [((n.get("text") or n.get("content-desc") or "").strip(), n.get("bounds", "")) for n in tree.iter("node")
+            if (n.get("text") or n.get("content-desc") or "").strip()]
+
+
+def picker(label):
+    """A tap in Android's folder picker; on failure, prints what the picker shows (test folders only)."""
+    try:
+        control(label)
+    except RuntimeError:
+        print("Picker shows:", screen_labels()[:60], flush=True)
+        raise
+
+
 def move(drive):
-    """A phone with music of its own moves to My Anchor (APV's 0.1.40 report, Dec 22: the
-    screen sat on "Sending this phone's songs…" for minutes). The Anchor's player must come up
-    at once while the songs go to Sol Drive behind it; the app is killed halfway and reopened;
-    a cut-short copy that an interrupted 0.1.40 left in Sol Drive is repaired; nothing comes
-    down to the phone and nothing on it changes."""
+    """APV's state on Dec 22: the phone's saved Sol Drive folder was the old "Areēs" folder
+    (since wiped), the phone has music of its own, and moving to My Anchor sat on "Sending
+    this phone's songs…" for minutes. Now: the stale folder is forgotten without an error,
+    the folder picker takes only Sol Drive itself (Ares/Music in it, as on every device), the
+    Anchor's player comes up at once while the songs go up behind it, the app is killed
+    halfway and reopened, nothing comes down to the phone, and This device and My Anchor show
+    the same history both ways."""
     import hashlib, random
     count, size = 160, 400 * 1024
     songs = {}
@@ -436,30 +454,34 @@ def move(drive):
         name = "Song %d.m4a" % i
         (local / name).write_bytes(data)
         songs[name] = hashlib.sha256(data).hexdigest()
-    (local / "cut").write_bytes((local / "Song 1.m4a").read_bytes()[:5000])
     shell("rm", "-rf", "/data/local/tmp/move")
     adb("push", str(local) + "/.", "/data/local/tmp/move")
     shell("chmod", "-R", "a+rX", "/data/local/tmp/move")
     ares = ["run-as", "io.solarae.ares"]
     shell(*ares, "sh", "-c", "mkdir -p files/Music/Moved && cp /data/local/tmp/move/*.m4a files/Music/Moved/")
-    # What an interrupted 0.1.40 run left: the first song cut short under its real name.
-    shell("run-as", "app.sol", "sh", "-c", "mkdir -p files/SolDrive/Ares/Music/Moved && cp /data/local/tmp/move/cut 'files/SolDrive/Ares/Music/Moved/Song 1.m4a'")
-    # The phone plays from itself, keeping its Sol connection.
+    # The phone played from itself with the old Areēs folder saved, and that folder is gone.
     shell("am", "force-stop", "io.solarae.ares")
-    shell(*ares, "sh", "-c", "sed -i 's|<string name=\"mode\">anchor</string>|<string name=\"mode\">phone</string>|' shared_prefs/sol.xml")
+    stale = "content://app.sol.documents/tree/drive%3AAre%C4%93s"
+    shell(*ares, "sh", "-c", "sed -i -e 's|<string name=\"mode\">anchor</string>|<string name=\"mode\">phone</string>|' "
+          "-e 's|</map>|<string name=\"drive\">" + stale + "</string></map>|' shared_prefs/sol.xml")
+    adb("logcat", "-c")
     shell("am", "start", "-W", "-n", "io.solarae.ares/.MainActivity")
+    wait("old Areēs folder forgotten", lambda: "forgot a Sol Drive folder" in adb("logcat", "-d", "-s", "Ares:I"), 30)
+    if stale in shell(*ares, "cat", "shared_prefs/sol.xml"):
+        raise RuntimeError("the old folder is still saved")
     try:
         control("Not now")  # the one-time Sol Drive question for This device
     except RuntimeError:
         pass
+    control("Home|Search|Library", False)
     phone = "cd files/Music && find . -type f \\( -name '*.m4a' -o -name '*.wav' -o -name '*.mp3' -o -name '*.opus' -o -name '*.webm' \\) | sort; sha256sum Moved/*"
     phone_before = shell(*ares, "sh", "-c", phone)
     control("Settings")
     reveal("My Anchor.*")
     control("My Anchor.*")
     control("Choose Sol Drive")
-    control("Use this folder")
-    control("Allow")
+    picker("Use this folder")
+    picker("Allow")
     tapped = time.monotonic()
     control("Sending this phone's songs to Sol Drive.*|Checking which of this phone's songs.*", False)
     control("Home|Search|Library", False)
@@ -468,11 +490,16 @@ def move(drive):
     capture("move-sending")
     if waited > 30:
         raise RuntimeError("the Anchor's player took %.0fs to come up" % waited)
+    saved = shell(*ares, "cat", "shared_prefs/sol.xml")
+    if "tree/drive%3A&lt;" in saved or "tree/drive%3A</string>" not in saved:
+        print(saved, flush=True)
+        raise RuntimeError("the saved folder is not Sol Drive itself")
     if "SendService" not in shell("dumpsys", "activity", "services", "io.solarae.ares"):
         raise RuntimeError("no background send running")
+    where = "files/SolDrive/Ares/Music/Moved"
 
     def remote():
-        listing = shell("run-as", "app.sol", "sh", "-c", "cd files/SolDrive/Ares/Music/Moved && for f in * .*; do [ -f \"$f\" ] && echo \"$(stat -c %s \"$f\") $f\"; done; true")
+        listing = shell("run-as", "app.sol", "sh", "-c", "cd " + where + " && for f in * .*; do [ -f \"$f\" ] && echo \"$(stat -c %s \"$f\") $f\"; done; true")
         out = {}
         for line in listing.splitlines():
             n, _, name = line.partition(" ")
@@ -489,7 +516,7 @@ def move(drive):
         files = remote()
         sent = sum(1 for k, n in files.items() if not k.startswith(".") and n == size)
         return 12 <= sent < count and files
-    files = wait("a dozen songs in Sol Drive", some_sent, 120)
+    wait("a dozen songs in Sol Drive", some_sent, 120)
     shell("am", "force-stop", "io.solarae.ares")  # killed halfway
     time.sleep(1)
     files = remote()
@@ -505,16 +532,34 @@ def move(drive):
         whole_names(files)
         return len([k for k in files if not k.startswith(".")]) == count and not any(k.startswith(".") for k in files) and files
     wait("every song in Sol Drive after reopening", all_sent, 300)
-    sums = shell("run-as", "app.sol", "sh", "-c", "cd files/SolDrive/Ares/Music/Moved && sha256sum *")
+    sums = shell("run-as", "app.sol", "sh", "-c", "cd " + where + " && sha256sum *")
     got = {line.split("  ", 1)[1]: line.split("  ", 1)[0] for line in sums.splitlines()}
     if got != songs:
         raise RuntimeError("Sol Drive's copies differ from the phone's songs")
-    phone_after = shell(*ares, "sh", "-c", phone)
-    if phone_after != phone_before:
+    if shell(*ares, "sh", "-c", phone) != phone_before:
         raise RuntimeError("the phone's own music changed (something was copied down or removed)")
+    host = list((drive / "Ares" / "Music" / "Moved").glob("*.m4a")) if (drive / "Ares" / "Music" / "Moved").is_dir() else []
+    print("The Anchor's Sol Drive has %d of the %d songs so far" % (len(host), count), flush=True)
     capture("move-done")
     print("PASS moved %d songs to Sol Drive behind the Anchor's player, killed and reopened halfway; "
-          "cut-short 0.1.40 copy repaired; nothing came down to the phone" % count, flush=True)
+          "nothing came down to the phone" % count, flush=True)
+    # Both ways: This device shows the history played on My Anchor (Harbor), and going back
+    # to My Anchor opens at once with nothing left to send.
+    control("Settings")
+    reveal("This device.*")
+    control("This device.*")
+    control("Home", True)
+    wait("Harbor in Listen again on This device", lambda: any(re.search("Harbor", t) for t, _ in screen_labels()), 180)
+    capture("device-history")
+    print("PASS This device shows what was played on My Anchor", flush=True)
+    control("Settings")
+    reveal("My Anchor.*")
+    switched = time.monotonic()
+    control("My Anchor.*")
+    control("Home|Search|Library", False)
+    print("Back on My Anchor %.1fs after the tap" % (time.monotonic() - switched), flush=True)
+    wait("Harbor in Listen again on My Anchor", lambda: any(re.search("Harbor", t) for t, _ in screen_labels()), 60)
+    print("PASS both ways, same history", flush=True)
 
 
 with tempfile.TemporaryDirectory() as tmp:

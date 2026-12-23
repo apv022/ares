@@ -52,7 +52,6 @@ public final class SongSenderTest {
                 public void close() throws IOException { out.close(); }
             };
         }
-        public InputStream open(String dir, String name) throws IOException { return new FileInputStream(new File(at(dir), name)); }
         public void rename(String dir, String from, String to) throws IOException {
             File t = new File(at(dir), to);
             if (t.exists()) throw new IOException("rename over an existing file: " + to);
@@ -89,7 +88,6 @@ public final class SongSenderTest {
     public static void main(String[] args) throws Exception {
         bigLibrary();
         killedHalfway();
-        upgradeFromCutShort040();
         someoneElsesSong();
         slowDrive();
         if (failures > 0) { System.out.println(failures + " failed"); System.exit(1); }
@@ -158,42 +156,16 @@ public final class SongSenderTest {
         check(sums(drv).equals(sums(lib)), "killed: afterwards the drive matches the phone, and the partial file is gone");
     }
 
-    /** A half-finished 0.1.40 run wrote over the song in place: the drive has a cut-short copy
-     *  under the real name, and old progress marks for songs before it. The new code replaces
-     *  the cut-short copy and keeps the marks. */
-    static void upgradeFromCutShort040() throws Exception {
-        File lib = temp("lib"), drv = temp("drive");
-        for (int i = 0; i < 5; i++) write(new File(lib, "Song " + i + ".m4a"), song(i, 50000));
-        write(new File(lib, "Album/Track.m4a"), song(7, 80000));
-        // 0.1.40 finished songs 0 and 1 and Album/Track, then was killed inside song 2.
-        Set<String> old = new HashSet<>();
-        for (int i : new int[]{0, 1}) {
-            write(new File(drv, "Song " + i + ".m4a"), song(i, 50000));
-            old.add("/Song " + i + ".m4a\u0000" + 50000); // the 0.1.40 mark: "/" + path + NUL + size
-        }
-        write(new File(drv, "Album/Track.m4a"), song(7, 80000));
-        old.add("/Album/Track.m4a\u0000" + 80000);
-        write(new File(drv, "Song 2.m4a"), Arrays.copyOf(song(2, 50000), 12345));
-        DiskDrive d = new DiskDrive(drv);
-        int sent = SongSender.send(lib, d, old, null, null);
-        check(sent == 3, "0.1.40 upgrade: old marks are kept; songs 2, 3 and 4 are sent (" + sent + ")");
-        check(new File(drv, "Song 2.m4a").length() == 50000, "0.1.40 upgrade: the cut-short Song 2 is replaced by the whole song");
-        check(sums(drv).equals(sums(lib)), "0.1.40 upgrade: the drive matches the phone, with no extra copies");
-    }
-
-    /** Another device already has a different song with the same name: it is left alone and
-     *  the phone's song goes beside it. */
+    /** Sol Drive already has a different song under the same name: it is never written over. */
     static void someoneElsesSong() throws Exception {
         File lib = temp("lib"), drv = temp("drive");
         write(new File(lib, "Intro.m4a"), song(1, 40000));
+        write(new File(lib, "Outro.m4a"), song(2, 40000));
         byte[] theirs = song(99, 30000);
         write(new File(drv, "Intro.m4a"), theirs);
         int sent = SongSender.send(lib, new DiskDrive(drv), new HashSet<>(), null, null);
-        check(sent == 1, "same name: the phone's song is sent");
-        check(Arrays.equals(Files.readAllBytes(new File(drv, "Intro.m4a").toPath()), theirs), "same name: the other device's song is untouched");
-        check(new File(drv, "Intro (phone).m4a").length() == 40000, "same name: the phone's song is beside it as Intro (phone).m4a");
-        check(SongSender.send(lib, new DiskDrive(drv), new HashSet<>(), null, null) == 1
-              && new DiskDrive(drv).files("").size() == 2, "same name: running again adds no third copy");
+        check(Arrays.equals(Files.readAllBytes(new File(drv, "Intro.m4a").toPath()), theirs), "same name: the song already in Sol Drive is untouched");
+        check(new File(drv, "Outro.m4a").length() == 40000 && new DiskDrive(drv).files("").size() == 2, "same name: the other song is sent, and nothing else appears");
     }
 
     /** A slow drive: progress is reported before and after every song, so the count in the
