@@ -418,6 +418,103 @@ def device(sol, drive):
     if trace.read_text().splitlines().count("audio") != 1:
         raise RuntimeError("Library replay fetched audio again")
     print("PASS one host-only query, one authorized audio request, local replay")
+    move(drive)
+
+
+def move(drive):
+    """A phone with music of its own moves to My Anchor (APV's 0.1.40 report, Dec 22: the
+    screen sat on "Sending this phone's songs…" for minutes). The Anchor's player must come up
+    at once while the songs go to Sol Drive behind it; the app is killed halfway and reopened;
+    a cut-short copy that an interrupted 0.1.40 left in Sol Drive is repaired; nothing comes
+    down to the phone and nothing on it changes."""
+    import hashlib, random
+    count, size = 160, 400 * 1024
+    songs = {}
+    local = Path(tempfile.mkdtemp())
+    for i in range(1, count + 1):
+        data = random.Random(i).randbytes(size)
+        name = "Song %d.m4a" % i
+        (local / name).write_bytes(data)
+        songs[name] = hashlib.sha256(data).hexdigest()
+    (local / "cut").write_bytes((local / "Song 1.m4a").read_bytes()[:5000])
+    shell("rm", "-rf", "/data/local/tmp/move")
+    adb("push", str(local) + "/.", "/data/local/tmp/move")
+    shell("chmod", "-R", "a+rX", "/data/local/tmp/move")
+    ares = ["run-as", "io.solarae.ares"]
+    shell(*ares, "sh", "-c", "mkdir -p files/Music/Moved && cp /data/local/tmp/move/*.m4a files/Music/Moved/")
+    # What an interrupted 0.1.40 run left: the first song cut short under its real name.
+    shell("run-as", "app.sol", "sh", "-c", "mkdir -p files/SolDrive/Ares/Music/Moved && cp /data/local/tmp/move/cut 'files/SolDrive/Ares/Music/Moved/Song 1.m4a'")
+    # The phone plays from itself, keeping its Sol connection.
+    shell("am", "force-stop", "io.solarae.ares")
+    shell(*ares, "sh", "-c", "sed -i 's|<string name=\"mode\">anchor</string>|<string name=\"mode\">phone</string>|' shared_prefs/sol.xml")
+    shell("am", "start", "-W", "-n", "io.solarae.ares/.MainActivity")
+    try:
+        control("Not now")  # the one-time Sol Drive question for This device
+    except RuntimeError:
+        pass
+    phone = "cd files/Music && find . -type f \\( -name '*.m4a' -o -name '*.wav' -o -name '*.mp3' -o -name '*.opus' -o -name '*.webm' \\) | sort; sha256sum Moved/*"
+    phone_before = shell(*ares, "sh", "-c", phone)
+    control("Settings")
+    reveal("My Anchor.*")
+    control("My Anchor.*")
+    control("Choose Sol Drive")
+    control("Use this folder")
+    control("Allow")
+    tapped = time.monotonic()
+    control("Sending this phone's songs to Sol Drive.*|Checking which of this phone's songs.*", False)
+    control("Home|Search|Library", False)
+    waited = time.monotonic() - tapped
+    print("My Anchor's player came up %.1fs after Allow, with the songs still going up" % waited, flush=True)
+    capture("move-sending")
+    if waited > 30:
+        raise RuntimeError("the Anchor's player took %.0fs to come up" % waited)
+    if "SendService" not in shell("dumpsys", "activity", "services", "io.solarae.ares"):
+        raise RuntimeError("no background send running")
+
+    def remote():
+        listing = shell("run-as", "app.sol", "sh", "-c", "cd files/SolDrive/Ares/Music/Moved && for f in * .*; do [ -f \"$f\" ] && echo \"$(stat -c %s \"$f\") $f\"; done; true")
+        out = {}
+        for line in listing.splitlines():
+            n, _, name = line.partition(" ")
+            if name:
+                out[name] = int(n)
+        return out
+
+    def whole_names(files):
+        for name, n in files.items():
+            if not name.startswith(".") and n != size:
+                raise RuntimeError("%s is in Sol Drive cut short (%d bytes)" % (name, n))
+
+    def some_sent():
+        files = remote()
+        sent = sum(1 for k, n in files.items() if not k.startswith(".") and n == size)
+        return 12 <= sent < count and files
+    files = wait("a dozen songs in Sol Drive", some_sent, 120)
+    shell("am", "force-stop", "io.solarae.ares")  # killed halfway
+    time.sleep(1)
+    files = remote()
+    sent = sum(1 for k in files if not k.startswith("."))
+    print("Killed the app with %d of %d songs in Sol Drive; hidden partial files: %s" % (sent, count, [k for k in files if k.startswith(".")]), flush=True)
+    whole_names(files)
+    if sent >= count:
+        raise RuntimeError("every song was sent before the app could be killed")
+    shell("am", "start", "-W", "-n", "io.solarae.ares/.MainActivity")
+
+    def all_sent():
+        files = remote()
+        whole_names(files)
+        return len([k for k in files if not k.startswith(".")]) == count and not any(k.startswith(".") for k in files) and files
+    wait("every song in Sol Drive after reopening", all_sent, 300)
+    sums = shell("run-as", "app.sol", "sh", "-c", "cd files/SolDrive/Ares/Music/Moved && sha256sum *")
+    got = {line.split("  ", 1)[1]: line.split("  ", 1)[0] for line in sums.splitlines()}
+    if got != songs:
+        raise RuntimeError("Sol Drive's copies differ from the phone's songs")
+    phone_after = shell(*ares, "sh", "-c", phone)
+    if phone_after != phone_before:
+        raise RuntimeError("the phone's own music changed (something was copied down or removed)")
+    capture("move-done")
+    print("PASS moved %d songs to Sol Drive behind the Anchor's player, killed and reopened halfway; "
+          "cut-short 0.1.40 copy repaired; nothing came down to the phone" % count, flush=True)
 
 
 with tempfile.TemporaryDirectory() as tmp:

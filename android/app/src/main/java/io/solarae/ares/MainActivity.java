@@ -134,6 +134,33 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if ("phone".equals(prefs.getString("mode", "")) && !prefs.getString("drive", "").isEmpty()) syncDrive();
+        // A send to Sol Drive that Android or the person stopped goes on from where it was.
+        SendService.resume(getApplicationContext());
+        SendService.listener = this::showSend;
+        if (SendService.running()) showSend(SendService.sent(), SendService.total(), false, false);
+    }
+
+    @Override protected void onPause() {
+        SendService.listener = null;
+        super.onPause();
+    }
+
+    private TextView sendBar;
+
+    /** The bar over the app while the phone's songs go up to Sol Drive. */
+    private void showSend(int sent, int total, boolean finished, boolean failed) {
+        if (sendBar == null) return;
+        if (finished && !failed) {
+            sendBar.setText(total > 0 ? "All " + total + " songs from this phone are in Sol Drive." : "This phone's songs are in Sol Drive.");
+            sendBar.postDelayed(() -> sendBar.setVisibility(android.view.View.GONE), 6000);
+        } else if (failed) {
+            sendBar.setText("Sol Drive couldn't be reached. Ares sends the rest the next time you open it.");
+        } else if (total == 0) {
+            sendBar.setText("Checking which of this phone's songs are in Sol Drive…");
+        } else {
+            sendBar.setText("Sending this phone's songs to Sol Drive: " + (total - sent) + " of " + total + " left");
+        }
+        sendBar.setVisibility(android.view.View.VISIBLE);
     }
 
     private void syncDrive() {
@@ -283,24 +310,14 @@ public final class MainActivity extends Activity {
         return kids != null && kids.length > 0;
     }
 
-    /** Copies the phone's library and changes to Sol Drive, then plays from the Anchor. */
+    /** Plays from the Anchor right away and sends the phone's songs, likes, playlists and
+     *  history to Sol Drive in the background (SendService), with a bar in the app and a
+     *  notification that count what is left. Nothing is copied down to the phone for this,
+     *  and nothing is deleted from it. 0.1.40 blocked the whole screen here, first copying
+     *  every song in Sol Drive down to the phone. */
     private void sendThenAnchor() {
-        TextView status = new TextView(this);
-        status.setGravity(android.view.Gravity.CENTER);
-        status.setTextColor(0xffc9c9d0);
-        status.setText("Sending this phone's songs, likes and history to Sol Drive…");
-        if (view != null) { PlaybackService.end(); view.destroy(); view = null; }
-        mount(status);
-        final java.io.File lib = library();
-        new Thread(() -> {
-            int sent = DriveSync.run(getApplicationContext(), lib);
-            runOnUiThread(() -> {
-                if (isDestroyed() || isFinishing()) return;
-                if (sent < 0) { choose("Sol Drive couldn't be reached, so nothing was sent. Your music is still on this phone."); return; }
-                Toast.makeText(this, "Sent to Sol Drive. Your Anchor adds them as Sol copies them over.", Toast.LENGTH_LONG).show();
-                start("anchor");
-            });
-        }, "ares-move").start();
+        SendService.begin(getApplicationContext());
+        start("anchor");
     }
 
     private void showAres(String url) {
@@ -421,8 +438,20 @@ public final class MainActivity extends Activity {
                                  insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets.consumeSystemWindowInsets();
         });
-        content.addView(child, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        sendBar = new TextView(this);
+        int pad = (int)(8 * getResources().getDisplayMetrics().density);
+        sendBar.setPadding(pad * 2, pad, pad * 2, pad);
+        sendBar.setTextColor(0xffc9c9d0);
+        sendBar.setBackgroundColor(0xff18181b);
+        sendBar.setTextSize(13);
+        sendBar.setVisibility(android.view.View.GONE);
+        column.addView(sendBar, new LinearLayout.LayoutParams(-1, -2));
+        column.addView(child, new LinearLayout.LayoutParams(-1, 0, 1f));
+        content.addView(column, new FrameLayout.LayoutParams(-1, -1));
         setContentView(content);
+        if (SendService.running()) showSend(SendService.sent(), SendService.total(), false, false);
         content.requestApplyInsets();
     }
 

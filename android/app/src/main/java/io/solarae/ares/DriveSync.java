@@ -21,15 +21,113 @@ final class DriveSync {
     private DriveSync() {}
     private static final Object LOCK = new Object();
 
-    /** Returns how many files were copied, or -1 when no folder is set or it is gone. */
-    static int run(Context c, File library) {
+    /** Sends this phone's songs and its likes, playlists and history up, and nothing down
+     *  (moving to the Anchor). Progress is saved after each file, so a stopped run goes on
+     *  from there. Returns how many songs were sent, or -1 when Sol Drive can't be reached. */
+    static int sendOnly(Context c, File library, SongSender.Progress progress) {
         synchronized (LOCK) {
-            SharedPreferences prefs = c.getSharedPreferences("sol", Context.MODE_PRIVATE);
+            final SharedPreferences prefs = c.getSharedPreferences("sol", Context.MODE_PRIVATE);
             String tree = prefs.getString("drive", "");
             if (tree.isEmpty() || !library.isDirectory()) return -1;
             ContentResolver r = c.getContentResolver();
             Uri treeUri = Uri.parse(tree);
-            Set<String> done = new HashSet<>(prefs.getStringSet("drive_done", new HashSet<String>()));
+            final Set<String> done = new HashSet<>(prefs.getStringSet("drive_done", new HashSet<String>()));
+            try {
+                Uri root = DocumentsContract.buildDocumentUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri));
+                Uri ares = child(r, treeUri, root, "Ares", true);
+                Uri music = child(r, treeUri, ares, "Music", true);
+                shareState(c, r, treeUri, ares, library);
+                int sent = SongSender.send(library, new SafDrive(r, treeUri, music), done,
+                    () -> prefs.edit().putStringSet("drive_done", new HashSet<>(done)).apply(), progress);
+                shareState(c, r, treeUri, ares, library);
+                return sent;
+            } catch (IOException | SecurityException | IllegalArgumentException e) {
+                return -1;
+            }
+        }
+    }
+
+    /** How many of this phone's songs are not in Sol Drive yet. */
+    static int left(Context c, File library) {
+        SharedPreferences prefs = c.getSharedPreferences("sol", Context.MODE_PRIVATE);
+        return SongSender.pending(library, prefs.getStringSet("drive_done", new HashSet<String>())).size();
+    }
+
+    /** Sol Drive's Ares/Music folder through Android's document provider. */
+    private static final class SafDrive implements SongSender.Drive {
+        private final ContentResolver r;
+        private final Uri tree, music;
+        private final java.util.Map<String, Uri> dirs = new java.util.HashMap<>();
+
+        SafDrive(ContentResolver r, Uri tree, Uri music) { this.r = r; this.tree = tree; this.music = music; dirs.put("", music); }
+
+        private Uri dir(String path, boolean make) throws IOException {
+            Uri u = dirs.get(path);
+            if (u != null) return u;
+            int slash = path.lastIndexOf('/');
+            Uri parent = dir(slash < 0 ? "" : path.substring(0, slash), make);
+            if (parent == null) return null;
+            String name = path.substring(slash + 1);
+            for (String[] kid : list(r, tree, parent)) {
+                if (name.equals(kid[1]) && DocumentsContract.Document.MIME_TYPE_DIR.equals(kid[2])) {
+                    u = DocumentsContract.buildDocumentUriUsingTree(tree, kid[0]);
+                }
+            }
+            if (u == null && make) u = child(r, tree, parent, name, true);
+            if (u != null) dirs.put(path, u);
+            return u;
+        }
+
+        private Uri file(String d, String name) throws IOException {
+            Uri parent = dir(d, false);
+            if (parent == null) throw new java.io.FileNotFoundException(name);
+            for (String[] kid : list(r, tree, parent)) {
+                if (name.equals(kid[1]) && !DocumentsContract.Document.MIME_TYPE_DIR.equals(kid[2])) return DocumentsContract.buildDocumentUriUsingTree(tree, kid[0]);
+            }
+            throw new java.io.FileNotFoundException(name);
+        }
+
+        @Override public java.util.Map<String, Long> files(String d) throws IOException {
+            Uri parent = dir(d, false);
+            if (parent == null) return null;
+            java.util.Map<String, Long> out = new java.util.HashMap<>();
+            for (String[] kid : list(r, tree, parent)) {
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(kid[2])) continue;
+                out.put(kid[1], kid[3] == null ? -1L : Long.parseLong(kid[3]));
+            }
+            return out;
+        }
+        @Override public void mkdirs(String d) throws IOException { dir(d, true); }
+        @Override public OutputStream create(String d, String name) throws IOException {
+            Uri made = DocumentsContract.createDocument(r, dir(d, true), mime(name), name);
+            if (made == null) throw new IOException("cannot create " + name);
+            OutputStream out = r.openOutputStream(made, "wt");
+            if (out == null) throw new IOException("cannot write " + name);
+            return out;
+        }
+        @Override public InputStream open(String d, String name) throws IOException {
+            InputStream in = r.openInputStream(file(d, name));
+            if (in == null) throw new IOException("cannot read " + name);
+            return in;
+        }
+        @Override public void rename(String d, String from, String to) throws IOException {
+            Uri u = DocumentsContract.renameDocument(r, file(d, from), to);
+            if (u == null) throw new IOException("cannot rename " + from);
+        }
+        @Override public void delete(String d, String name) throws IOException {
+            if (!DocumentsContract.deleteDocument(r, file(d, name))) throw new IOException("cannot delete " + name);
+        }
+    }
+
+    /** Returns how many files were copied, or -1 when no folder is set or it is gone. */
+    static int run(Context c, File library) {
+        synchronized (LOCK) {
+            final SharedPreferences prefs = c.getSharedPreferences("sol", Context.MODE_PRIVATE);
+            String tree = prefs.getString("drive", "");
+            if (tree.isEmpty() || !library.isDirectory()) return -1;
+            ContentResolver r = c.getContentResolver();
+            Uri treeUri = Uri.parse(tree);
+            final Set<String> done = new HashSet<>(prefs.getStringSet("drive_done", new HashSet<String>()));
             int copied = 0;
             try {
                 Uri root = DocumentsContract.buildDocumentUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri));
@@ -37,7 +135,8 @@ final class DriveSync {
                 Uri music = child(r, treeUri, ares, "Music", true);
                 // Songs other devices saved come down first, so they are not sent back up.
                 copied = pull(r, treeUri, music, library, "", done);
-                copied += walk(r, treeUri, library, music, "", done);
+                copied += SongSender.send(library, new SafDrive(r, treeUri, music), done,
+                    () -> prefs.edit().putStringSet("drive_done", new HashSet<>(done)).apply(), null);
                 copied += shareState(c, r, treeUri, ares, library);
                 // Bigger music libraries: only names and sizes are kept, a few KB each.
                 if (done.size() > 20000) done.clear();
@@ -136,32 +235,6 @@ final class DriveSync {
             if (cur != null) while (cur.moveToNext()) out.add(new String[]{cur.getString(0), cur.getString(1), cur.getString(2), cur.isNull(3) ? null : cur.getString(3)});
         } catch (RuntimeException e) { /* a folder that went away: nothing to list */ }
         return out;
-    }
-
-    private static int walk(ContentResolver r, Uri tree, File dir, Uri parent, String rel, Set<String> done) throws IOException {
-        File[] files = dir.listFiles();
-        if (files == null) return 0;
-        int copied = 0;
-        for (File f : files) {
-            String name = f.getName();
-            if (name.startsWith(".")) continue; // the incoming folder and partial files
-            String key = rel + "/" + name;
-            if (f.isDirectory()) {
-                copied += walk(r, tree, f, child(r, tree, parent, name, true), key, done);
-                continue;
-            }
-            String mark = key + "\u0000" + f.length();
-            if (!f.isFile() || done.contains(mark)) continue;
-            Uri target = child(r, tree, parent, name, false);
-            try (InputStream in = new FileInputStream(f); OutputStream out = r.openOutputStream(target, "wt")) {
-                if (out == null) throw new IOException("cannot write");
-                byte[] buf = new byte[65536];
-                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
-            }
-            done.add(mark);
-            copied++;
-        }
-        return copied;
     }
 
     /** Finds a child by display name, creating it when asked. */

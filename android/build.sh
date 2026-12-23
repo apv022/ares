@@ -31,7 +31,11 @@ if [[ ${ARES_ANDROID_PYTHON:-1} != 0 ]]; then
   assets=(-A "$temp/py/assets")
 fi
 "$tools/aapt2" compile --dir "$src/res" -o "$temp/res.zip"
-"$tools/aapt2" link -I "$jar" --manifest "$src/AndroidManifest.xml" --version-name "$version" --version-code "$code" \
+# ARES_DEBUGGABLE=1 only for the CI test APK, so the emulator test can place songs in the
+# app's own folder (run-as). Release builds never set it.
+debug=()
+[[ ${ARES_DEBUGGABLE:-0} == 1 ]] && debug=(--debug-mode)
+"$tools/aapt2" link -I "$jar" --manifest "$src/AndroidManifest.xml" --version-name "$version" --version-code "$code" "${debug[@]}" \
   "${assets[@]}" -o "$temp/packed.apk" "$temp/res.zip"
 javac --release 8 -classpath "$jar" -d "$temp/class" "$src"/java/io/solarae/ares/*.java
 "$tools/d8" --lib "$jar" --min-api 23 --output "$temp/dex" "$temp"/class/io/solarae/ares/*.class

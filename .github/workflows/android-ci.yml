@@ -30,6 +30,7 @@ jobs:
       # song can go all the way through the phone's own yt-dlp, import and player.
       - run: android/build.sh 0.1.13 build/ares-unsigned.apk
         env:
+          ARES_DEBUGGABLE: '1'
           ARES_GO_X: -X github.com/apv022/ares/internal/node.fixtureYTMURL=http://127.0.0.1:8971/youtubei/v1/ -X github.com/apv022/ares/internal/node.fixtureMediaURL=http://127.0.0.1:8971/media/
       - run: |
           BT="$ANDROID_HOME/build-tools/35.0.0"
@@ -124,6 +125,8 @@ jobs:
           go-version-file: go.mod
       - run: scripts/stage-audio-helper.sh
       - run: ARES_REQUIRE_PAYLOAD=1 make check
+      - name: Phone's Sol Drive sender (big library, killed halfway, 0.1.40 upgrade)
+        run: android/test/run.sh
       - run: scripts/test-install.sh
       - name: Check bundled Songs support and matching source
         run: |
