@@ -100,9 +100,9 @@ type mbState struct {
 	// letters of every query word, so typing stays fast with a big seed.
 	seedSongs  []*IndexSong
 	seedPrefix map[string][]int32
-	base string // tests point this at a fake server
-	gate sync.Mutex
-	last time.Time
+	base       string // tests point this at a fake server
+	gate       sync.Mutex
+	last       time.Time
 }
 
 func (n *Node) mbIndex() *mbState {
