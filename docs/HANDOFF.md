@@ -160,6 +160,28 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.47: the search index (APV, Dec 23: "Search index, yes, do that", built on GitHub)
+
+- Merged branch `search-index` (on-device seed search, suggestions while typing that ask
+  nobody, `seedfetch.go`, `cmd/aresseed`, the `audioSource` interface; see its notes below).
+- The song list is built by `.github/workflows/music-index.yml` on GitHub (manual or on the
+  3rd and 18th): it finds the newest MusicBrainz canonical dump on data.metabrainz.org
+  (`canonical_data/musicbrainz-canonical-dump-<date>/...tar.zst`, CC0), unpacks only
+  `canonical_musicbrainz_data.csv` and `canonical_recording_redirect.csv`, runs `aresseed
+  -redirects` and attaches `ares-music-index.json.gz` and `SHA256SUMS` to the `music-index`
+  release: a pre-release, never "latest", so app versions, Sol's update list and the app
+  release workflow are untouched (that one runs only on pushes to master and ignores this
+  workflow's files). `seedfetch.go` now reads from `releases/download/music-index/`.
+- Ranking without listen counts: `-redirects` counts how many recordings point at each
+  canonical recording (re-releases, compilations, remasters) and keeps the top `-songs`
+  (200000) in a heap while reading the tens of millions of rows. Test:
+  `TestBuildSeedFromRedirects`. Popularity from listens (ListenBrainz) can replace it later
+  with `-popularity`; MetaBrainz publishes no ready per-recording listen counts that I found.
+- Suggestions while typing are dropped when a search is sent or the box loses focus, so they
+  never cover the results (found by `TestFingerTapPlaysSongRowsInBrowser` after the merge).
+- To check after the workflow's first run: the dump's real column names (the run log prints
+  the first rows), the file size, and search speed on a phone.
+
 ## 0.1.46: following artists and full discographies
 
 - Discography: ytartists.go `YTMDiscography`. `YTMArtist` now keeps each shelf's "See all"
@@ -343,8 +365,7 @@ Fix (branch `ci/anchor-send`, based on master; no search-index work):
    chapters.
 2. Artists: done in 0.1.46 (above).
 3. Advanced: done in 0.1.46 (above).
-4. Search index: build the real song list on GitHub (check data size and licence; the
-   workflow must not trigger an app release).
+4. Search index: built in 0.1.47 (above); run the Music index workflow and check its log.
 5. Last, if small: the phone fetches a song when YouTube refuses the Anchor.
 
 ## Build, test, release
