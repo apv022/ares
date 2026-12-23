@@ -58,10 +58,11 @@ type Options struct {
 
 // Node is one Ares node.
 type Node struct {
-	songs   songSession
-	saveAll saveAllRuns // whole albums saved in one tap (saveall.go)
-	bundled string
-	mb      mbState
+	songs    songSession
+	saveAll  saveAllRuns   // whole albums saved in one tap (saveall.go)
+	ytFollow ytFollowState // followed YouTube Music artists' new releases (ytartists.go)
+	bundled  string
+	mb       mbState
 	// pythonHome and helperEnv run the bundled helper on Android.
 	pythonHome string
 	helperEnv  []string
@@ -322,6 +323,8 @@ func (n *Node) Start(ctx context.Context) {
 	}
 	n.wg.Add(1)
 	go func() { defer n.wg.Done(); n.RepairCovers(ctx); n.FillLyrics(ctx); n.RetagFiles(ctx) }()
+	n.wg.Add(1)
+	go func() { defer n.wg.Done(); n.watchFollowed(ctx) }()
 	n.StartLibrarySync(ctx)
 }
 

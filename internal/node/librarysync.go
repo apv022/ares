@@ -46,6 +46,7 @@ type syncEvent struct {
 	Erase    bool          `json:"erase,omitempty"`   // history
 	Until    *time.Time    `json:"until,omitempty"`   // private
 	Source   string        `json:"source,omitempty"`  // source: where a saved file came from ("youtube:<id>")
+	Artist   *YTArtist     `json:"artist,omitempty"`  // yt_follow: the artist followed (Off: unfollowed)
 }
 
 type syncPlaylist struct {
@@ -182,6 +183,10 @@ func eventKey(e syncEvent) string {
 		return e.Op
 	case "source":
 		return "source:" + e.Hash
+	case "yt_follow":
+		if e.Artist != nil {
+			return "ytf:" + e.Artist.ID
+		}
 	}
 	return "like:" + e.Hash
 }

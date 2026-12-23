@@ -475,6 +475,55 @@
       "effect": "write"
     },
     {
+      "name": "ares.yt_discography",
+      "description": "List every album, EP and single of a YouTube Music artist, newest first (kept for a day).",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.yt_follow",
+      "description": "Follow or unfollow a YouTube Music artist, on every device. New releases show on Home.",
+      "input": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "follow": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "thumb": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.yt_follows",
+      "description": "List followed YouTube Music artists and their releases since they were followed.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
       "name": "ares.yt_album",
       "description": "Open a YouTube Music album: its details and tracks.",
       "input": {

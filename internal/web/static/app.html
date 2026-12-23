@@ -108,13 +108,17 @@
 
   <section id="following" class="view" hidden aria-labelledby="following-title">
     <h1 class="page-title" id="following-title">Following</h1>
-    <p class="hint">Following stores the artist’s signing key. It never grants access to your Sol devices.</p>
-    <form id="follow-form" class="openlink">
-      <input id="follow-link" placeholder="Follow from a link or artist key" autocomplete="off" aria-label="Follow link">
-      <button class="primary">Follow</button>
-    </form>
-    <div class="row-actions"><button class="plain" id="refresh-all">Check for new music</button></div>
-    <div id="follows" class="artist-grid"></div>
+    <div id="yt-follows"></div>
+    <details class="extras" id="ares-follows">
+      <summary>Ares artists</summary>
+      <p class="hint">Follow an artist who publishes on Ares from a link or key they shared. Following stores the artist’s signing key. It never grants access to your Sol devices.</p>
+      <form id="follow-form" class="openlink">
+        <input id="follow-link" placeholder="Follow from a link or artist key" autocomplete="off" aria-label="Follow link">
+        <button class="primary">Follow</button>
+      </form>
+      <div class="row-actions"><button class="plain" id="refresh-all">Check for new music</button></div>
+      <div id="follows" class="artist-grid"></div>
+    </details>
   </section>
 
   <section id="library" class="view" hidden aria-labelledby="library-title">

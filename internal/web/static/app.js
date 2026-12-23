@@ -1674,6 +1674,7 @@
     else if (tab.startsWith('idx-album/')) await openIndexAlbum(tab.slice(10), true);
     else if (tab.startsWith('yt-artist/')) await openYTArtist(tab.slice(10), true);
     else if (tab.startsWith('yt-album/')) await openYTAlbum(tab.slice(9), true);
+    else if (tab.startsWith('yt-disco/')) await openYTDiscography(tab.slice(9), true);
     else show(['home', 'search', 'following', 'library', 'studio'].includes(tab) ? tab : 'home', true);
   }));
   // Screen changes cross-fade where the browser supports view transitions; a cover tapped in
@@ -1755,7 +1756,7 @@
     // This device on a phone: pick up what the other devices played, liked and saved first
     // (Sol Drive's copies arrive through the app), so Recents and likes match them.
     if (window.AresNative?.syncDrive && state && !state.in_sol && !state.listener) await act('ares.sync_status').catch(() => {});
-    const [hist, follows, lists] = await Promise.all([act('ares.history', { limit: 12 }), act('ares.follows'), act('ares.playlists')]);
+    const [hist, follows, lists] = await Promise.all([act('ares.history', { limit: 12 }), act('ares.follows'), act('ares.playlists'), loadYTFollows()]);
     await loadLibraryData();
     const box = $('home-shelves'); box.replaceChildren();
     try {
@@ -1792,9 +1793,11 @@
       const ts = f.catalog.tracks.slice(-4).reverse();
       for (const t of ts) fresh.push(entryOf(f.artist, f.catalog.name, t, f.catalog.artwork));
     }
+    if ((ytFollowCache.fresh || []).length) box.append(shelf('New from artists you follow', ytFollowCache.fresh.slice(0, 16).map(freshTile)));
     if (fresh.length) box.append(shelf('From artists you follow', fresh.slice(0, 16).map(e => card(e, { from: 'Following' }))));
-    if (follows.length) box.append(shelf('Your artists', follows.filter(f => f.catalog).map(f => card({ artist: f.artist, title: f.catalog.name, name: '' },
-      { round: true, art: artURL(f.artist, f.catalog.artwork), sub: f.catalog.tracks.length + ' tracks', label: 'Open ' + f.catalog.name, onClick: () => openArtist(f.artist) }))));
+    const yours = [...(ytFollowCache.artists || []).map(ytArtistTile), ...follows.filter(f => f.catalog).map(f => card({ artist: f.artist, title: f.catalog.name, name: '' },
+      { round: true, art: artURL(f.artist, f.catalog.artwork), sub: f.catalog.tracks.length + ' tracks', label: 'Open ' + f.catalog.name, onClick: () => openArtist(f.artist) }))];
+    if (yours.length) box.append(shelf('Your artists', yours));
     const byKey = new Map(savedTracks.filter(it => it.available && it.track_record).map(it => [tkey(it.artist, it.track), it]));
     const pls = lists.map(p => {
       const entries = p.tracks.map(r => byKey.get(tkey(r.artist, r.track))).filter(Boolean).map(entryFromLib);
@@ -2284,6 +2287,8 @@
     info.append(el('span', 'eyebrow', 'Artist'), el('h1', null, a.name));
     const acts = el('div', 'row-actions');
     if (songs.length) acts.append(button('Play', 'primary', () => playCollection(songs, a.name)), button('Shuffle', 'plain', () => playCollection(shuffleArray(songs.slice()), a.name)));
+    if (!ytFollowCache.artists.length) await loadYTFollows();
+    acts.append(followButton(a), button('Discography', 'plain', () => openYTDiscography(id)));
     info.append(acts); hero.append(info);
     box.append(backButton(), hero);
     if (songs.length) {
@@ -2297,6 +2302,41 @@
       if (groups[k].length) box.append(shelf(title, groups[k].map(al => albumTile(al, false))));
     }
     if (!songs.length && !(v.albums || []).length) box.append(el('p', 'empty-note', 'Nothing is listed for this artist yet.'));
+  }
+  // Every album, EP and single, newest first. The full list loads only when this opens, and
+  // the host keeps it for a day; if it can't be read, the artist page's short list shows.
+  async function openYTDiscography(id, fromHistory, kind = 'all') {
+    const hash = '#yt-disco/' + id, box = ytPageStart(hash, fromHistory);
+    let v;
+    try { v = await act('ares.yt_discography', { id }); }
+    catch (err) {
+      if (location.hash !== hash) return;
+      const page = await act('ares.yt_artist', { id }).catch(() => null);
+      v = { artist: page ? page.artist : { id, name: '' }, albums: page ? page.albums || [] : [], error: 'Couldn’t load the full list (' + err.message + '). These are the releases on the artist’s page.' };
+    }
+    if (location.hash !== hash) return;
+    const draw = () => {
+      box.replaceChildren(backButton());
+      const head = el('header', 'disco-head');
+      head.append(el('span', 'eyebrow', 'Discography'), el('h1', null, v.artist.name || 'Artist'));
+      box.append(head);
+      const counts = { Album: 0, EP: 0, Single: 0 };
+      for (const al of v.albums || []) counts[al.type] = (counts[al.type] || 0) + 1;
+      const chips = el('div', 'chips disco-filter'); chips.setAttribute('role', 'group'); chips.setAttribute('aria-label', 'Show');
+      for (const [k, label] of [['all', 'All'], ['Album', 'Albums'], ['EP', 'EPs'], ['Single', 'Singles']]) {
+        if (k !== 'all' && !counts[k]) continue;
+        const b = button(label + (k === 'all' ? '' : ' ' + counts[k]), '', () => { kind = k; draw(); });
+        b.setAttribute('aria-pressed', String(kind === k)); chips.append(b);
+      }
+      box.append(chips);
+      if (v.error) box.append(el('p', 'hint', v.error));
+      const list = el('section', 'result-sec');
+      const shown = (v.albums || []).filter(al => kind === 'all' || al.type === kind);
+      for (const al of shown) list.append(resultRow({ art: idxArt(al.title, 'sm', ytImg(al.thumb)), title: al.title, sub: [al.type, al.year].filter(Boolean).join(' · '), onTap: () => openYTAlbum(al.id) }));
+      if (!shown.length) list.append(el('p', 'empty-note', 'Nothing is listed for this artist yet.'));
+      box.append(list);
+    };
+    draw();
   }
   async function openYTAlbum(id, fromHistory) {
     const hash = '#yt-album/' + id, box = ytPageStart(hash, fromHistory);
@@ -2477,9 +2517,42 @@
   }
 
   // ---------- Following ----------
+  // ---------- Following YouTube Music artists ----------
+  // Follow any artist from its page; the list is the same on every device. New releases since
+  // the follow show on Home (the host checks each artist twice a day).
+  let ytFollowCache = { artists: [], fresh: [] };
+  async function loadYTFollows() { try { ytFollowCache = await act('ares.yt_follows'); } catch (_) {} return ytFollowCache; }
+  const isFollowedYT = (id) => (ytFollowCache.artists || []).some(a => a.id === id);
+  function followButton(a) {
+    const b = button('', 'plain', async () => {
+      const now = !isFollowedYT(a.id);
+      const r = await act('ares.yt_follow', { id: a.id, name: a.name, thumb: a.thumb || '', follow: now });
+      ytFollowCache.artists = r || [];
+      paint(); toast(now ? 'Following ' + a.name : 'Unfollowed ' + a.name);
+    });
+    const paint = () => { const on = isFollowedYT(a.id); b.textContent = on ? 'Following' : 'Follow'; b.setAttribute('aria-pressed', String(on)); b.classList.toggle('tinted', on); };
+    b.dataset.follow = a.id; paint();
+    return b;
+  }
+  function ytArtistTile(a) { return artistTile({ id: a.id, name: a.name, thumb: a.thumb, yt: true }); }
+  function freshTile(al) { return albumTile(Object.assign({ yt: true }, al), true); }
   async function loadFollows() {
-    const list = await act('ares.follows');
-    renderArtistGrid($('follows'), list, 'Follow an artist from a link they shared. No account or contact needed.');
+    const [list] = await Promise.all([act('ares.follows'), loadYTFollows()]);
+    const yt = $('yt-follows'); yt.replaceChildren();
+    if ((ytFollowCache.fresh || []).length) yt.append(shelf('New releases', ytFollowCache.fresh.slice(0, 16).map(freshTile)));
+    const grid = el('div', 'artist-grid');
+    for (const a of ytFollowCache.artists || []) {
+      const c = ytArtistTile(a);
+      const more = iconButton('i-more', 'More for ' + a.name, () => openMenu(more, a.name, [
+        { label: 'Open artist', fn: () => openYTArtist(a.id) },
+        { label: 'Discography', fn: () => openYTDiscography(a.id) },
+        { label: 'Unfollow', icon: 'i-x', fn: async () => { ytFollowCache.artists = await act('ares.yt_follow', { id: a.id, name: a.name, follow: false }); toast('Unfollowed ' + a.name); loadFollows(); } },
+      ]));
+      more.classList.add('tile-more'); c.append(more); grid.append(c);
+    }
+    if (!grid.children.length) grid.append(el('p', 'empty-note', 'Tap Follow on any artist’s page. Their new releases show up on Home.'));
+    yt.append(grid);
+    renderArtistGrid($('follows'), list, 'Follow an Ares artist from a link they shared. No account or contact needed.');
   }
   function renderArtistGrid(box, list, emptyText) {
     box.replaceChildren();
@@ -2669,7 +2742,7 @@
     renderLibrary();
   }));
   let followCache = [];
-  async function loadArtistsTab() { followCache = await act('ares.follows'); }
+  async function loadArtistsTab() { [followCache] = await Promise.all([act('ares.follows'), loadYTFollows()]); }
   async function loadLibrary() {
     await loadLibraryData();
     savedPlaylists = await act('ares.playlists');
@@ -2726,14 +2799,14 @@
     if (libTab === 'saved' && !$('library-filter').value) {
       for (const [id, label, items] of [
         ['liked','Liked tracks', savedTracks.filter(it => it.liked)],
-        ['artists','Artists',followCache],
+        ['artists','Artists',[...(ytFollowCache.artists || []), ...followCache]],
         ['playlists','Playlists',savedPlaylists],['uploads','From YouTube',savedTracks.filter(it => it.upload)],['albums','Albums',Array.from(new Map(savedTracks.filter(it => it.album).map(it => [albumKey(it),it])).values())],['downloads','On this host',savedTracks.filter(it => it.local_file || it.verified_on_host || it.own_source)]].filter(([id, , items]) => id !== 'uploads' || items.length)) {
         const b = el('button','collection'); b.dataset.shortcut = id;
         const text = el('span','txt'); text.append(el('strong',null,label),el('small',null,items.length + ' ' + (['artists','albums','playlists'].includes(id) ? id : 'tracks').replace(/s$/,items.length===1?'':'s')));
         b.append(text);
         const covers = el('span','covers');
         if (id === 'artists') {
-          for (const f of items.slice(0,2)) covers.append(artBox(artURL(f.artist,f.catalog?.artwork),'sm'));
+          for (const f of items.slice(0,2)) covers.append(artBox(f.thumb ? ytImg(f.thumb) : artURL(f.artist,f.catalog?.artwork),'sm'));
         }
         const artwork = id === 'playlists' ? items.slice(0,2).map(p => p.tracks?.[0]).map(r => r && savedTracks.find(it => it.artist===r.artist && it.track===r.track)) : items;
         for (const it of artwork.filter(i => i?.track_record).slice(0,id==='liked'?3:2)) {
@@ -2807,7 +2880,11 @@
     }
     if (libTab === 'artists') {
       const grid = el('div', 'artist-grid');
-      renderArtistGrid(grid, followCache, 'Artists you follow show up here.');
+      for (const a of ytFollowCache.artists || []) grid.append(ytArtistTile(a));
+      const peers = el('div');
+      renderArtistGrid(peers, followCache, '');
+      if (followCache.length) grid.append(...peers.childNodes);
+      if (!grid.children.length) grid.append(el('p', 'empty-note', 'Artists you follow show up here. Tap Follow on any artist’s page.'));
       box.append(grid);
       return;
     }
@@ -3493,7 +3570,7 @@
   if (homeParam === 'device') { localStorage.setItem('ares-home', 'device'); history.replaceState(null, '', location.pathname + location.hash); }
   const startHash = (() => {
     const tab = decodeURIComponent(location.hash.slice(1));
-    if (tab.startsWith('artist/') || tab.startsWith('idx-artist/') || tab.startsWith('idx-album/') || tab.startsWith('yt-artist/') || tab.startsWith('yt-album/')) return location.hash;
+    if (tab.startsWith('artist/') || tab.startsWith('idx-artist/') || tab.startsWith('idx-album/') || tab.startsWith('yt-artist/') || tab.startsWith('yt-album/') || tab.startsWith('yt-disco/')) return location.hash;
     return '#' + (['home', 'search', 'following', 'library', 'studio'].includes(tab) ? tab : tab === 'discover' ? 'search' : 'home');
   })();
   history.replaceState({ depth: 0 }, '', startHash);
@@ -3508,8 +3585,8 @@
     // Someone who already moved on while this loaded keeps the page they chose.
     if (navDepth() > 0 || location.hash !== startHash) return;
     const tab = decodeURIComponent(startHash.slice(1));
-    if (tab.startsWith('yt-artist/') || tab.startsWith('yt-album/')) {
-      try { await (tab.startsWith('yt-artist/') ? openYTArtist(tab.slice(10), true) : openYTAlbum(tab.slice(9), true)); } catch (e) { show('home'); throw e; }
+    if (tab.startsWith('yt-artist/') || tab.startsWith('yt-album/') || tab.startsWith('yt-disco/')) {
+      try { await (tab.startsWith('yt-artist/') ? openYTArtist(tab.slice(10), true) : tab.startsWith('yt-disco/') ? openYTDiscography(tab.slice(9), true) : openYTAlbum(tab.slice(9), true)); } catch (e) { show('home'); throw e; }
     } else if (tab.startsWith('idx-artist/') || tab.startsWith('idx-album/')) {
       try { await (tab.startsWith('idx-artist/') ? openIndexArtist(tab.slice(11), true) : openIndexAlbum(tab.slice(10), true)); } catch (e) { show('home'); throw e; }
     } else if (tab.startsWith('artist/')) {

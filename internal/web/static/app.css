@@ -795,3 +795,9 @@ dialog.np.moving::backdrop { background: transparent; }
 .save-run progress::-moz-progress-bar { background: var(--tint); }
 .save-run .t2, .save-run p { margin: 0; }
 .save-miss { color: var(--label-2); }
+
+/* Discography */
+.disco-head { margin: 8px 0 12px; }
+.disco-head h1 { margin: 4px 0 0; font-size: 32px; letter-spacing: -.02em; }
+.disco-filter { margin: 0 0 12px; }
+#yt-follows .artist-grid { margin-bottom: 18px; }

@@ -550,7 +550,12 @@ type YTArtistPage struct {
 	Artist YTArtist  `json:"artist"`
 	Songs  []YTSong  `json:"songs"`
 	Albums []YTAlbum `json:"albums"`
+	// more are the "See all" pages of the Albums and Singles shelves (ytdiscography.go).
+	more []ytBrowse
 }
+
+// ytBrowse is a YouTube Music page to open: a browse ID and its parameters.
+type ytBrowse struct{ ID, Params, Kind string }
 
 // YTMArtist reads an artist page (a channel ID starting UC).
 func (n *Node) YTMArtist(ctx context.Context, id string) (*YTArtistPage, error) {
@@ -583,25 +588,17 @@ func (n *Node) YTMArtist(ctx context.Context, id string) (*YTArtistPage, error) 
 		if title != "Albums" && title != "Singles" && title != "Singles & EPs" && title != "EPs" {
 			continue
 		}
+		kind := "Album"
+		if title != "Albums" {
+			kind = "Single"
+		}
+		if more := nav(car, "header", "musicCarouselShelfBasicHeaderRenderer", "title", "runs", 0, "navigationEndpoint", "browseEndpoint"); more != nil {
+			if bid := navStr(more, "browseId"); bid != "" {
+				page.more = append(page.more, ytBrowse{ID: bid, Params: navStr(more, "params"), Kind: kind})
+			}
+		}
 		for _, c := range navList(car, "contents") {
-			r := nav(c, "musicTwoRowItemRenderer")
-			a := YTAlbum{ID: navStr(r, "navigationEndpoint", "browseEndpoint", "browseId"), Title: navStr(r, "title", "runs", 0, "text"),
-				Thumb: thumb(nav(r, "thumbnailRenderer", "musicThumbnailRenderer")), Artist: page.Artist.Name, ArtistID: id, Type: "Album"}
-			if title != "Albums" {
-				a.Type = "Single"
-			}
-			for _, sr := range navList(r, "subtitle", "runs") {
-				t := strings.TrimSpace(navStr(sr, "text"))
-				if yearText.MatchString(t) {
-					a.Year = t
-				} else if t == "EP" || t == "Single" || t == "Album" {
-					a.Type = t
-				}
-			}
-			if a.Thumb == "" {
-				a.Thumb = thumb(nav(r, "thumbnailRenderer"))
-			}
-			if strings.HasPrefix(a.ID, "MPRE") && a.Title != "" {
+			if a, ok := ytReleaseItem(nav(c, "musicTwoRowItemRenderer"), kind, page.Artist.Name, id); ok {
 				page.Albums = append(page.Albums, a)
 			}
 		}
@@ -722,4 +719,22 @@ func (n *Node) YTArtistOffered(ctx context.Context, id string) (*YTArtistPage, e
 		n.ytmSongs(p.Songs)
 	}
 	return p, err
+}
+
+// ytReleaseItem reads an album, EP or single tile.
+func ytReleaseItem(r any, kind, artist, artistID string) (YTAlbum, bool) {
+	a := YTAlbum{ID: navStr(r, "navigationEndpoint", "browseEndpoint", "browseId"), Title: navStr(r, "title", "runs", 0, "text"),
+		Thumb: thumb(nav(r, "thumbnailRenderer", "musicThumbnailRenderer")), Artist: artist, ArtistID: artistID, Type: kind}
+	for _, sr := range navList(r, "subtitle", "runs") {
+		t := strings.TrimSpace(navStr(sr, "text"))
+		if yearText.MatchString(t) {
+			a.Year = t
+		} else if t == "EP" || t == "Single" || t == "Album" {
+			a.Type = t
+		}
+	}
+	if a.Thumb == "" {
+		a.Thumb = thumb(nav(r, "thumbnailRenderer"))
+	}
+	return a, strings.HasPrefix(a.ID, "MPRE") && a.Title != ""
 }

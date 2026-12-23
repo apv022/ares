@@ -129,6 +129,30 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.46: following artists and full discographies
+
+- Discography: ytartists.go `YTMDiscography`. `YTMArtist` now keeps each shelf's "See all"
+  link (`ytBrowse`); the discography opens those pages (grid plus up to five continuations),
+  merges the shelves, sorts newest first, keeps the list a day in `discography/<id>.json`,
+  shows the kept copy (saying so) when YouTube Music is down, and marks a partial list. App:
+  "Discography" on every YouTube Music artist page opens `#yt-disco/<id>` with All, Albums,
+  EPs, Singles chips (counts); if the list fails, the artist page's short list shows with why.
+  Action `ares.yt_discography`. Test: `TestYTDiscography`.
+- Following: `ares.yt_follow` / `ares.yt_follows`. Each follow or unfollow is a `yt_follow`
+  event in `yt-follows.jsonl` and in this device's shared log, so every device sees the same
+  list (newest change per artist wins). Following seeds the artist's current releases as
+  known; `watchFollowed` checks every followed artist twice a day, one artist page every 20 s,
+  and records new releases for a month (`yt-follow-news.json`). App: Follow/Following on every
+  YouTube Music artist page; the Following tab shows New releases and followed artists with
+  their pictures, and the Ares link-or-key follow moved into a closed "Ares artists" section;
+  Home shows "New from artists you follow" and "Your artists"; Library's Artists include them.
+  Tests: `TestFollowYTAcrossDevices`, `TestFollowAndDiscographyInBrowser`.
+- Index (MusicBrainz) artist pages have no Follow yet; search opens YouTube Music artist
+  pages first, which do.
+- Real check of the YouTube pill (Real services run on 0.1.45): "alan parsons project
+  freudiana" finds a 75-minute full-album upload and a 54-minute special edition, both
+  savable (under 3 hours).
+
 ## 0.1.45: the YouTube pill (APV, Dec 23, 9:12 PM)
 
 - Search has a "YouTube" pill beside All, Songs, Albums, Artists (app.js `setFilter`,
@@ -278,9 +302,7 @@ Fix (branch `ci/anchor-send`, based on master; no search-index work):
 
 1. YouTube pill: done in 0.1.45 (above). Possible later: split a full-album upload by its
    chapters.
-2. Artists: Follow on every artist page, Following tab and Home "Your artists" with pictures,
-   new songs on Home checked sparingly, synced across devices; Discography (full list on open,
-   cached; `YTMArtist` reads only carousels today).
+2. Artists: done in 0.1.46 (above).
 3. Advanced: peers, torrents, follow by link or key, Studio, publishing; nothing deleted.
 4. Search index: build the real song list on GitHub (check data size and licence; the
    workflow must not trigger an app release).

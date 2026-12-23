@@ -334,6 +334,36 @@ var Actions = []Action{
 			}
 			return n.RenameSong(ctx, in.Track, in.Title, in.Artist)
 		}),
+	act("ares.yt_discography", "List every album, EP and single of a YouTube Music artist, newest first (kept for a day).", sol.EffectRead,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ ID string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can request an external search.")
+			}
+			return n.YTMDiscography(ctx, in.ID)
+		}),
+	act("ares.yt_follow", "Follow or unfollow a YouTube Music artist, on every device. New releases show on Home.", sol.EffectWrite,
+		obj([]string{"id"}, map[string]*sol.Schema{"id": str(), "name": str(), "thumb": str(), "follow": boolean()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				ID, Name, Thumb string
+				Follow          *bool
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return nil, nil
+			}
+			follow := in.Follow == nil || *in.Follow
+			return n.FollowYT(ctx, YTArtist{ID: in.ID, Name: in.Name, Thumb: in.Thumb}, follow)
+		}),
+	act("ares.yt_follows", "List followed YouTube Music artists and their releases since they were followed.", sol.EffectRead,
+		obj(nil, nil), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			return map[string]any{"artists": n.YTFollows(), "fresh": n.NewReleases()}, nil
+		}),
 	act("ares.yt_album", "Open a YouTube Music album: its details and tracks.", sol.EffectRead,
 		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct{ ID string }
