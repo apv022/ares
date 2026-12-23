@@ -45,6 +45,7 @@ type syncEvent struct {
 	Off      bool          `json:"off,omitempty"`     // history
 	Erase    bool          `json:"erase,omitempty"`   // history
 	Until    *time.Time    `json:"until,omitempty"`   // private
+	Source   string        `json:"source,omitempty"`  // source: where a saved file came from ("youtube:<id>")
 }
 
 type syncPlaylist struct {
@@ -105,8 +106,10 @@ func (n *Node) sharedDir() string {
 }
 
 // share appends one change to this device's log.
-func (n *Node) share(e syncEvent) {
-	dir := n.sharedDir()
+func (n *Node) share(e syncEvent) { n.shareIn(n.sharedDir(), e) }
+
+// shareIn appends one change to this device's log in dir.
+func (n *Node) shareIn(dir string, e syncEvent) {
 	if dir == "" {
 		return
 	}
@@ -177,6 +180,8 @@ func eventKey(e syncEvent) string {
 		return "listen:" + e.Dev + ":" + e.T.Format(time.RFC3339Nano)
 	case "history", "private":
 		return e.Op
+	case "source":
+		return "source:" + e.Hash
 	}
 	return "like:" + e.Hash
 }
@@ -205,6 +210,7 @@ func (n *Node) SyncLibrary(ctx context.Context) (adopted int, err error) {
 	if n.sharedDir() == "" {
 		return 0, nil
 	}
+	n.shareSources()
 	adopted, err = n.AdoptLibraryFolder(ctx)
 	n.backfillShared()
 	n.applyShared()
@@ -369,6 +375,46 @@ func (n *Node) sharePlaylist(p Playlist, deleted bool) {
 	n.share(syncEvent{Op: op, Playlist: sp, T: p.Updated})
 }
 
+// shareSources tells the other devices where each saved YouTube song's file came from, once.
+func (n *Node) shareSources() { n.shareSourcesIn(n.sharedDir()) }
+
+func (n *Node) shareSourcesIn(dir string) {
+	if dir == "" {
+		return
+	}
+	s := n.libsync()
+	told := map[string]bool{}
+	for _, e := range readLog(filepath.Join(dir, s.dev+".jsonl")) {
+		if e.Op == "source" {
+			told[e.Hash] = true
+		}
+	}
+	for _, lt := range n.Locals() {
+		if strings.HasPrefix(lt.Source, "youtube:") && !told[lt.Hash] {
+			n.shareIn(dir, syncEvent{Op: "source", Hash: lt.Hash, Source: lt.Source})
+			told[lt.Hash] = true
+		}
+	}
+}
+
+// sharedSources maps file hashes to the source any device said they came from.
+func (n *Node) sharedSources() map[string]string {
+	out := map[string]string{}
+	dir := n.sharedDir()
+	if dir == "" {
+		return out
+	}
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	for _, p := range paths {
+		for _, e := range readLog(p) {
+			if e.Op == "source" && strings.HasPrefix(e.Source, "youtube:") && e.Hash != "" {
+				out[e.Hash] = e.Source
+			}
+		}
+	}
+	return out
+}
+
 // rehashChanged takes the hash again of saved files changed in place since they were indexed
 // (a new size or modification time), so the song plays, syncs and offloads as what is on
 // disk now. It keeps the song's place, like and ID; a like follows it to the new content.
@@ -460,6 +506,18 @@ func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
 	}
 	lf.mu.Unlock()
 	n.rehashChanged(root)
+	// What other devices said their files came from, so the same song saved on two devices
+	// (two different files of one YouTube video) shows once.
+	srcOf := n.sharedSources()
+	have := map[string]bool{}
+	for _, lt := range n.Locals() {
+		if lt.Source != "" {
+			have[lt.Source] = true
+		}
+		for _, a := range lt.Aliases {
+			have[a] = true
+		}
+	}
 	var files []string
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -503,6 +561,13 @@ func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
 		if err != nil || hashes[hash] {
 			continue
 		}
+		source := "Sol Drive"
+		if src := srcOf[hash]; src != "" {
+			if have[src] {
+				continue // this library already has that song in its own file
+			}
+			source = src
+		}
 		title, artist, album, number := guessLabels(root, p, typ)
 		if info, ok := readSidecarInfo(p); ok {
 			t, a, al, num := info.labels()
@@ -529,12 +594,15 @@ func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
 		rel, _ := filepath.Rel(root, p)
 		lt := LocalTrack{Artwork: n.storeCover(ctx, findCover(p, typ)), ID: record.NewTrackID(), Title: title, Artist: artist,
 			Album: album, TrackNumber: number, Path: rel, Hash: hash, Type: typ, Size: size, Quality: quality,
-			DurationMS: quality.Duration, Source: "Sol Drive", Added: n.now().UTC()}
+			DurationMS: quality.Duration, Source: source, Added: n.now().UTC()}
 		lf.mu.Lock()
 		if len(lf.local) < 20000 {
 			lf.local = append(lf.local, lt)
 			_ = store.SaveJSON(n.path("local.json"), lf.local)
 			hashes[hash] = true
+			if source != "Sol Drive" {
+				have[source] = true
+			}
 			added++
 		}
 		lf.mu.Unlock()

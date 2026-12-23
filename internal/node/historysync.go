@@ -457,7 +457,16 @@ type SyncDevice struct {
 // through which folder, and when each device last changed something.
 func (n *Node) SyncStatus(ctx context.Context) map[string]any {
 	dir := n.sharedDir()
+	if !n.libraryInSolDrive() {
+		dir = "" // a folder named Music outside Sol Drive is still this device's own
+	}
 	out := map[string]any{"library": n.LibraryDir(), "this": n.where(ctx), "version": ares.Version}
+	if n.sol != nil {
+		// Alone in its Sol: Sol Drive has no other device to share the library with.
+		if devs, err := n.sol.Devices(ctx); err == nil && len(devs) <= 1 {
+			out["alone"] = true
+		}
+	}
 	if dir == "" {
 		out["shared"] = false
 		out["reason"] = "This device's library folder isn't one Sol Drive shares, so its likes, playlists and history stay here."
@@ -545,6 +554,8 @@ func (n *Node) ShareLibrary(ctx context.Context) (map[string]any, error) {
 	if err := os.MkdirAll(target, 0o700); err != nil {
 		return nil, sol.Errorf("unavailable", "Sol Drive's Ares folder can't be written.")
 	}
+	// Say where this device's YouTube songs came from before their files reach the others.
+	n.shareSourcesIn(filepath.Join(filepath.Dir(target), ".ares", "devices"))
 	copied, missing := 0, []string{}
 	moved := map[string]string{} // song ID -> its new path, when the name was taken
 	for _, lt := range n.Locals() {

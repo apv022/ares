@@ -433,6 +433,9 @@ func refusedLink(err error) bool {
 // logged and said plainly.
 func (n *Node) importDownloaded(ctx context.Context, dir, source string) (string, error) {
 	r, err := n.ImportFolder(ctx, dir, source)
+	if err == nil && len(r.Imported) > 0 {
+		n.shareSources() // before Sol Drive carries the file, so no device lists it twice
+	}
 	if err != nil {
 		n.logf("ares: import of %s: %v", source, err)
 		return "", sol.Errorf("source_failed", "The song downloaded but couldn’t be saved: "+clip(err.Error(), 160))

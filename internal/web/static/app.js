@@ -1705,6 +1705,7 @@
   const syncDrive = () => { try { window.AresNative?.syncDrive?.(); } catch (_) {} };
   // ---------- Home ----------
   async function renderHome() {
+    checkOneLibrary();
     const [hist, follows, lists] = await Promise.all([act('ares.history', { limit: 12 }), act('ares.follows'), act('ares.playlists')]);
     await loadLibraryData();
     const box = $('home-shelves'); box.replaceChildren();
@@ -3082,6 +3083,27 @@
     return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   };
   let homeInfo = null;
+  // Home says plainly when this device's library isn't one library with the others, and
+  // fixes what Ares can fix in one tap.
+  async function checkOneLibrary() {
+    if (state?.listener || !state?.in_sol) return;
+    let st; try { st = await act('ares.sync_status'); } catch (_) { return; }
+    const box = $('home-notice'), fix = $('home-notice-fix');
+    box.hidden = true; fix.hidden = true;
+    if (st.shared === false && st.fix_folder) {
+      $('home-notice-text').textContent = 'This device’s songs aren’t in Sol Drive yet, so your other devices can’t see them.';
+      fix.textContent = 'Share this library'; fix.hidden = false; box.hidden = false;
+      fix.onclick = guard(async () => {
+        fix.disabled = true; fix.textContent = 'Copying songs…';
+        try { await act('ares.library_share'); toast('Your library is in Sol Drive now. Nothing was deleted.'); await loadLibraryData(); checkOneLibrary(); }
+        finally { fix.disabled = false; }
+      });
+    } else if (st.alone) {
+      $('home-notice-text').textContent = 'This is the only device in this Sol, so its library stays here. In Sol, add your other devices to this Sol (Devices, then Add a device) and they share one library.';
+      box.hidden = false;
+    }
+  }
+
   async function renderMusicHome(phoneMode) {
     const native = !!(window.AresNative && typeof window.AresNative.chooseHost === 'function');
     const onAnchor = !!state.listener;

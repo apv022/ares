@@ -454,3 +454,42 @@ func sha256Hex(b []byte) string {
 	h := sha256.Sum256(b)
 	return "sha256:" + hex.EncodeToString(h[:])
 }
+
+// The same YouTube song saved on two devices as two different files shows once on every
+// device after they sync.
+func TestSameSongSavedTwiceShowsOnce(t *testing.T) {
+	s := newSol3(t)
+	ctx := context.Background()
+	save := func(n *Node, fixture string) {
+		t.Helper()
+		dir := t.TempDir()
+		b, err := os.ReadFile("../../fixtures/audio/" + fixture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "x", "Harbor Drift"+filepath.Ext(fixture)), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := n.importDownloaded(ctx, dir, "youtube:dQw4w9WgXcQ"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(s.laptop, "low-tide.flac")
+	save(s.anchor, "vbr.mp3")
+	s.everywhere()
+	s.everywhere()
+	for _, n := range []*Node{s.laptop, s.phone, s.anchor} {
+		count := 0
+		for _, l := range n.Locals() {
+			if l.Source == "youtube:dQw4w9WgXcQ" {
+				count++
+			}
+		}
+		if count != 1 || len(n.Locals()) != 1 {
+			t.Fatalf("%s lists the song %d times (%d songs)", n.where(ctx), count, len(n.Locals()))
+		}
+	}
+}

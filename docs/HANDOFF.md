@@ -20,7 +20,25 @@ co-author or credit line.
   `sol-channel.bin` with the secret `ARES_CHANNEL_KEY_B64` (APV makes and stores it; never
   generate, print or commit it). Sol pins Ares's publisher in its `internal/daemon/latest.go`.
 - No SimpMusic code, names, logos or artwork (style only). Apache-2.0: no GPL code.
-- After this release, in order: playback reliability leftovers, covers and artist pictures,
+- **Search (Dec 23, replaces the Dec 21 "every search asks YouTube Music"):** search must find
+  songs that aren't in the library, from a static index searched on the device, so Ares isn't
+  asking Google all the time. yt-dlp stays how songs play for now, and must be replaceable by
+  peer sources later. This comes right after the one-library release, ahead of the list below.
+  Today: suggestions while typing (`renderSuggest` in `app.js`) come only from the library and
+  past searches; pressing search asks MusicBrainz and YouTube Music live (`YTSearch`).
+  Suggested design (not built yet):
+  - a prebuilt index file (MusicBrainz core data is CC0; check ListenBrainz popularity data and
+    its licence for picking and ranking songs), shipped as a separate download and searched on
+    the device while typing with no network; size it by measuring on a phone;
+  - ask YouTube only when the index has no good match and the person presses search, or when a
+    song is played; remember which video matched which song and share that through the synced
+    library (the `source` events in `librarysync.go` are the start), so each song is looked up once;
+  - put "find audio for this song" behind one small interface with yt-dlp as one source, so a
+    peer source can be added without touching search or the player;
+  - anything missing from the index stays findable through a clear "Search YouTube" row.
+  Test: a song not in the library shows while typing with the network off, nothing reaches
+  Google while typing, and pressing play finds the right song.
+- After this release and the search work, in order: covers and artist pictures,
   roomier player spacing, live search as you type, album/playlist pre-download, smoother motion.
 
 ## Branch and release
@@ -46,20 +64,42 @@ co-author or credit line.
   tests below, all passing on Sol 4973a27. Android checks (emulator, real Sol daemon as the
   Anchor) pass in CI. Not tested on a physical phone.
 
+## Playback must be right in this release (APV, Dec 23, on v0.1.39)
+
+APV's cases, to prove before pushing master and to keep in the suite (with a deliberately slow source):
+1. Three minutes into a song, tap a song never played or saved: the old one stops at once, the bar
+   shows 0:00 and a loading state, the new one starts from 0:00 as soon as enough arrived. The old
+   position never shows, also after a slow start, an error and retry, or a session restored or
+   synced from another device.
+2. Going back a track and forward again is never what makes a song start.
+3. Tapping several new songs quickly plays only the last, from zero; earlier downloads can't take over.
+4. The same from search, radio, the queue, an album and next/previous, in This device and My Anchor,
+   with the screen off and from the lock screen.
+5. Seeking past the downloaded part waits then plays there; a dropped connection resumes; the saved
+   file ends up complete. If the next queued song is unsaved, fetch it before the current one ends.
+State: the switching fix is on the branch (commit e7beb3e: a tapped song no longer waits behind a
+prefetch, the old position is cleared, a song still downloading can be switched away from);
+`internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
+0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
+
 ## In progress (exact next step)
 
 1. Upgrade path from v0.1.39 so every device ends up with one library without Settings:
    - Under Sol, `Node.Start` now copies a library that isn't in Sol Drive into
      `Sol Drive/Ares/Music` once (`ShareLibrary`, marker file `auto-shared`); a name already
      taken by a different song gets "Title (2)". Nothing is deleted.
-   - Next: avoid doubles when two devices saved the same YouTube song as different files (share
-     the song's `youtube:<id>` source in the sync log and skip adopting a file whose source is
-     already in the library); a Home banner when this device is alone in its Sol ("join your
-     other devices in Sol") or its library isn't shared; then an upgrade test (three devices on
-     v0.1.39 with different songs, likes, playlists, history, then update).
-2. Phone player spacing: the play button touches the time row and the icon row while big gaps
+   - Done: the same YouTube song saved on two devices as different files shows once (each
+     device shares a `source` event per saved YouTube song; a file whose source is already in
+     the library isn't adopted again). Home shows a notice with a one-tap "Share this library"
+     when the library isn't in Sol Drive, and says so when the device is alone in its Sol.
+   - Next: the upgrade test (three Sol devices on v0.1.39, each with different songs, likes,
+     playlists and history, some outside Sol Drive; update all; expect one library, nothing lost
+     or doubled), and check an upgraded phone that listened through a laptop shows only
+     My Anchor and This device.
+2. Playback cases above: add the missing tests, fix what fails.
+3. Phone player spacing: the play button touches the time row and the icon row while big gaps
    sit above and below the cover (screenshot from APV, Pixel 9a). Even the gaps.
-3. Then: `go test` everything, run the two-device test, push `ci/desktop-qjs`, wait for the
+4. Then: `go test` everything, run the two-device test, push `ci/desktop-qjs`, wait for the
    Android checks, push master (release), confirm the release has the Linux bundles and APK.
 
 ## Build, test, release
@@ -92,4 +132,3 @@ while starting, and an older Sol. It keeps its temp folder (with Sol logs) when 
 - `e2e` `TestPairedSol`'s link import needs a staged downloader bundle (`ARES_TEST_BUNDLE`);
   without one it fails at `ares.download`. Unrelated to sync.
 - Not verified on a physical phone: My Anchor over mobile data, GrapheneOS.
-- Two devices that saved the same YouTube song as different files show it twice (in progress).

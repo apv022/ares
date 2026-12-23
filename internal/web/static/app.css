@@ -753,3 +753,8 @@ dialog.np.moving::backdrop { background: transparent; }
 .sync-list .dev .old { color: #ffc08a; }
 .off-track { height: 6px; border-radius: 3px; background: rgba(235,235,245,.12); overflow: hidden; margin: 8px 0 12px; }
 #off-bar { height: 100%; width: 0; background: var(--tint); transition: width .4s ease; }
+
+/* Home's notice when this device's library isn't one library with the others. */
+.home-notice { display: grid; gap: 10px; justify-items: start; margin: 0 0 18px; padding: 14px 16px;
+  border: 1px solid var(--border, rgba(255,255,255,.12)); border-radius: 14px; background: var(--surface-1, rgba(255,255,255,.04)); }
+.home-notice p { margin: 0; line-height: 1.45; }

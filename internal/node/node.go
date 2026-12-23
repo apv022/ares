@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -297,7 +298,7 @@ func (n *Node) Start(ctx context.Context) {
 		n.wg.Add(1)
 		go func() { defer n.wg.Done(); n.watchSolFeed(ctx) }()
 	}
-	if n.sol != nil && n.sharedDir() == "" {
+	if n.sol != nil && !n.libraryInSolDrive() {
 		// An Ares from before shared libraries keeps its songs in its own folder. Under Sol,
 		// copy them into Sol Drive once, so every device has one library without a trip to
 		// Settings. Nothing is moved or deleted; a failure leaves the library where it was.
@@ -315,6 +316,17 @@ func (n *Node) Start(ctx context.Context) {
 		}()
 	}
 	n.StartLibrarySync(ctx)
+}
+
+// libraryInSolDrive reports whether the library folder is inside Sol Drive, where every
+// device sees it.
+func (n *Node) libraryInSolDrive() bool {
+	root := os.Getenv("SOL_FILES")
+	if !filepath.IsAbs(root) {
+		return true // nothing to move it to
+	}
+	rel, err := filepath.Rel(root, n.LibraryDir())
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // StartLibrarySync keeps this device's library in step with the shared Sol Drive folder
