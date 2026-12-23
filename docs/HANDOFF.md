@@ -6,6 +6,21 @@ co-author or credit line.
 
 ## Goal and APV's decisions (newest wins)
 
+**Dec 23, 9:12 PM (APV, newest), after 0.1.44:** yes to all of: whole albums in one tap
+(done, 0.1.44), artists with full discographies, peers and Studio under Advanced, the search
+index (its real song list built on GitHub, so their machines do no work), and "the ability to
+just search YouTube itself": a pill at the top of search beside songs, albums, artists, with
+one short word, for obscure uploads the index doesn't have (their example: the Alan Parsons
+Project album Freudiana). What plays from it also downloads "under its own name. You don't
+need to do that whole scripting to find out, oh, which artist did this... Just send it, bro."
+So: no matching or relabelling for those files, and the library's lookups leave them alone.
+The phone fetching a song when YouTube refuses the Anchor is left to our judgement: last, and
+only if small; the error must say plainly that YouTube refused. Order now: YouTube pill, then
+artists (follow, discography), then Advanced, then the search index, then that fallback.
+Lock screen, Bluetooth buttons and streaming on mobile data worked for APV on an older
+version; they'll recheck on the new one. Still unanswered: what This device keeps on the phone
+(leave it as it is).
+
 **Dec 23, 7:35 PM (APV, newest):** "we shouldnt even think about peers yet lets just make this
 as good as possible for listneing on demand AND growing your music library in one go without
 having to organize shit and stuff so make it easy for users to own thier libraries".
@@ -239,12 +254,20 @@ Fix (branch `ci/anchor-send`, based on master; no search-index work):
 
 ## In progress (exact next step)
 
-Group 3, in this order (see "Goal and APV's decisions"): following any artist (Follow on
-every artist page; Following tab, Library Artists and Home's "Your artists" with pictures;
-new songs on Home, checked sparingly; follows synced across devices), then Discography
-(full albums/EPs/singles list loaded only when opened and cached; `YTMArtist` in ytmusic.go
-reads only the carousels today), then "Search all of YouTube" on tap and pasted YouTube links.
-Then group 4: peer features under an Advanced place, nothing deleted. Release after each group.
+1. YouTube pill in search (one word, "YouTube"): searches all of YouTube only on a tap (or
+   Enter on that pill), never while typing, and is offered when nothing matches. Rows show the
+   upload's own title, channel and length; play, like, add to playlist, download, synced like
+   any saved song. Saved under the upload's own name (no artist/album matching); the files are
+   left alone by later lookups and shown in the Library. A pasted YouTube link opens that
+   upload. Title and artist editable after saving. Live streams and very long videos get a
+   clear limit. Test with a long full-album upload.
+2. Artists: Follow on every artist page, Following tab and Home "Your artists" with pictures,
+   new songs on Home checked sparingly, synced across devices; Discography (full list on open,
+   cached; `YTMArtist` reads only carousels today).
+3. Advanced: peers, torrents, follow by link or key, Studio, publishing; nothing deleted.
+4. Search index: build the real song list on GitHub (check data size and licence; the
+   workflow must not trigger an app release).
+5. Last, if small: the phone fetches a song when YouTube refuses the Anchor.
 
 ## Build, test, release
 
@@ -275,4 +298,5 @@ while starting, and an older Sol. It keeps its temp folder (with Sol logs) when 
 
 - `e2e` `TestPairedSol`'s link import needs a staged downloader bundle (`ARES_TEST_BUNDLE`);
   without one it fails at `ares.download`. Unrelated to sync.
-- Not verified on a physical phone: My Anchor over mobile data, GrapheneOS.
+- Lock screen, Bluetooth buttons and streaming on mobile data worked on APV's Pixel (GrapheneOS)
+  on an older version (Dec 23); APV rechecks on the new one.
