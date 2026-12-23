@@ -546,27 +546,54 @@ func (n *Node) ShareLibrary(ctx context.Context) (map[string]any, error) {
 		return nil, sol.Errorf("unavailable", "Sol Drive's Ares folder can't be written.")
 	}
 	copied, missing := 0, []string{}
+	moved := map[string]string{} // song ID -> its new path, when the name was taken
 	for _, lt := range n.Locals() {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		src, dst := filepath.Join(old, lt.Path), filepath.Join(target, lt.Path)
-		if h, _, err := hashFile(dst); err == nil && h == lt.Hash {
-			continue
+		src, rel := filepath.Join(old, lt.Path), lt.Path
+		if _, err := os.Stat(src); err != nil {
+			continue // offloaded or already gone here: nothing to copy
 		}
-		if _, err := os.Stat(dst); err == nil {
-			missing = append(missing, lt.Title) // a different file already has this name there
-			continue
+		// Another device may have put a different song under the same name: this one takes
+		// the next free name, "Title (2).flac".
+		for i := 2; ; i++ {
+			dst := filepath.Join(target, rel)
+			if h, _, err := hashFile(dst); err == nil && h == lt.Hash {
+				break
+			}
+			if _, err := os.Stat(dst); err != nil {
+				break
+			}
+			ext := filepath.Ext(lt.Path)
+			rel = strings.TrimSuffix(lt.Path, ext) + fmt.Sprintf(" (%d)", i) + ext
 		}
-		if err := copyChecked(src, dst, lt.Hash); err != nil {
-			missing = append(missing, lt.Title)
-			continue
+		dst := filepath.Join(target, rel)
+		if h, _, err := hashFile(dst); err != nil || h != lt.Hash {
+			if err := copyChecked(src, dst, lt.Hash); err != nil {
+				missing = append(missing, lt.Title)
+				continue
+			}
+			copied++
 		}
-		copied++
+		if rel != lt.Path {
+			moved[lt.ID] = rel
+		}
 	}
 	if len(missing) > 0 {
 		return nil, sol.Errorf("conflict", fmt.Sprintf("%d songs couldn't be copied to Sol Drive (%s), so the library stays where it is. Nothing was deleted.",
 			len(missing), clip(strings.Join(missing, ", "), 120)))
+	}
+	if len(moved) > 0 {
+		lf := n.folder()
+		lf.mu.Lock()
+		for i := range lf.local {
+			if rel, ok := moved[lf.local[i].ID]; ok {
+				lf.local[i].Path = rel
+			}
+		}
+		_ = store.SaveJSON(n.path("local.json"), lf.local)
+		lf.mu.Unlock()
 	}
 	if _, err := n.SetLocalPaths(&target, nil); err != nil {
 		return nil, err

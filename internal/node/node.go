@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/apv022/ares/internal/netx"
@@ -102,9 +103,12 @@ type Node struct {
 
 	client   *http.Client
 	stopping context.CancelFunc
-	onConfig func() // called after settings change (restarts listeners)
-	lst      *listeners
-	wg       sync.WaitGroup
+	// runCtx ends with Stop; syncStarted keeps one library sync loop.
+	runCtx      context.Context
+	syncStarted atomic.Bool
+	onConfig    func() // called after settings change (restarts listeners)
+	lst         *listeners
+	wg          sync.WaitGroup
 }
 
 // Open loads (or creates) a node in opts.Dir.
@@ -284,7 +288,7 @@ func (n *Node) writeKey(path string, k *record.Key, exclusive bool) error {
 // Start runs background work: index peer sync and the Sol feed watcher. Stop ends it.
 func (n *Node) Start(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
-	n.stopping = cancel
+	n.stopping, n.runCtx = cancel, ctx
 	n.wg.Add(1)
 	go func() { defer n.wg.Done(); n.runPeers(ctx) }()
 	n.wg.Add(1)
@@ -293,16 +297,35 @@ func (n *Node) Start(ctx context.Context) {
 		n.wg.Add(1)
 		go func() { defer n.wg.Done(); n.watchSolFeed(ctx) }()
 	}
+	if n.sol != nil && n.sharedDir() == "" {
+		// An Ares from before shared libraries keeps its songs in its own folder. Under Sol,
+		// copy them into Sol Drive once, so every device has one library without a trip to
+		// Settings. Nothing is moved or deleted; a failure leaves the library where it was.
+		n.wg.Add(1)
+		go func() {
+			defer n.wg.Done()
+			if _, err := os.Stat(n.path("auto-shared")); err == nil {
+				return
+			}
+			if _, err := n.ShareLibrary(ctx); err != nil {
+				n.logf("ares: library not moved into Sol Drive: %v", err)
+				return
+			}
+			_ = os.WriteFile(n.path("auto-shared"), []byte(n.now().UTC().Format(time.RFC3339)+"\n"), 0o600)
+		}()
+	}
 	n.StartLibrarySync(ctx)
 }
 
 // StartLibrarySync keeps this device's library in step with the shared Sol Drive folder
 // (see librarysync.go) until ctx ends.
 func (n *Node) StartLibrarySync(ctx context.Context) {
-	if n.sharedDir() == "" {
-		return
+	if n.sharedDir() == "" || !n.syncStarted.CompareAndSwap(false, true) {
+		return // not shared, or already running
 	}
-	if n.stopping == nil { // called on its own, as phone-only mode does
+	if n.runCtx != nil {
+		ctx = n.runCtx // stop with the node, whoever asked
+	} else if n.stopping == nil { // called on its own, as phone-only mode does
 		ctx, n.stopping = context.WithCancel(ctx)
 	}
 	n.wg.Add(1)
