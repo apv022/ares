@@ -771,7 +771,7 @@ func runOffloadChecks(t *testing.T, laptop, anchor *solDevice, songs map[string]
 	laptop.do("offload_cancel", map[string]any{"ids": roundIDs})
 	j = laptop.follow(j, time.Minute, func(j offloadJob) bool { return j.Finished })
 	here = whole("cancelled", set, rel)
-	if j.State != "cancelled" || j.Done+j.Kept != 4 {
+	if j.State != "cancelled" || j.Done+j.Kept != 4 || here != j.Kept {
 		t.Fatalf("cancel: %+v (%d on the Laptop)", j, here)
 	}
 	for _, it := range j.Items {
@@ -902,4 +902,142 @@ func addSong(t *testing.T, d *solDevice, title string, audio []byte, ids map[str
 		t.Fatalf("import %s: %d %.300s", title, code, raw)
 	}
 	ids[title] = res.Imported[0].ID
+}
+
+// TestSolOffloadCancel cancels offloads at different moments, restarts this device's Sol
+// after a cancel, and checks each time that what the job reports matches the folder: songs
+// it says stayed are on this device, songs it says left are whole on the Anchor.
+func TestSolOffloadCancel(t *testing.T) {
+	solBin := os.Getenv("ARES_TEST_SOL")
+	if solBin == "" {
+		t.Skip("set ARES_TEST_SOL to a Sol executable with offloading")
+	}
+	root, err := os.MkdirTemp("", "ares-cancel-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop := &solDevice{t: t, who: "Laptop", root: root, bin: solBin}
+	anchor := &solDevice{t: t, who: "Anchor", root: root, bin: solBin}
+	t.Cleanup(func() {
+		laptop.stop()
+		anchor.stop()
+		if t.Failed() {
+			t.Logf("kept %s for the Sol logs", root)
+			return
+		}
+		os.RemoveAll(root)
+	})
+	laptop.run("init", "--name", "Me", "--device", "Laptop", "--files", laptop.drive(), "--ui", freeAddr(t), "--listen", "127.0.0.1:0", "--transport", "clearnet")
+	laptop.start()
+	anchor.run("init", "--join", "--device", "Anchor", "--files", anchor.drive(), "--ui", freeAddr(t), "--listen", "127.0.0.1:0", "--transport", "clearnet")
+	anchor.start()
+	anchor.run("pair", laptop.run("invite", "--join"))
+	makeAnchor(t, laptop, "Anchor")
+	bundle := prepareBundle(t)
+	for _, d := range []*solDevice{laptop, anchor} {
+		d.run("app", "install", bundle)
+		d.openAres()
+	}
+	var targets struct{ Devices []struct{ ID, Name string } }
+	laptop.decode("offload_targets", map[string]any{}, &targets)
+	anchorID := targets.Devices[0].ID
+	work := filepath.Join(root, "work")
+	os.MkdirAll(work, 0700)
+	ids := map[string]string{}
+
+	type moment struct {
+		name string
+		at   func(offloadJob) bool
+	}
+	moments := []moment{
+		{"before any copying", func(offloadJob) bool { return true }},
+		{"while the first song copies", func(j offloadJob) bool {
+			for _, it := range j.Items {
+				if it.State == "copying" {
+					return true
+				}
+			}
+			return j.Done >= 1 || j.Finished
+		}},
+		{"while a song is checked", func(j offloadJob) bool {
+			for _, it := range j.Items {
+				if it.State == "checking" {
+					return true
+				}
+			}
+			return j.Done >= 1 || j.Finished
+		}},
+		{"after one song left", func(j offloadJob) bool { return j.Done >= 1 || j.Finished }},
+		{"after two songs left", func(j offloadJob) bool { return j.Done >= 2 || j.Finished }},
+	}
+	for round, m := range moments {
+		set, rel := map[string][]byte{}, map[string]string{}
+		var roundIDs []string
+		anchor.stop()
+		for i := 1; i <= 4; i++ {
+			title := fmt.Sprintf("Cancel %d Song %d", round+1, i)
+			set[title] = noise(t, work, fmt.Sprintf("c%d-%d.flac", round, i), title, 600)
+			addSong(t, laptop, title, set[title], ids)
+			roundIDs = append(roundIDs, ids[title])
+		}
+		lib := laptop.library()
+		for title := range set {
+			rel[title] = filepath.Join("Ares", "Music", lib[title].KeptPath)
+		}
+		var j offloadJob
+		laptop.decode("offload", map[string]any{"device": anchorID, "ids": roundIDs}, &j)
+		anchor.start()
+		j = laptop.follow(j, 2*time.Minute, m.at)
+		start := time.Now()
+		laptop.do("offload_cancel", map[string]any{"ids": roundIDs})
+		took := time.Since(start)
+		j = laptop.follow(j, time.Minute, func(j offloadJob) bool { return j.Finished })
+		matches := func(when string, j offloadJob) {
+			t.Helper()
+			stayed := map[string]bool{}
+			for _, it := range j.Items {
+				if it.State == "kept" {
+					stayed[it.Title] = true
+				}
+			}
+			here := 0
+			for title, audio := range set {
+				b, err := os.ReadFile(filepath.Join(laptop.drive(), rel[title]))
+				switch {
+				case err == nil:
+					here++
+					if sum(b) != sum(audio) {
+						t.Errorf("%s: %s damaged on the Laptop", when, title)
+					}
+					if !stayed[title] {
+						t.Errorf("%s: %s is on the Laptop but the job doesn't say it stayed", when, title)
+					}
+				default:
+					if stayed[title] {
+						t.Errorf("%s: the job says %s stayed, but it left the Laptop", when, title)
+					}
+					if ab, aerr := os.ReadFile(filepath.Join(anchor.drive(), rel[title])); aerr != nil || sum(ab) != sum(audio) {
+						t.Errorf("%s: %s is on neither device", when, title)
+					}
+				}
+			}
+			if j.State != "cancelled" || j.Done+j.Kept != 4 || here != j.Kept || 4-here != j.Done {
+				t.Errorf("%s: job says done %d kept %d (%s), folder has %d of 4", when, j.Done, j.Kept, j.State, here)
+			}
+		}
+		matches("cancel "+m.name, j)
+		t.Logf("cancel %s (answered in %s): %d left, %d stayed; the report matches both folders", m.name, took.Round(10*time.Millisecond), j.Done, j.Kept)
+		if round == 1 || round == 3 {
+			// A restart after the cancel changes nothing.
+			id := j.ID
+			laptop.stop()
+			laptop.start()
+			laptop.openAres()
+			time.Sleep(3 * time.Second)
+			var again offloadJob
+			laptop.decode("offload_job", map[string]any{"id": id}, &again)
+			matches("Sol restarted after the cancel "+m.name, again)
+			t.Logf("Sol restarted after that cancel: still %d left, %d stayed, folder unchanged", again.Done, again.Kept)
+		}
+	}
 }

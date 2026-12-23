@@ -289,13 +289,21 @@
     followOffload(job);
   }));
   async function bringBack(ids, title) {
+    offloadPick = { ids, device: '' }; // Stop then stops this download, not an earlier offload
     $('off-what').textContent = title || (ids.length + ' songs');
     $('offload').showModal();
     followOffload(await act('ares.bring_back', { ids }));
   }
   $('off-cancel').addEventListener('click', guard(async () => {
-    await act('ares.offload_cancel', { ids: offloadPick.ids });
-    toast('Stopped. Songs already finished stay as they are.');
+    // Sol can take a moment to stop safely: say so, and take no second tap meanwhile.
+    const btn = $('off-cancel');
+    if (btn.disabled) return;
+    const label = btn.textContent;
+    btn.disabled = true; btn.textContent = 'Stopping…';
+    try {
+      await act('ares.offload_cancel', { ids: offloadPick.ids });
+      toast('Stopped. Songs already finished stay as they are.');
+    } finally { btn.disabled = false; btn.textContent = label; }
   }));
   function renderOffload(j) {
     $('off-pick').hidden = true; $('off-progress').hidden = false;
