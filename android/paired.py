@@ -564,10 +564,10 @@ def move(drive):
           "nothing came down to the phone" % count, flush=True)
     # Both ways: This device shows the history played on My Anchor (Harbor), and going back
     # to My Anchor opens at once with nothing left to send.
-    # The sending bar goes away when the last song is up; wait for it, so the page doesn't
+    # The sending bar (and its "All songs are in Sol Drive" line, shown 6 s) goes away; wait for it, so the page doesn't
     # move between finding Settings and tapping it.
     for _ in range(60):
-        if not any(re.match(r"Sending this phone's songs|Checking which of this phone's songs", t) for t, _ in screen_labels()):
+        if not any(re.search(r"Sending this phone's songs|Checking which of this phone's songs|songs from this phone are in Sol Drive|This phone's songs are in Sol Drive", t) for t, _ in screen_labels()):
             break
         time.sleep(1)
     control("Settings")
