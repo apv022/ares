@@ -551,7 +551,9 @@ def move(drive):
         raise RuntimeError("Sol Drive's copies differ from the phone's songs")
     phone_after = phone_audio()
     if phone_after != phone_before:
-        print("Phone library now:", shell(*ares, "sh", "-c", phone)[-2000:], flush=True)
+        lines = shell(*ares, "sh", "-c", phone).splitlines()
+        print("New on the phone:", [l for l in lines if l.split()[0] not in phone_before], flush=True)
+        print(shell(*ares, "sh", "-c", "ls -laR files/Music | head -40"), flush=True)
         raise RuntimeError("the phone's own music changed: %d audio files before, %d after" % (len(phone_before), len(phone_after)))
     if len(phone_before) < count:
         raise RuntimeError("the test songs are missing from the phone")
