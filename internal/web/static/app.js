@@ -1729,13 +1729,18 @@
     if (art) tapped = { art, at: Date.now() };
   }, true);
   document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) show(b.dataset.go); });
+  // Studio and publishing live in Settings > Advanced (APV, Dec 23: peers and Studio under
+  // Advanced); #studio still opens it.
+  const studioOn = () => !!state && ['creator', 'both'].includes(state.config.mode);
   $('start-hosting').addEventListener('click', guard(async () => {
-    if ($('tabs').querySelector('[data-tab="studio"]').hidden) {
+    if (!studioOn()) {
       await act('ares.set', { mode: state.config.mode === 'index' ? 'both' : 'creator' });
       await loadSettings();
     }
+    if ($('settings').open) $('settings').close();
     show('studio');
   }));
+  $('s-open-studio').addEventListener('click', () => { if ($('settings').open) $('settings').close(); show('studio'); });
 
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-shortcut]');
@@ -2552,7 +2557,8 @@
     }
     if (!grid.children.length) grid.append(el('p', 'empty-note', 'Tap Follow on any artist’s page. Their new releases show up on Home.'));
     yt.append(grid);
-    renderArtistGrid($('follows'), list, 'Follow an Ares artist from a link they shared. No account or contact needed.');
+    renderArtistGrid($('follows'), list, '');
+    $('ares-follows').hidden = !list.length;
   }
   function renderArtistGrid(box, list, emptyText) {
     box.replaceChildren();
@@ -3509,7 +3515,8 @@
       }
     }
     $('s-artist').textContent = 'Your artist key: ' + state.status.artist;
-    for (const b of document.querySelectorAll('[data-tab="studio"]')) b.hidden = !(c.mode === 'creator' || c.mode === 'both');
+    for (const b of document.querySelectorAll('[data-tab="studio"]')) b.hidden = true; // opened from Settings > Advanced
+    if ($('s-open-studio')) { $('s-open-studio').hidden = !studioOn() || !!state.listener; $('start-hosting').hidden = studioOn() || !!state.listener; }
     me = state.status.artist;
     $('discover-hint').textContent = c.discovery ? '' : 'Searching this library and followed artists only.';
     $('search-form').hidden = false;

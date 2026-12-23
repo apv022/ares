@@ -147,6 +147,14 @@ prefetch, the old position is cleared, a song still downloading can be switched 
   their pictures, and the Ares link-or-key follow moved into a closed "Ares artists" section;
   Home shows "New from artists you follow" and "Your artists"; Library's Artists include them.
   Tests: `TestFollowYTAcrossDevices`, `TestFollowAndDiscographyInBrowser`.
+- Advanced (group 4, same release): Studio and "Host your own music" left the navigation and
+  Home; they are in Settings > Advanced > "Ares artists, peer to peer" (`#s-open-studio` shows
+  in Creator/Both mode, `#start-hosting` otherwise; `#studio` still opens Studio), with the
+  follow-by-link-or-key form, the open-an-Ares-link form (was "More ways to find music" in
+  Search) and "Save songs from Ares artists you play". The Following tab shows Ares artists
+  only when some are followed. Nothing was deleted; torrents, indexes, modes and network were
+  already under Advanced. `android/paired.py` now waits for the sending bar to go before
+  tapping Settings (the bar going away moved the page under the tap).
 - Index (MusicBrainz) artist pages have no Follow yet; search opens YouTube Music artist
   pages first, which do.
 - Real check of the YouTube pill (Real services run on 0.1.45): "alan parsons project
@@ -303,7 +311,7 @@ Fix (branch `ci/anchor-send`, based on master; no search-index work):
 1. YouTube pill: done in 0.1.45 (above). Possible later: split a full-album upload by its
    chapters.
 2. Artists: done in 0.1.46 (above).
-3. Advanced: peers, torrents, follow by link or key, Studio, publishing; nothing deleted.
+3. Advanced: done in 0.1.46 (above).
 4. Search index: build the real song list on GitHub (check data size and licence; the
    workflow must not trigger an app release).
 5. Last, if small: the phone fetches a song when YouTube refuses the Anchor.

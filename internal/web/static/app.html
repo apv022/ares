@@ -75,7 +75,6 @@
       <p>Search for any artist, album or song. Ares finds it with yt-dlp and saves it to your library.</p>
       <button class="primary" type="button" data-go="search">Search music</button>
     </div>
-    <button id="start-hosting" class="tinted host-cta" type="button">Host your own music</button>
   </section>
 
   <section id="search" class="view" hidden aria-labelledby="search-title">
@@ -94,14 +93,6 @@
     </div>
     <p class="hint" id="discover-hint"></p>
     <div id="results" class="results" aria-live="polite"></div>
-    <details class="extras" id="search-extras">
-      <summary>More ways to find music</summary>
-      <p class="hint">You can also open an Ares artist by link.</p>
-      <form id="open-form" class="openlink">
-        <input id="link" placeholder="Paste an Ares link or artist key" autocomplete="off" aria-label="Ares link">
-        <button class="tinted">Open</button>
-      </form>
-    </details>
   </section>
 
   <section id="artist" class="view" hidden aria-live="polite"></section>
@@ -109,13 +100,8 @@
   <section id="following" class="view" hidden aria-labelledby="following-title">
     <h1 class="page-title" id="following-title">Following</h1>
     <div id="yt-follows"></div>
-    <details class="extras" id="ares-follows">
+    <details class="extras" id="ares-follows" hidden>
       <summary>Ares artists</summary>
-      <p class="hint">Follow an artist who publishes on Ares from a link or key they shared. Following stores the artist’s signing key. It never grants access to your Sol devices.</p>
-      <form id="follow-form" class="openlink">
-        <input id="follow-link" placeholder="Follow from a link or artist key" autocomplete="off" aria-label="Follow link">
-        <button class="primary">Follow</button>
-      </form>
       <div class="row-actions"><button class="plain" id="refresh-all">Check for new music</button></div>
       <div id="follows" class="artist-grid"></div>
     </details>
@@ -362,8 +348,6 @@
     <label class="custom-accent">Custom accent <input id="custom-accent" type="color"></label>
     <h3>Library</h3>
     <p class="hint mono" id="s-folder"></p>
-    <label class="switch"><input type="checkbox" role="switch" id="s-keep"> Save songs from Ares artists you play</label>
-    <p class="hint">Songs from YouTube Music are always saved when you play them. This also saves songs that artists share on Ares, so they keep playing when the artist is offline.</p>
     <div class="segmented" id="s-format" role="group" aria-label="Formats to keep"><button type="button" data-format="any">Any format</button><button type="button" data-format="lossless">Lossless only</button></div>
     <p class="hint">Lossless only saves FLAC and WAV, and skips everything else, including YouTube songs. Most people want Any format.</p>
     <div id="s-anchor" hidden>
@@ -375,6 +359,20 @@
     <details id="s-advanced"><summary>Advanced</summary>
     <p class="hint">Most people never need these.</p>
     <button id="s-dl-report" class="plain" type="button">Latest download details</button>
+    <section id="s-peers"><h3>Ares artists, peer to peer</h3>
+    <p class="hint">Artists can publish their own music on Ares, and listeners follow them by a link or key the artist shares. Following stores the artist’s signing key. It never grants access to your Sol devices.</p>
+    <form id="follow-form" class="openlink">
+      <input id="follow-link" placeholder="Follow from a link or artist key" autocomplete="off" aria-label="Follow link">
+      <button class="tinted">Follow</button>
+    </form>
+    <form id="open-form" class="openlink">
+      <input id="link" placeholder="Open an Ares link or artist key" autocomplete="off" aria-label="Ares link">
+      <button class="plain">Open</button>
+    </form>
+    <label class="switch"><input type="checkbox" role="switch" id="s-keep"> Save songs from Ares artists you play</label>
+    <p class="hint">Songs from YouTube Music are always saved when you play them. This also saves songs that artists share on Ares, so they keep playing when the artist is offline.</p>
+    <div class="row-actions"><button id="start-hosting" class="tinted" type="button">Host your own music</button><button id="s-open-studio" class="tinted" type="button" hidden>Open Studio</button></div>
+    </section>
     <section id="host-settings"><h3>What this computer does</h3>
     <div class="segmented" id="mode">
       <button data-mode="listener">Listener</button><button data-mode="creator">Creator</button><button data-mode="index">Index</button><button data-mode="both">Both</button>

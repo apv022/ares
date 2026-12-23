@@ -182,9 +182,9 @@ func TestIndexSearchPlayAndPagesInBrowser(t *testing.T) {
 			check(`!document.querySelector('#search').hidden && !document.querySelector('#player').hidden`)
 			run(`scrollTo(0, document.documentElement.scrollHeight); document.querySelectorAll('main, #search').forEach(e=>e.scrollTop=e.scrollHeight)`)
 			var got string
-			_ = p.Eval(ctx, `(()=>{const s=document.querySelector('#search-extras summary').getBoundingClientRect(), b=document.querySelector('#player').getBoundingClientRect(); return s.top+'..'+s.bottom+' player '+b.top+' scroller '+document.scrollingElement.scrollHeight+'/'+innerHeight})()`, &got)
+			_ = p.Eval(ctx, `(()=>{const s=document.querySelector('#results > :last-child').getBoundingClientRect(), b=document.querySelector('#player').getBoundingClientRect(); return s.top+'..'+s.bottom+' player '+b.top+' scroller '+document.scrollingElement.scrollHeight+'/'+innerHeight})()`, &got)
 			t.Log("extras", got)
-			check(`(()=>{const s=document.querySelector('#search-extras summary').getBoundingClientRect(), b=document.querySelector('#player').getBoundingClientRect(); return s.bottom>0 && s.bottom<=b.top})()`)
+			check(`(()=>{const s=document.querySelector('#results > :last-child').getBoundingClientRect(), b=document.querySelector('#player').getBoundingClientRect(); return s.bottom>0 && s.bottom<=b.top})()`)
 			// An artist the index doesn't know still gets songs, straight from YouTube Music,
 			// and tapping one saves and plays it.
 			run(`document.querySelector('#q').value='drake';document.querySelector('#search-form').requestSubmit()`)

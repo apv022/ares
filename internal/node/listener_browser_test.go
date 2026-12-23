@@ -706,10 +706,10 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		if err := p.Go(ctx, studio.URL+"/login?token=studio-token"); err != nil {
 			return err
 		}
-		if err := wait("!document.querySelector('.rail [data-tab=studio]').hidden"); err != nil {
+		if err := wait("!document.querySelector('#s-open-studio').hidden"); err != nil {
 			return err
 		}
-		if err := click(".rail [data-tab=studio]"); err != nil {
+		if err := click("#s-open-studio"); err != nil {
 			return err
 		}
 		if err := wait("document.querySelectorAll('#tracks .track-edit').length === 2 && document.getElementById('pub-state').textContent.startsWith('Published: 2 tracks')"); err != nil {
