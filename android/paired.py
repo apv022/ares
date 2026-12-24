@@ -648,8 +648,15 @@ def move(drive):
         try:
             return playing_now()
         except RuntimeError:
-            control("Play")  # the player bar's button, when no song has played in this page yet
-            return playing_now()
+            pass
+        # Nothing loaded to play on: the player bar's button, else a song on Home (Listen again).
+        labels = [t for t, _ in screen_labels()]
+        pick = "Play" if "Play" in labels else next((t for t in labels if re.fullmatch(r"Play .+ by .+", t)), None)
+        if not pick:
+            print("On screen:", labels[:60], flush=True)
+            raise RuntimeError("nothing to play")
+        control(re.escape(pick))
+        return playing_now()
 
     def switch_mid_song(to, where):
         at, song = play_something()
