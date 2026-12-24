@@ -159,7 +159,13 @@ def reveal(label, tries=12):
 
 def control(label, tap=True):
     def find():
-        shell("uiautomator", "dump", "/data/local/tmp/window.xml")
+        began = time.monotonic()
+        try:
+            shell("uiautomator", "dump", "/data/local/tmp/window.xml")
+        except sp.CalledProcessError:
+            # "could not get idle state": the emulator's screen reader, not the app.
+            screen_read_lost[0] += time.monotonic() - began
+            return None
         tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/window.xml"))
         for node in tree.iter("node"):
             if node.get("enabled") != "true":
