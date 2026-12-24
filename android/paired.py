@@ -523,9 +523,18 @@ def move(drive):
     if "tree/drive%3A&lt;" in saved or "tree/drive%3A</string>" not in saved:
         print(saved, flush=True)
         raise RuntimeError("the saved folder is not Sol Drive itself")
-    if "SendService" not in shell("dumpsys", "activity", "services", "io.solarae.ares"):
-        raise RuntimeError("no background send running")
     where = "files/SolDrive/Ares/Music/Moved"
+    running = False
+    for _ in range(10):
+        if "SendService" in shell("dumpsys", "activity", "services", "io.solarae.ares"):
+            running = True
+            break
+        time.sleep(1)
+    if not running:
+        listing = shell("run-as", "app.sol", "sh", "-c", "ls " + where + " 2>/dev/null | wc -l")
+        print("Sol Drive has %s files of %d; the app said:" % (listing.strip(), count), flush=True)
+        print(adb("logcat", "-d", "-s", "Ares:*", "AndroidRuntime:E")[-4000:], flush=True)
+        raise RuntimeError("no background send running")
 
     def remote():
         listing = shell("run-as", "app.sol", "sh", "-c", "cd " + where + " && for f in * .*; do [ -f \"$f\" ] && echo \"$(stat -c %s \"$f\") $f\"; done; true")
