@@ -95,11 +95,18 @@ public final class SendService extends Service {
         wake.acquire(6 * 60 * 60 * 1000L);
         final java.io.File lib = new java.io.File(getFilesDir(), "Music");
         new Thread(() -> {
-            int sent = DriveSync.sendOnly(getApplicationContext(), lib, (done, total, name) -> {
-                lastSent = done; lastTotal = total;
-                show(done, total);
-                tell(done, total, false, false);
-            });
+            int sent = -1;
+            try {
+                sent = DriveSync.sendOnly(getApplicationContext(), lib, (done, total, name) -> {
+                    lastSent = done; lastTotal = total;
+                    show(done, total);
+                    tell(done, total, false, false);
+                });
+            } catch (RuntimeException | Error e) {
+                // Whatever happens, the run ends: a bar or a "running" flag left on would stay
+                // on "Checking…" and keep the next open from trying again.
+                android.util.Log.w("Ares", "send to Sol Drive failed: " + e);
+            }
             boolean failed = sent < 0;
             android.util.Log.i("Ares", "send to Sol Drive " + (failed ? "stopped" : "finished: " + sent + " songs"));
             int left = failed ? DriveSync.left(getApplicationContext(), lib) : 0;

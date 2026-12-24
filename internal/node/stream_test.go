@@ -31,7 +31,6 @@ func TestTwoListenersOneLibrary(t *testing.T) {
 	person := memsol.New().AddPerson("Test")
 	host := person.Devices[0]
 	person.Install(Manifest("0.1.0"), http.NotFoundHandler())
-	person.Install(&sol.Manifest{ID: "ares-mobile", Scopes: []string{"people", "dial"}}, http.NotFoundHandler())
 	drive := t.TempDir()
 	t.Setenv("SOL_FILES", drive)
 	n, err := Open(Options{Dir: t.TempDir(), Sol: host.Client("ares")})
@@ -66,7 +65,7 @@ func TestTwoListenersOneLibrary(t *testing.T) {
 	play := "/api/play/" + key.ID() + "/" + id
 	connect := func(name string) func(string, string, string, int) []byte {
 		device := person.AddDevice(name, false)
-		login, stop, err := listener.Connect(ctx, device.Client("ares-mobile"), host.ID)
+		login, stop, err := listener.Connect(ctx, device.Client("ares"), host.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -289,5 +288,21 @@ func TestYouTubeStyleImportWithoutHardLinks(t *testing.T) {
 	again, err := n.importDownloaded(context.Background(), put(), "youtube:fixtureBBBB", "")
 	if err != nil || again != first {
 		t.Fatal(again, first, err)
+	}
+}
+
+// Sol 0.3.31 and later let an app dial only the same app on my other devices. Ares before
+// 0.1.47 connected the phone as "ares-mobile": Sol refuses it, and the phone asks again.
+func TestOldPhoneIDIsRefusedAndNamed(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	person := memsol.New().AddPerson("Test")
+	host := person.Devices[0]
+	person.Install(Manifest("0.1.0"), http.NotFoundHandler())
+	person.Install(&sol.Manifest{ID: "ares-mobile", Scopes: []string{"people", "dial"}}, http.NotFoundHandler())
+	phone := person.AddDevice("Phone", false)
+	_, _, err := listener.Connect(ctx, phone.Client("ares-mobile"), host.ID)
+	if state, _ := listener.AnchorProblem(err); err == nil || state != "reconnect" {
+		t.Fatalf("old id: %v (%s)", err, state)
 	}
 }

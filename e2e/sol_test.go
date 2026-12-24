@@ -274,7 +274,7 @@ func TestPairedSol(t *testing.T) {
 	start(phone)
 	run(phone, "pair", run(listener, "invite", "--join"))
 	reg := cmd(phone, "app", "connect")
-	reg.Stdin = strings.NewReader(`{"manifest":{"id":"ares-mobile","name":"Ares","scopes":["people","dial"]}}`)
+	reg.Stdin = strings.NewReader(`{"manifest":{"id":"ares","name":"Ares","scopes":["people","dial"]}}`)
 	var grant struct{ API, Token string }
 	reply, e := reg.Output()
 	if e != nil || json.Unmarshal(reply, &grant) != nil {

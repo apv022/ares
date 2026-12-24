@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -13,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/apv022/ares/internal/listener"
+	sdk "github.com/apv022/sol/sdk/go/sol"
 )
 
 // My Anchor on a computer, with the released app.json installed in real Sol daemons (APV,
@@ -182,4 +186,83 @@ func TestDesktopMyAnchor(t *testing.T) {
 		t.Fatalf("back to This device: %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
 	t.Log("laptop: My Anchor lists and plays the Anchor's songs; This device goes back to the laptop's own Ares")
+	phoneReachesAnchor(t, root, solBin, laptop, anchor, &devs, sum(tune))
+}
+
+// The Android app on a joined phone (APV, Dec 23, Pixel on Sol 0.3.31: "Ares isn't
+// answering there"). Sol 0.3.31 and later let an app dial only the same app on my other
+// devices: the phone connected as "ares-mobile" is refused and the app asks for one more
+// Allow; connected as "ares", the phone plays the Anchor's song.
+func phoneReachesAnchor(t *testing.T, root, solBin string, laptop, anchor *solDevice, devs *[]*solDevice, want string) {
+	phone := &solDevice{t: t, who: "Phone", root: root, bin: solBin}
+	*devs = append(*devs, phone)
+	phone.run("init", "--join", "--device", "Phone", "--files", phone.drive(), "--ui", freeAddr(t), "--listen", "127.0.0.1:0", "--transport", "clearnet")
+	phone.start()
+	phone.run("pair", laptop.run("invite", "--join"))
+	connect := func(id string) sdk.API {
+		reg := phone.cmd("app", "connect")
+		reg.Stdin = strings.NewReader(`{"manifest":{"id":"` + id + `","name":"Ares","scopes":["people","dial"]}}`)
+		var grant struct{ API, Token string }
+		out, err := reg.Output()
+		if err != nil || json.Unmarshal(out, &grant) != nil {
+			t.Fatalf("Sol app connect as %s: %v %s", id, err, out)
+		}
+		api, err := sdk.New(grant.API, grant.Token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return api
+	}
+	anchorID := func(api sdk.API) string {
+		var id string
+		waitLong(t, "the Anchor online from the phone", 60*time.Second, func() bool {
+			ds, err := api.Devices(context.Background())
+			if err != nil {
+				return false
+			}
+			for _, d := range ds {
+				if d.Name == "Anchor" && d.Online {
+					id = d.ID
+					return true
+				}
+			}
+			return false
+		})
+		return id
+	}
+	old := connect("ares-mobile")
+	_, _, err := listener.ConnectAnchor(old, anchorID(old))
+	if state, detail := listener.AnchorProblem(err); state != "reconnect" {
+		t.Fatalf("phone as ares-mobile: %v (%s)", err, state)
+	} else {
+		t.Logf("phone as ares-mobile, as before 0.1.47: %s, so the app asks for one more Allow", detail)
+	}
+	api := connect("ares")
+	start := time.Now()
+	origin, stop, err := listener.ConnectAnchor(api, anchorID(api))
+	if err != nil {
+		state, _ := listener.AnchorProblem(err)
+		t.Fatalf("phone as ares: %v (%s)", err, state)
+	}
+	defer stop()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 60 * time.Second}
+	res, err := client.Get(origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	base := strings.Split(origin, "/login")[0]
+	req, _ := http.NewRequest("GET", base+"/api/owned/"+strings.TrimPrefix(want, "sha256:"), nil)
+	req.Header.Set("X-Ares", "1")
+	res, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audio, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || sum(audio) != want {
+		t.Fatalf("phone playing from the Anchor: %d, %d bytes", res.StatusCode, len(audio))
+	}
+	t.Logf("phone as ares: Anchor Tune played from the Anchor %.1fs after connecting", time.Since(start).Seconds())
 }

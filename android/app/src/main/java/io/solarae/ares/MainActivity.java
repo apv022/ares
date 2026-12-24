@@ -99,7 +99,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (attempt != generation || isDestroyed() || isFinishing()) return;
                 if (reply != null && reply.startsWith("http://127.0.0.1:")) {
-                    prefs.edit().putString("mode", "phone").remove("host").apply();
+                    prefs.edit().putString("mode", "phone").remove("host").apply(); DriveSync.allowPulling();
                     showAres(reply);
                     syncDrive();
                     askDriveOnce();
@@ -224,10 +224,10 @@ public final class MainActivity extends Activity {
     /** Why playing from the Anchor didn't start, in words, then the choice again. An older
      *  Ares that played from a laptop moves to this phone when there's no Anchor. */
     private void anchorFailed(String reply) {
-        String state = "", name = "";
+        String state = "", name = "", detail = "";
         if (reply != null) try {
             org.json.JSONObject o = new org.json.JSONObject(new String(android.util.Base64.decode(reply, 0), java.nio.charset.StandardCharsets.UTF_8));
-            state = o.optString("state"); name = o.optString("name");
+            state = o.optString("state"); name = o.optString("name"); detail = o.optString("detail");
         } catch (org.json.JSONException | IllegalArgumentException ignored) {}
         boolean fromLaptop = prefs.contains("host");
         if (fromLaptop && ("no_anchor".equals(state) || "this_is_anchor".equals(state))) {
@@ -241,7 +241,16 @@ public final class MainActivity extends Activity {
             case "no_anchor": choose("You don't have an Anchor yet. In Sol, open your devices and make an always-on computer your Anchor. Until then, play on this device."); break;
             case "this_is_anchor": choose("This phone is your Anchor in Sol, so its music already lives here. Choose This device."); break;
             case "anchor_offline": choose(who + " is offline. Turn it on, then tap My Anchor again. Music on this device still plays."); break;
-            case "anchor_unreachable": choose(who + " is on, but Ares isn't answering there. Install or update Ares on it, then try again."); break;
+            case "reconnect":
+                // Sol now lets Ares reach only Ares on your other devices: connect again under
+                // the Anchor's app id. One Allow in Sol, then the Anchor plays.
+                getSharedPreferences("sol", MODE_PRIVATE).edit().remove("token").apply();
+                choose("Sol needs you to allow Ares once more before it can reach " + (name.isEmpty() ? "your Anchor" : name) + ". Tap My Anchor, then Allow in Sol.");
+                break;
+            case "anchor_no_ares": choose(who + " is on, but Ares isn't running there. On it, run: sol update --app ares, then check sol inbox for an update waiting for your OK. Then tap My Anchor again."); break;
+            case "anchor_old": choose(who + " has an Ares too old to play to this phone. On it, run: sol update --app ares, then tap My Anchor again."); break;
+            case "anchor_slow": choose("Reaching " + (name.isEmpty() ? "your Anchor" : name) + " took too long, twice. The connection may be slow right now. Tap My Anchor to try again."); break;
+            case "anchor_unreachable": choose(who + " is on, but Ares there didn't answer." + (detail.isEmpty() ? "" : " Sol said: " + detail + ".") + " Tap My Anchor to try again."); break;
             default: choose(prefs.contains("token") ? "Sol isn't answering. Open Sol to check it's running, then try again." : null);
         }
     }
@@ -354,6 +363,7 @@ public final class MainActivity extends Activity {
      *  and nothing is deleted from it. 0.1.40 blocked the whole screen here, first copying
      *  every song in Sol Drive down to the phone. */
     private void sendThenAnchor() {
+        DriveSync.stopPulling(); // This device's copy-down gives way to the send
         SendService.begin(getApplicationContext());
         start("anchor");
     }
@@ -456,7 +466,9 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Continue", (dialog, which) -> {
                 Intent intent = new Intent("app.sol.action.CONNECT")
                     .setPackage("app.sol")
-                    .putExtra("app_id", "ares-mobile")
+                    // The Anchor's app id: Sol 0.3.31 and later let an app reach only the same app
+                    // on your other devices (Ares before 0.1.47 connected as "ares-mobile").
+                    .putExtra("app_id", "ares")
                     .putExtra("name", "Ares")
                     .putExtra("description", "Play the music stored on your Anchor.")
                     .putExtra("scopes", new String[]{"people", "dial"});
@@ -518,7 +530,8 @@ public final class MainActivity extends Activity {
         if (request == CONNECT && result == RESULT_OK && data != null) {
             String token = data.getStringExtra("token");
             String api = data.getStringExtra("api");
-            if (token != null && api != null && "ares-mobile".equals(data.getStringExtra("app_id"))) {
+            String id = data.getStringExtra("app_id");
+            if (token != null && api != null && ("ares".equals(id) || "ares-mobile".equals(id))) {
                 getSharedPreferences("sol", MODE_PRIVATE).edit().putString("token", token).putString("api", api).apply();
                 chooseAnchor("phone".equals(prefs.getString("mode", "")));
             }

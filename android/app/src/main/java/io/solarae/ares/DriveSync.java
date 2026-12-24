@@ -135,8 +135,19 @@ final class DriveSync {
     }
 
     /** Returns how many files were copied, or -1 when no folder is set or it is gone. */
+    /** Set when the phone moves to the Anchor: a This device copy-down in progress stops at the
+     *  next file, so it doesn't hold the lock the send to Sol Drive waits for (the bar said
+     *  "Checking which of this phone's songs…" until the whole library had come down). */
+    private static volatile boolean stopPull;
+
+    static void stopPulling() { stopPull = true; }
+
+    /** This device again: copying down may go on. */
+    static void allowPulling() { stopPull = false; }
+
     static int run(Context c, File library) {
         synchronized (LOCK) {
+            if (stopPull) return -1;
             final SharedPreferences prefs = c.getSharedPreferences("sol", Context.MODE_PRIVATE);
             String tree = prefs.getString("drive", "");
             if (tree.isEmpty() || !library.isDirectory()) return -1;
@@ -168,6 +179,7 @@ final class DriveSync {
     private static int pull(ContentResolver r, Uri tree, Uri parent, File dir, String rel, Set<String> done) throws IOException {
         int copied = 0;
         for (String[] kid : list(r, tree, parent)) {
+            if (stopPull) throw new IOException("stopped: the phone moved to the Anchor");
             String name = kid[1];
             if (name.startsWith(".") || name.contains("/") || name.equals("..")) continue;
             Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, kid[0]);

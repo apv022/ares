@@ -41,10 +41,13 @@ func aresStart(device, apiURL, appToken *C.char) *C.char {
 	if err != nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	me, err := api.WhoAmI(ctx)
-	if err != nil || me.App.ID != "ares-mobile" {
+	// "ares" since 0.1.47: Sol 0.3.31 and later let an app dial only the same app on my other
+	// devices, so the phone connects to Sol under the Anchor's app id. Older installs connected
+	// as "ares-mobile"; they get "reconnect" when Sol refuses their dial.
+	if err != nil || (me.App.ID != "ares" && me.App.ID != "ares-mobile") {
 		return nil
 	}
 	devices, err := api.Devices(ctx)
@@ -65,9 +68,10 @@ func aresStart(device, apiURL, appToken *C.char) *C.char {
 		if !d.Online {
 			return reply(map[string]any{"state": "anchor_offline", "name": d.Name})
 		}
-		origin, closeHost, err := listener.Connect(ctx, api, d.ID)
+		origin, closeHost, err := listener.ConnectAnchor(api, d.ID)
 		if err != nil {
-			return reply(map[string]any{"state": "anchor_unreachable", "name": d.Name})
+			state, detail := listener.AnchorProblem(err)
+			return reply(map[string]any{"state": state, "name": d.Name, "detail": detail})
 		}
 		stop = closeHost
 		return C.CString(origin + "#anchor=" + url.QueryEscape(d.Name))

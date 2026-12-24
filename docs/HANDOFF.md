@@ -160,6 +160,31 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.48: My Anchor on the phone with Sol 0.3.31+ (APV's Pixel, Dec 23, 5:31 PM)
+
+APV's Pixel said "Your Anchor, Homelab, is on, but Ares isn't answering there" after they
+updated Sol to 0.3.31 everywhere. Cause: Sol 0.3.31 (commit 964d8c2, internal/appapi/dial.go)
+lets an app dial only the same app on the person's own devices. The phone connected to Sol as
+external app "ares-mobile" and dialed "ares" on the Anchor, so Sol refused with `forbidden: on
+your own devices an app may only dial itself`. CI missed it: build-test-peer.sh builds the
+emulator's Sol from go.mod, which was still v0.3.30.
+
+- The phone connects to Sol as "ares" (MainActivity connect(); Sol binds "ares" to package
+  io.solarae.ares). A phone still holding an "ares-mobile" token gets state `reconnect`: the
+  app forgets the token and asks for one more Allow in Sol.
+- internal/listener/anchor.go: ConnectAnchor (30 s per try, a second try after a timeout or an
+  unnamed failure) and AnchorProblem, which names the cause: reconnect, anchor_no_ares,
+  anchor_old, anchor_slow, anchor_unreachable (with Sol's words). MainActivity.anchorFailed
+  says the step that fixes each.
+- The send bar ("Checking which of this phone's songs are in Sol Drive…") waited on
+  DriveSync's lock while a This device copy-down of the whole Sol Drive held it. Moving to the
+  Anchor now stops the copy-down at the next file (DriveSync.stopPulling); SendService always
+  ends its run, so the bar and the running flag can't stay on.
+- go.mod: Sol v0.3.32, so memsol and the emulator's Sol enforce the rule.
+- Tests: TestOldPhoneIDIsRefusedAndNamed, TestAnchorProblem, and e2e TestDesktopMyAnchor's
+  phone part (a joined Phone on real Sol 0.3.32: "ares-mobile" refused, "ares" plays the
+  Anchor's song). Run with ARES_TEST_SOL built from the v0.3.32 module.
+
 ## 0.1.47: the search index (APV, Dec 23: "Search index, yes, do that", built on GitHub)
 
 - Merged branch `search-index` (on-device seed search, suggestions while typing that ask
