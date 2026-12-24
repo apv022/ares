@@ -514,7 +514,12 @@ def move(drive):
     capture("move-sending")
     if waited > 30:
         raise RuntimeError("the Anchor's player took %.0fs to come up" % waited)
-    saved = shell(*ares, "cat", "shared_prefs/sol.xml")
+    saved = ""
+    for _ in range(10):  # an empty read now and then on a busy emulator: read it again
+        saved = shell(*ares, "cat", "shared_prefs/sol.xml")
+        if "<map" in saved:
+            break
+        time.sleep(1)
     if "tree/drive%3A&lt;" in saved or "tree/drive%3A</string>" not in saved:
         print(saved, flush=True)
         raise RuntimeError("the saved folder is not Sol Drive itself")
