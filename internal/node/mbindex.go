@@ -100,9 +100,14 @@ type mbState struct {
 	// letters of every query word, so typing stays fast with a big seed.
 	seedSongs  []*IndexSong
 	seedPrefix map[string][]int32
-	base       string // tests point this at a fake server
-	gate       sync.Mutex
-	last       time.Time
+	// seedArtistPrefix and seedAlbumPrefix do the same for the seed's artists and albums (ids
+	// by the first letters of each word of a name, title or album artist), so a search doesn't
+	// match every one of the index's 30,000 artists and 90,000 albums.
+	seedArtistPrefix map[string][]string
+	seedAlbumPrefix  map[string][]string
+	base             string // tests point this at a fake server
+	gate             sync.Mutex
+	last             time.Time
 }
 
 func (n *Node) mbIndex() *mbState {
@@ -516,7 +521,7 @@ func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResu
 		res.Songs = append(res.Songs, songs[i].v)
 	}
 	var artists []scored[IndexArtist]
-	for _, a := range m.allArtistsLocked() {
+	for _, a := range m.searchArtistsLocked(q) {
 		// "radiohead karma police" still shows Radiohead: every word of the name is in the query.
 		if s := max(fuzzyContains(q, a.Name), fuzzyContains(a.Name, q)); s > 0 {
 			artists = append(artists, scored[IndexArtist]{*a, s*1000 + m.artistWeightLocked(a.ID)})
@@ -527,7 +532,7 @@ func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResu
 		res.Artists = append(res.Artists, artists[i].v)
 	}
 	var albums []scored[IndexAlbum]
-	for _, a := range m.allAlbumsLocked() {
+	for _, a := range m.searchAlbumsLocked(q) {
 		if s := max(fuzzyContains(q, a.Title)*2, fuzzyContains(q, a.Title, a.Artist), fuzzyContains(q, a.Artist)); s > 0 {
 			w := 0
 			if a.Type == "Album" {
@@ -582,6 +587,16 @@ func wordPrefix(w string) string {
 func (m *mbState) indexSeedLocked() {
 	m.seedSongs = make([]*IndexSong, 0, len(m.seed.Songs))
 	m.seedPrefix = map[string][]int32{}
+	m.seedArtistPrefix = prefixIDs(len(m.seed.Artists), func(add func(id string, texts ...string)) {
+		for id, a := range m.seed.Artists {
+			add(id, a.Name)
+		}
+	})
+	m.seedAlbumPrefix = prefixIDs(len(m.seed.Albums), func(add func(id string, texts ...string)) {
+		for id, a := range m.seed.Albums {
+			add(id, a.Title, a.Artist)
+		}
+	})
 	for id, s := range m.seed.Songs {
 		s.ID = id
 		i := int32(len(m.seedSongs))
@@ -659,6 +674,77 @@ func (m *mbState) searchSongsLocked(q string) []*IndexSong {
 	for _, s := range cands {
 		if m.data.Songs[s.ID] == nil {
 			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// prefixIDs keys ids by the first letters of each word of their texts.
+func prefixIDs(n int, each func(add func(id string, texts ...string))) map[string][]string {
+	out := make(map[string][]string, n/4)
+	each(func(id string, texts ...string) {
+		seen := map[string]bool{}
+		for _, text := range texts {
+			for _, w := range searchWords(text) {
+				if p := wordPrefix(w); !seen[p] {
+					seen[p] = true
+					out[p] = append(out[p], id)
+				}
+			}
+		}
+	})
+	return out
+}
+
+// seedIDsLocked is the ids in index whose texts have a word starting like any word of q (a
+// short word, still being typed, matches any longer word it starts).
+func seedIDsLocked(index map[string][]string, q string) map[string]bool {
+	ids := map[string]bool{}
+	for _, w := range searchWords(q) {
+		p := wordPrefix(w)
+		if len([]rune(p)) == seedPrefixLen {
+			for _, id := range index[p] {
+				ids[id] = true
+			}
+			continue
+		}
+		for k, list := range index {
+			if strings.HasPrefix(k, p) {
+				for _, id := range list {
+					ids[id] = true
+				}
+			}
+		}
+	}
+	return ids
+}
+
+// searchArtistsLocked is the artists a search for q looks at: all fetched ones, and the
+// seed's that share a word's first letters with q.
+func (m *mbState) searchArtistsLocked(q string) []*IndexArtist {
+	out := make([]*IndexArtist, 0, len(m.data.Artists))
+	for _, a := range m.data.Artists {
+		out = append(out, a)
+	}
+	for id := range seedIDsLocked(m.seedArtistPrefix, q) {
+		if a := m.seed.Artists[id]; a != nil && m.data.Artists[id] == nil {
+			a.ID = id
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// searchAlbumsLocked is searchArtistsLocked for albums.
+func (m *mbState) searchAlbumsLocked(q string) []*IndexAlbum {
+	out := make([]*IndexAlbum, 0, len(m.data.Albums))
+	for _, a := range m.data.Albums {
+		out = append(out, a)
+	}
+	for id := range seedIDsLocked(m.seedAlbumPrefix, q) {
+		if a := m.seed.Albums[id]; a != nil && m.data.Albums[id] == nil {
+			a.ID = id
+			out = append(out, a)
 		}
 	}
 	return out

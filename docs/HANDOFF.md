@@ -160,6 +160,20 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.49: the music index, measured (Dec 24)
+
+The Music index workflow (run 51500895371) published the "music-index" pre-release: 200,000
+songs, 31,746 artists, 94,140 albums, 28.2 MB gzip, from 32.3 million canonical rows (3.59
+million recordings with redirects). The first run built it and failed on `zcat | head` under
+pipefail before uploading; fixed.
+
+Measured on this machine with the real file: load and index 1.5 to 1.8 s, about 106 MB of
+heap. Search took 0.4 to 1 s because every query fuzzy-matched all seed artists and albums;
+seedArtistPrefix and seedAlbumPrefix now narrow them by word prefix like the songs, so the
+same queries take 1 to 120 ms ("eye in the sky" is the slowest: two short words). Top results
+unchanged (Eye in the Sky, The Alan Parsons Project, Bohemian Rhapsody, Love Story, Around the
+World). Phone memory not yet measured on a device.
+
 ## 0.1.48: whole covers (APV, Dec 23, 5:33 PM: "Before web was too big now mubile is squished")
 
 The Eye in the Sky cover was cut on all sides in the phone's full player. Cause: media.trimBars
