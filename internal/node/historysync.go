@@ -409,14 +409,14 @@ func (n *Node) localSessionMissedCurrent(ss sharedSession) bool {
 
 func (n *Node) TakeHandoff(ss sharedSession) (map[string]any, error) {
 	if ss.Current == nil && len(ss.Queue) == 0 {
-		return map[string]any{"taken": false}, nil
+		return map[string]any{"taken": false, "why": "empty"}, nil
 	}
 	n.mu.Lock()
 	var mine Session
 	_ = store.LoadJSON(n.path("session.json"), &mine)
 	n.mu.Unlock()
 	if mine.Current != nil && !ss.Saved.After(mine.Saved) {
-		return map[string]any{"taken": false}, nil
+		return map[string]any{"taken": false, "why": "older"}, nil
 	}
 	if len(ss.Queue) > maxSessionQueue {
 		ss.Queue = ss.Queue[:maxSessionQueue]
@@ -428,7 +428,7 @@ func (n *Node) TakeHandoff(ss sharedSession) (map[string]any, error) {
 	if sess.Current == nil || ss.Current == nil || n.localSessionMissedCurrent(ss) {
 		// The song playing there isn't here yet (still on its way through Sol Drive): this
 		// Ares keeps its own player rather than starting something else.
-		return map[string]any{"taken": false}, nil
+		return map[string]any{"taken": false, "why": "song_not_here"}, nil
 	}
 	if _, err := n.SaveSession(sess, false); err != nil {
 		return nil, err

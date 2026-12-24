@@ -1045,8 +1045,11 @@
     const hand = takenHandoff();
     let resume = false;
     if (hand) {
-      try { resume = (await act('ares.session_take', hand.h)).taken && hand.playing; } catch (e) { window.__handErr = String(e && e.message || e); }
-      window.__hand = { playing: hand.playing, resume };
+      try {
+        const r = await act('ares.session_take', hand.h);
+        resume = r.taken && hand.playing;
+        console.info('ares handoff: ' + (r.taken ? 'taken' : 'kept own player, ' + (r.why || '')) + (hand.playing ? ', was playing' : ''));
+      } catch (e) { console.info('ares handoff: failed, ' + (e && e.message || e)); }
     }
     const l = await act('ares.listening');
     P.historyEnabled = !!l.history_enabled;
@@ -1063,7 +1066,7 @@
       else if (P.queue.length) $('player').hidden = false;
       renderControls(); renderQueues();
     } finally { P.restoring = false; }
-    if (resume && P.current && audio.paused) audio.play().then(() => { P.started = true; }).catch((e) => { window.__handErr = String(e && e.message || e); });
+    if (resume && P.current && audio.paused) audio.play().then(() => { P.started = true; }).catch((e) => console.info('ares handoff: could not play on, ' + (e && e.message || e)));
   }
 
   // Rendering the player surfaces (bar, mini player and full player).

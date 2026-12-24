@@ -136,7 +136,7 @@ func TestSwitchMidSong(t *testing.T) {
 				shot("failed")
 				t.Logf("laptop listening: %.600s", laptop.do("listening", map[string]any{}))
 				var errs any
-				_ = p.Eval(ctx, `JSON.stringify([window.__errs, window.__hand, window.__handErr, localStorage.getItem('ares-handoff')])`, &errs)
+				_ = p.Eval(ctx, `JSON.stringify([window.__errs, localStorage.getItem('ares-handoff')])`, &errs)
 				t.Logf("page errors: %v", errs)
 				t.Fatalf("%s: the page shows %+v", what, last)
 			}

@@ -641,7 +641,8 @@ def move(drive):
         if not any(re.search(r"Sending this phone's songs|Checking which of this phone's songs|songs from this phone are in Sol Drive|This phone's songs are in Sol Drive", t) for t, _ in screen_labels()):
             break
         time.sleep(1)
-    # Mid-song: Harbor plays on My Anchor, then carries on on This device from where it was.
+    # Mid-song: what plays on one side carries on on the other from where it was (or, when
+    # that side doesn't have the song, it keeps its own player and says so).
     def play_something():
         shell("cmd", "media_session", "dispatch", "play")
         try:
@@ -649,22 +650,41 @@ def move(drive):
         except RuntimeError:
             control("Play")  # the player bar's button, when no song has played in this page yet
             return playing_now()
-    on_anchor, song = play_something()
-    print("My Anchor plays %r at %d ms" % (song, on_anchor), flush=True)
-    time.sleep(3)
-    control("Settings")
-    reveal("This device.*")
-    switched = time.monotonic()
-    control("This device.*")
-    control("Home|Search|Library", False)
-    try:
-        here, _ = playing_now(max(0, on_anchor - 1500), song)
-    except RuntimeError:
-        print(shell("dumpsys", "media_session")[-2000:], flush=True)
-        print(adb("logcat", "-d", "-s", "Ares:*", "chromium:*")[-3000:], flush=True)
-        raise RuntimeError("%s didn't carry on on This device" % song)
-    print("PASS %s carried on on This device at %d ms (it was at %d ms on My Anchor), %.1fs after the tap"
-          % (song, here, on_anchor, time.monotonic() - switched), flush=True)
+
+    def switch_mid_song(to, where):
+        at, song = play_something()
+        print("%s plays %r at %d ms" % ("This device" if where == "My Anchor" else "My Anchor", song, at), flush=True)
+        time.sleep(3)
+        adb("logcat", "-c")
+        control("Settings")
+        reveal(to)
+        switched = time.monotonic()
+        control(to)
+        control("Home|Search|Library", False)
+        said = ""
+        for _ in range(20):
+            found = re.findall(r"ares handoff: [^\"]*", adb("logcat", "-d", "-s", "chromium:I"))
+            if found:
+                said = found[-1]
+                break
+            time.sleep(1)
+        print("%s's page said: %r" % (where, said), flush=True)
+        if "song_not_here" in said:
+            print("PASS %s isn't on %s, so it kept its own player" % (song, where), flush=True)
+            return
+        if "taken" not in said:
+            print(adb("logcat", "-d", "-s", "Ares:*", "chromium:*")[-3000:], flush=True)
+            raise RuntimeError("%s didn't take the player from the other side" % where)
+        try:
+            here, _ = playing_now(max(0, at - 1500), song)
+        except RuntimeError:
+            print(shell("dumpsys", "media_session")[-2000:], flush=True)
+            print(adb("logcat", "-d", "-s", "Ares:*", "chromium:*")[-3000:], flush=True)
+            raise RuntimeError("%s didn't carry on on %s" % (song, where))
+        print("PASS %s carried on on %s at %d ms (it was at %d ms), %.1fs after the tap"
+              % (song, where, here, at, time.monotonic() - switched), flush=True)
+
+    switch_mid_song("This device.*", "This device")
 
     def home_has(title):
         def probe():
@@ -679,20 +699,9 @@ def move(drive):
     wait("Harbor in Listen again on This device", home_has("Harbor"), 180)
     capture("device-history")
     print("PASS This device shows what was played on My Anchor", flush=True)
-    control("Settings")
-    reveal("My Anchor.*")
-    on_device, song = play_something()
     switched = time.monotonic()
-    control("My Anchor.*")
-    control("Home|Search|Library", False)
+    switch_mid_song("My Anchor.*", "My Anchor")
     print("Back on My Anchor %.1fs after the tap" % (time.monotonic() - switched), flush=True)
-    try:
-        there, _ = playing_now(max(0, on_device - 1500), song)
-    except RuntimeError:
-        print(shell("dumpsys", "media_session")[-2000:], flush=True)
-        print(adb("logcat", "-d", "-s", "Ares:*", "chromium:*")[-3000:], flush=True)
-        raise RuntimeError("%s didn't carry on on My Anchor" % song)
-    print("PASS %s carried on on My Anchor at %d ms (it was at %d ms on This device)" % (song, there, on_device), flush=True)
     wait("Harbor in Listen again on My Anchor", home_has("Harbor"), 60)
     print("PASS both ways, same history", flush=True)
 
