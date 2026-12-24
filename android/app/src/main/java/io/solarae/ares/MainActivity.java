@@ -386,6 +386,9 @@ public final class MainActivity extends Activity {
         view = new WebView(this);
         view.getSettings().setJavaScriptEnabled(true);
         view.getSettings().setDomStorageEnabled(true);
+        // Switching between My Anchor and This device mid-song plays on in the new page
+        // (app.js restoreSession), which a person's tap no longer stands behind.
+        view.getSettings().setMediaPlaybackRequiresUserGesture(false);
         view.getSettings().setAllowFileAccess(false);
         view.getSettings().setAllowContentAccess(false);
         view.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
