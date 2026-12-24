@@ -187,7 +187,11 @@ prefetch, the old position is cleared, a song still downloading can be switched 
   ARES_SHOTS): This device to My Anchor and back mid-song (same song, place, Up next,
   still playing, about 0.6 s), a like on one side shown on the other (about 4 s), the
   Anchor off (This device keeps playing, My Anchor says it's offline) and back.
-- Not tested on a phone: the AresNative handoff is checked only by compiling.
+- A handoff whose current song isn't on the receiving Ares yet (still going up through Sol
+  Drive) is not taken: that Ares keeps its own player rather than starting something else.
+- The phone's WebView may start playback without a tap (setMediaPlaybackRequiresUserGesture
+  false), for the song carrying on after a switch. paired.py switches mid-song both ways on
+  the emulator and checks the same song plays on from where it was (media session).
 - e2e TestPairedSol fails on a machine without the staged yt-dlp build (not configured);
   CI stages it.
 

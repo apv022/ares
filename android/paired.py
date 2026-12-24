@@ -634,8 +634,14 @@ def move(drive):
             break
         time.sleep(1)
     # Mid-song: Harbor plays on My Anchor, then carries on on This device from where it was.
-    shell("cmd", "media_session", "dispatch", "play")
-    on_anchor, song = playing_now()
+    def play_something():
+        shell("cmd", "media_session", "dispatch", "play")
+        try:
+            return playing_now()
+        except RuntimeError:
+            control("Play")  # the player bar's button, when no song has played in this page yet
+            return playing_now()
+    on_anchor, song = play_something()
     print("My Anchor plays %r at %d ms" % (song, on_anchor), flush=True)
     time.sleep(3)
     control("Settings")
@@ -667,8 +673,7 @@ def move(drive):
     print("PASS This device shows what was played on My Anchor", flush=True)
     control("Settings")
     reveal("My Anchor.*")
-    shell("cmd", "media_session", "dispatch", "play")
-    on_device, song = playing_now()
+    on_device, song = play_something()
     switched = time.monotonic()
     control("My Anchor.*")
     control("Home|Search|Library", False)

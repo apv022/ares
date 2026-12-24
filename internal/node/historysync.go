@@ -402,6 +402,11 @@ func (n *Node) Handoff() sharedSession {
 	return n.portableSession(sess)
 }
 
+func (n *Node) localSessionMissedCurrent(ss sharedSession) bool {
+	_, ok := n.localRef(*ss.Current, n.hashIndex())
+	return !ok
+}
+
 func (n *Node) TakeHandoff(ss sharedSession) (map[string]any, error) {
 	if ss.Current == nil && len(ss.Queue) == 0 {
 		return map[string]any{"taken": false}, nil
@@ -420,10 +425,15 @@ func (n *Node) TakeHandoff(ss sharedSession) (map[string]any, error) {
 		ss.Played = ss.Played[len(ss.Played)-maxSessionQueue:]
 	}
 	sess := n.localSession(ss)
+	if sess.Current == nil || ss.Current == nil || n.localSessionMissedCurrent(ss) {
+		// The song playing there isn't here yet (still on its way through Sol Drive): this
+		// Ares keeps its own player rather than starting something else.
+		return map[string]any{"taken": false}, nil
+	}
 	if _, err := n.SaveSession(sess, false); err != nil {
 		return nil, err
 	}
-	return map[string]any{"taken": sess.Current != nil}, nil
+	return map[string]any{"taken": true}, nil
 }
 
 // backfillShared tells the other devices, once, about the likes, playlists, history and
