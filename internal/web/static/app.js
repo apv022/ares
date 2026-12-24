@@ -1764,8 +1764,9 @@
     const [hist, follows, lists] = await Promise.all([act('ares.history', { limit: 12 }), act('ares.follows'), act('ares.playlists'), loadYTFollows()]);
     await loadLibraryData();
     const box = $('home-shelves'); box.replaceChildren();
+    let st = null;
     try {
-      const st = await act('ares.stats', { period: 'month', tz_offset_min: tzOffset() });
+      st = await act('ares.stats', { period: 'month', tz_offset_min: tzOffset() });
       if (st.plays || st.minutes) {
         const b = el('button', 'home-stats'); b.type = 'button'; b.id = 'home-stats';
         const t = el('div', 'txt');
@@ -1783,12 +1784,31 @@
       for (const e of recent.slice(0,4)) picks.append(trackRow(e,{from:'Listen again',like:false}));
       box.append(picks);
     }
-    try {
-      const ix = await act('ares.index_home');
-      if (ix.artists.length) box.append(shelf('Artists', decorateTiles(ix.artists.map(artistTile), ix.artists.map(a => a.name)),
-        button('Find more', 'plain', () => show('search'))));
-      if (ix.albums.length) box.append(shelf('Albums', ix.albums.map(a => albumTile(a))));
-    } catch (_) { /* the music index is optional on Home */ }
+    // Most played this month: what you actually listen to, after what you just played.
+    const top = ((st && st.top_tracks) || []).filter(v => v.available && v.plays > 1).map(entryFromView);
+    if (top.length >= 3) box.append(shelf('Most played', top.slice(0, 10).map(e => card(e, { from: 'Most played' })),
+      button('Play all', 'plain', () => playCollection(top, 'Most played'))));
+    // Artists and albums from your listening (shared history, so the same on every device);
+    // the music index's opened ones when there is no listening yet.
+    let heard = { artists: [], albums: [] }, ix = { artists: [], albums: [] };
+    try { heard = await act('ares.home_listening'); } catch (_) { /* older Anchor */ }
+    try { ix = await act('ares.index_home'); } catch (_) { /* the music index is optional on Home */ }
+    const heardArtists = heard.artists.map(a => listenedArtistTile(a));
+    const shown = new Set(heard.artists.map(a => fold(a.name)));
+    const moreArtists = ix.artists.filter(a => !shown.has(fold(a.name)));
+    const artistTiles = [...heardArtists, ...decorateTiles(moreArtists.map(artistTile), moreArtists.map(a => a.name))].slice(0, 16);
+    if (artistTiles.length) box.append(shelf('Artists', artistTiles, button('Find more', 'plain', () => show('search'))));
+    const albumTiles = [];
+    const shownAlbums = new Set();
+    for (const al of heard.albums) {
+      const songs = savedTracks.filter(it => it.available && (it.album || '').toLowerCase() === al.title.toLowerCase() && fold(albumBy(it)) === fold(al.artist));
+      if (!songs.length) continue;
+      const entries = songs.map(entryFromLib);
+      shownAlbums.add(fold(al.title));
+      albumTiles.push(card(entries[0], { title: al.title, sub: al.artist, label: 'Play ' + al.title, onClick: () => playCollection(entries, al.title) }));
+    }
+    for (const a of ix.albums) if (!shownAlbums.has(fold(a.title)) && albumTiles.length < 16) albumTiles.push(albumTile(a));
+    if (albumTiles.length) box.append(shelf('Albums', albumTiles));
     const liked = savedTracks.filter(it => it.liked && it.available).sort((a, b) => (b.liked_at || '').localeCompare(a.liked_at || '')).map(entryFromLib);
     if (liked.length) box.append(shelf('Liked tracks', liked.slice(0, 12).map(e => card(e, { from: 'Liked tracks' })),
       button('Play all', 'plain', () => playCollection(liked, 'Liked tracks'))));
@@ -2065,7 +2085,10 @@
       return c;
     }
     const meta = [a.type === 'Person' ? 'Artist' : a.type || 'Artist', a.country].filter(Boolean).join(' · ');
-    return card({ artist: '', title: a.name, name: '' }, { round: true, art: '', sub: meta, label: 'Open ' + a.name, onClick: () => openIndexArtist(a.id) });
+    const c = card({ artist: '', title: a.name, name: '' }, { round: true, art: '', sub: meta, label: 'Open ' + a.name, onClick: () => openIndexArtist(a.id) });
+    // The index has no pictures; Home brings YouTube Music's (initials until it arrives).
+    if (a.thumb) c.querySelector('.art').replaceWith(idxArt(a.name, 'tile round', ytImg(a.thumb)));
+    return c;
   }
   function albumTile(a, showArtist = true) {
     if (a.yt || (a.id || '').startsWith('MPRE')) {
@@ -2077,6 +2100,13 @@
     const c = card({ artist: '', title: a.title, name: '' }, { title: a.title, sub: [a.type || 'Album', showArtist ? a.artist : '', a.year].filter(Boolean).join(' · '), art: '',
       label: 'Open ' + a.title, onClick: () => openIndexAlbum(a.id) });
     const old = c.querySelector('.art'); old.replaceWith(idxArt(a.title, 'tile', coverURL(a.id)));
+    return c;
+  }
+  // An artist from your listening: its YouTube Music picture and page, else the index's page.
+  function listenedArtistTile(a) {
+    const open = a.yt_id ? () => openYTArtist(a.yt_id) : a.index_id ? () => openIndexArtist(a.index_id) : () => { show('search'); runSearch(a.name); };
+    const c = card({ artist: '', title: a.name, name: '' }, { round: true, art: '', sub: 'Artist', label: 'Open ' + a.name, onClick: open });
+    c.querySelector('.art').replaceWith(idxArt(a.name, 'tile round', a.thumb ? ytImg(a.thumb) : ''));
     return c;
   }
   function decorateTiles(tiles, names) { tiles.forEach((t, i) => { const a = t.querySelector('.art'); if (a && !a.querySelector('img')) a.replaceWith(idxArt(names[i], a.className.replace('art ', ''))); }); return tiles; }

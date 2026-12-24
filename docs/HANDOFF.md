@@ -160,6 +160,17 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.50: Home led by what you play, with artist pictures (APV, Dec 24: "relavant")
+
+- ares.home_listening (homelisten.go): the artists and albums of the songs in the shared
+  listening history, newest first, so the same on every device. Each artist gets its picture
+  and YouTube Music page from a YTM artist search by name (exact lead-artist match), looked up
+  in the background a few at a time and kept in artist-pictures.json (retried after 7 days).
+- Home: Listen again, then Most played (this month's top songs played more than once), then
+  Artists from listening (then index artists opened), then Albums from listening (they play
+  the saved songs; then index albums opened). Index artists show the same YTM pictures.
+- Test: TestHomeFromListening (fake YTM; ARES_SHOTS saves Home at desktop and phone size).
+
 ## 0.1.49: one Home and one player on every device (APV, Dec 24: three different Homes)
 
 A computer now reads the others' changes every 30 s (was 90 s); the player is shared at most

@@ -492,6 +492,10 @@ var Actions = []Action{
 			}
 			return n.HasSongs(ctx, in.Hashes)
 		}),
+	act("ares.home_listening", "Home's artists and albums from your listening history, newest first, with artist pictures from YouTube Music.", sol.EffectRead,
+		obj(nil, map[string]*sol.Schema{}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			return n.HomeListening(), nil
+		}),
 	act("ares.sync_status", "Say whether this device shares its library, likes, playlists, history and player with your other devices through Sol Drive, and when each device last changed something.", sol.EffectRead,
 		obj(nil, map[string]*sol.Schema{}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			// Looking at it is a good moment to pick up what the other devices changed.

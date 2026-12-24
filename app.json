@@ -725,6 +725,14 @@
       "effect": "read"
     },
     {
+      "name": "ares.home_listening",
+      "description": "Home's artists and albums from your listening history, newest first, with artist pictures from YouTube Music.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
       "name": "ares.sync_status",
       "description": "Say whether this device shares its library, likes, playlists, history and player with your other devices through Sol Drive, and when each device last changed something.",
       "input": {

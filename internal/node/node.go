@@ -101,6 +101,8 @@ type Node struct {
 	anchorView  http.Handler
 	// aliases maps a song's old file hashes to its newest (hashalias.go).
 	aliases hashAliases
+	// artistPics are Home's artist pictures from YouTube Music (homelisten.go).
+	artistPics artistPictures
 	// thumbFake stands in for fetching YouTube pictures in tests (no network there).
 	thumbFake func(raw string) ([]byte, error)
 	// lyricsGap spaces out the one-time lyrics pass for songs saved before 0.1.43.

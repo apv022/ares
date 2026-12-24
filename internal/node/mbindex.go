@@ -50,6 +50,8 @@ type IndexArtist struct {
 	Albums         []string  `json:"albums,omitempty"` // release group IDs, oldest first
 	Fetched        time.Time `json:"fetched,omitzero"` // when the discography was read
 	Used           time.Time `json:"used,omitzero"`
+	// Thumb is the artist's picture from YouTube Music, added for Home (not kept).
+	Thumb string `json:"thumb,omitempty"`
 }
 
 // IndexAlbum is one release group: an album, EP or single.
@@ -1123,6 +1125,22 @@ func (n *Node) IndexHome() *IndexHomeView {
 	sort.Slice(artists, func(i, j int) bool { return artists[i].Used.After(artists[j].Used) })
 	if len(artists) > 16 {
 		artists = artists[:16]
+	}
+	// Pictures: YouTube Music's, looked up by name once (homelisten.go); m.mu is held, so the
+	// lookups start after it is let go.
+	pics := n.pictures()
+	var missing []string
+	pics.mu.Lock()
+	for i := range artists {
+		p, ok := pics.m[leadArtistKey(artists[i].Name)]
+		artists[i].Thumb = p.Thumb
+		if !ok || p.Thumb == "" && n.now().Sub(p.Tried) > 7*24*time.Hour {
+			missing = append(missing, artists[i].Name)
+		}
+	}
+	pics.mu.Unlock()
+	if len(missing) > 0 {
+		defer n.findArtistPictures(missing)
 	}
 	v.Artists = append(v.Artists, artists...)
 	var albums []IndexAlbum
