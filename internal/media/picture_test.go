@@ -147,3 +147,101 @@ func TestSquareCoverDropsVideoBars(t *testing.T) {
 		t.Fatalf("a plain cover was cropped to %d px", p.Bounds().Dx())
 	}
 }
+
+// The four kinds of picture a song's cover comes from (APV, Dec 23: "Before web was too big
+// now mubile is squished"). Each is a made-up picture.
+func TestSquareCoverKinds(t *testing.T) {
+	enc := func(img image.Image) []byte {
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	dec := func(b []byte) image.Image {
+		img, err := jpeg.Decode(bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	paint := func(w, h int, f func(x, y int) color.RGBA) image.Image {
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				img.Set(x, y, f(x, y))
+			}
+		}
+		return img
+	}
+	sq := func(img image.Image) image.Image {
+		b, err := SquareCover(enc(img), 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dec(b)
+	}
+	near := func(img image.Image, x, y int, want color.RGBA) bool {
+		r, g, b, _ := img.At(x, y).RGBA()
+		d := func(a uint32, b uint8) int { v := int(a>>8) - int(b); return max(v, -v) }
+		return d(r, want.R) < 30 && d(g, want.G) < 30 && d(b, want.B) < 30
+	}
+	teal, ink, black := color.RGBA{40, 140, 150, 255}, color.RGBA{230, 200, 120, 255}, color.RGBA{0, 0, 0, 255}
+	// 1. Already square, with a wide flat border and its title near the edge: every pixel stays.
+	square := paint(600, 600, func(x, y int) color.RGBA {
+		if (x > 20 && x < 60 && y > 20 && y < 580) || (y > 540 && y < 580 && x > 20 && x < 580) {
+			return ink // title and band name close to the edge
+		}
+		return teal
+	})
+	got := sq(square)
+	if got.Bounds().Dx() != 600 || !near(got, 40, 300, ink) || !near(got, 300, 560, ink) || !near(got, 5, 5, teal) {
+		t.Fatalf("square cover changed: %d px", got.Bounds().Dx())
+	}
+	// 2. A 16:9 video picture with the square cover between black side bars: the cover, whole.
+	pillar := paint(1280, 720, func(x, y int) color.RGBA {
+		if x < 280 || x >= 1000 {
+			return black
+		}
+		if x < 300 || y < 20 || y >= 700 {
+			return ink // the cover's own border, at its very edge
+		}
+		return teal
+	})
+	got = sq(pillar)
+	if d := got.Bounds().Dx(); d != 720 || !near(got, 5, 360, ink) || !near(got, 360, 5, ink) || !near(got, 715, 360, teal) {
+		t.Fatalf("16:9 with bars: %d px", d)
+	}
+	// 3. A 16:9 picture with no bars: the middle square, full height.
+	plain := paint(1280, 720, func(x, y int) color.RGBA { return color.RGBA{uint8(x / 6), uint8(y / 3), 90, 255} })
+	got = sq(plain)
+	if got.Bounds().Dx() != 720 || got.Bounds().Dy() != 720 {
+		t.Fatalf("16:9 without bars: %v", got.Bounds())
+	}
+	// 4. A dark cover whose own edges are black: square, it keeps them; inside a 4:3
+	// letterbox, the bars go but the cover's black edge stays.
+	dark := func(x, y, x0, y0, side int) color.RGBA {
+		if x < x0 || x >= x0+side || y < y0 || y >= y0+side {
+			return black
+		}
+		if x-x0 > side/3 && x-x0 < 2*side/3 && y-y0 > side/3 && y-y0 < 2*side/3 {
+			return ink
+		}
+		return black // the cover is black to its edge
+	}
+	got = sq(paint(500, 500, func(x, y int) color.RGBA { return dark(x, y, 0, 0, 500) }))
+	if got.Bounds().Dx() != 500 || !near(got, 250, 250, ink) || !near(got, 120, 250, black) {
+		t.Fatalf("dark square cover changed: %d px", got.Bounds().Dx())
+	}
+	boxed := paint(480, 360, func(x, y int) color.RGBA { return dark(x, y, 105, 45, 270) })
+	got = sq(boxed)
+	d := got.Bounds().Dx()
+	if d < 266 || d > 274 {
+		t.Fatalf("dark cover in a letterbox: %d px, want 270", d)
+	}
+	// The motif sits in the middle third, as in the cover: nothing of the cover was cut.
+	if !near(got, d/2, d/2, ink) || near(got, d/3-8, d/2, ink) || !near(got, d/3+8, d/2, ink) {
+		t.Fatal("dark cover in a letterbox lost part of itself")
+	}
+}
+

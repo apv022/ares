@@ -202,42 +202,49 @@ func SquareCover(data []byte, max int) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// trimBars finds the picture inside flat bars at its edges: a YouTube video picture of a song
-// is often the square album cover with black bars above and below (a 4:3 frame around 16:9)
-// and grey or blurred bars at the sides. Each edge loses rows or columns while they are one
-// even color, so the square crop that follows takes the cover, not the bars.
+// trimBars finds the picture inside a video picture's letterbox. A square picture is a cover
+// already and keeps every pixel: its own flat or dark edges are part of the art (APV, Dec 23:
+// "Eye in the Sky" lost its teal border, and with it the title, when Ares cut flat edges off
+// every picture). A wider picture loses dark, even rows above and below (a 4:3 YouTube frame
+// around a 16:9 one), never past 16:9, so a dark cover's own edge stays; the square crop that
+// follows takes the middle, where a song's video picture has the cover between its side bars.
 func trimBars(img image.Image) image.Rectangle {
-	b := img.Bounds()
-	// Repeat: black bars first, then the grey bars inside them.
-	for pass := 0; pass < 3; pass++ {
-		r := b
-		for r.Dy() > b.Dy()/5 && flatLine(img, r.Min.X, r.Max.X, r.Min.Y, true) {
-			r.Min.Y++
-		}
-		for r.Dy() > b.Dy()/5 && flatLine(img, r.Min.X, r.Max.X, r.Max.Y-1, true) {
-			r.Max.Y--
-		}
-		for r.Dx() > b.Dx()/5 && flatLine(img, r.Min.Y, r.Max.Y, r.Min.X, false) {
-			r.Min.X++
-		}
-		for r.Dx() > b.Dx()/5 && flatLine(img, r.Min.Y, r.Max.Y, r.Max.X-1, false) {
-			r.Max.X--
-		}
-		if r == b {
+	o := img.Bounds()
+	w, h := o.Dx(), o.Dy()
+	if w <= h || w*100 <= h*103 {
+		return o
+	}
+	r := o
+	least := w * 9 / 16
+	// Both edges at once: letterbox bars are the same height above and below, so a cover that
+	// is dark to its edge loses no more on one side than the bars there.
+	for r.Dy() > least {
+		top, bottom := darkLine(img, r.Min.X, r.Max.X, r.Min.Y), darkLine(img, r.Min.X, r.Max.X, r.Max.Y-1)
+		if !top && !bottom {
 			break
 		}
-		b = r
+		if top {
+			r.Min.Y++
+		}
+		if bottom && r.Dy() > least {
+			r.Max.Y--
+		}
 	}
-	// Bars around a cover leave a square. Anything else (a plain cover with a small motif in
-	// the middle, or a flat picture) keeps its whole frame.
-	o := img.Bounds()
-	if b == o || b.Dx() < o.Dx()/4 || b.Dy() < o.Dy()/4 {
-		return o
+	return r
+}
+
+// darkLine reports whether row y is an even, near-black bar.
+func darkLine(img image.Image, from, to, y int) bool {
+	if !flatLine(img, from, to, y, true) {
+		return false
 	}
-	if ratio := float64(b.Dx()) / float64(b.Dy()); ratio < 0.9 || ratio > 1.11 {
-		return o
+	var luma []uint32
+	for x := from; x < to; x += max(1, (to-from)/96) {
+		r, g, b, _ := img.At(x, y).RGBA()
+		luma = append(luma, (299*r+587*g+114*b)/1000)
 	}
-	return b
+	slices.Sort(luma)
+	return luma[len(luma)/2] < 40*257
 }
 
 // flatLine reports whether one row (or column) is a single even color: nearly every sample

@@ -335,10 +335,14 @@ func (n *Node) downloadSong(ctx context.Context, id string, ahead func() bool, w
 // with the album's cover, for a song saved from an album page. If the cover can't be
 // fetched, yt-dlp's picture stays.
 func (n *Node) useAlbumCover(ctx context.Context, dir, cover string) {
-	data, err := n.YTThumb(ctx, cover)
+	// The cover as YouTube Music has it, 1000 px: the saved file gets it whole and sharp (a
+	// 400 px list copy looked soft in the full player).
+	data, err := n.ytPicture(ctx, bigCover(cover))
 	if err != nil {
-		n.logf("ares: album cover: %v", err)
-		return
+		if data, err = n.YTThumb(ctx, cover); err != nil {
+			n.logf("ares: album cover: %v", err)
+			return
+		}
 	}
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {

@@ -81,10 +81,10 @@ func Start(o Options) (*Running, error) {
 	// The phone's library sits beside .ares/devices, which the app copies to and from the
 	// Sol Drive folder, so likes and playlists match the owner's other devices.
 	n.StartLibrarySync(context.Background())
-	go func() { // once: covers without video bars, lyrics for earlier songs, labels inside the files
-		n.RepairCovers(context.Background())
+	go func() { // once: lyrics for earlier songs, labels inside the files, whole covers again
 		n.FillLyrics(context.Background())
 		n.RetagFiles(context.Background())
+		n.RefetchCovers(context.Background())
 	}()
 	n.StartSeedFetch(context.Background()) // the music index searched while typing
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

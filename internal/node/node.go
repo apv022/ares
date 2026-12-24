@@ -326,7 +326,7 @@ func (n *Node) Start(ctx context.Context) {
 		}()
 	}
 	n.wg.Add(1)
-	go func() { defer n.wg.Done(); n.RepairCovers(ctx); n.FillLyrics(ctx); n.RetagFiles(ctx) }()
+	go func() { defer n.wg.Done(); n.FillLyrics(ctx); n.RetagFiles(ctx); n.RefetchCovers(ctx) }()
 	n.wg.Add(1)
 	go func() { defer n.wg.Done(); n.watchFollowed(ctx) }()
 	n.StartLibrarySync(ctx)

@@ -616,22 +616,19 @@ var ytThumbHosts = map[string]bool{"lh3.googleusercontent.com": true, "yt3.googl
 // YTThumb fetches a YouTube Music cover or artist picture through the host, so the
 // device never contacts Google for it, and keeps it for a week.
 func (n *Node) YTThumb(ctx context.Context, raw string) ([]byte, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || !ytThumbHosts[u.Hostname()] || u.Port() != "" || len(raw) > 600 {
+	if !ytPictureURL(raw) {
 		return nil, errors.New("not a YouTube Music picture")
 	}
 	if n.thumbFake != nil {
 		return n.thumbFake(raw)
 	}
 	sum := sha256.Sum256([]byte(raw))
-	cache := n.path(filepath.Join("thumbs-v2", hex.EncodeToString(sum[:16])+".jpg"))
+	// v3: from 0.1.48 a square picture keeps its edges (v2 copies were cut, as covers were).
+	cache := n.path(filepath.Join("thumbs-v3", hex.EncodeToString(sum[:16])+".jpg"))
 	if b, err := os.ReadFile(cache); err == nil {
 		return b, nil
 	}
-	policy := netx.Policy{AllowClearnet: true}
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	data, err := policy.Get(ctx, policy.Client(12*time.Second), raw, 4<<20)
+	data, err := n.ytPicture(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -643,6 +640,33 @@ func (n *Node) YTThumb(ctx context.Context, raw string) ([]byte, error) {
 	_ = os.MkdirAll(filepath.Dir(cache), 0o700)
 	_ = store.WriteFileAtomic(cache, data, 0o600)
 	return data, nil
+}
+
+func ytPictureURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && ytThumbHosts[u.Hostname()] && u.Port() == "" && len(raw) <= 600
+}
+
+// ytPicture fetches a YouTube or YouTube Music picture as it is, uncropped and uncached.
+func (n *Node) ytPicture(ctx context.Context, raw string) ([]byte, error) {
+	if !ytPictureURL(raw) {
+		return nil, errors.New("not a YouTube Music picture")
+	}
+	if n.thumbFake != nil {
+		return n.thumbFake(raw)
+	}
+	policy := netx.Policy{AllowClearnet: true}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	return policy.Get(ctx, policy.Client(12*time.Second), raw, 4<<20)
+}
+
+// bigCover asks YouTube Music for a 1000 px copy of a cover (thumb asks for 400, for lists).
+func bigCover(raw string) string {
+	if i := strings.Index(raw, "=w"); i > 0 && strings.Contains(raw, "googleusercontent.com") {
+		return raw[:i] + "=w1000-h1000-l90-rj"
+	}
+	return raw
 }
 
 func (n *Node) serveYTThumb(w http.ResponseWriter, r *http.Request) {

@@ -160,6 +160,27 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.48: whole covers (APV, Dec 23, 5:33 PM: "Before web was too big now mubile is squished")
+
+The Eye in the Sky cover was cut on all sides in the phone's full player. Cause: media.trimBars
+(0.1.42) cut any flat-coloured rows and columns off every picture, so a square cover with a
+plain border lost it; covers-v2 then cut stored copies again, and YTThumb's 400 px copies,
+cached in thumbs-v2, were cut too.
+
+- trimBars now leaves a square picture whole. A wider picture loses only dark, even rows, top
+  and bottom together, never past 16:9; the centre square crop then takes the cover from
+  between a video picture's side bars.
+- RefetchCovers (marker covers-v3, progress in covers-v3.json) replaces RepairCovers: a song
+  saved from YouTube gets its cover from YouTube Music again (YTMRadio's first item, 1000 px),
+  else the video's maxresdefault or hqdefault picture; a song you added gets it from its own
+  file. The new cover goes into the library and into the M4A file (audio unchanged, rehashed).
+  Offline it retries at the next start; a song whose picture fails three starts keeps its own.
+- Album saves use the 1000 px cover (useAlbumCover, ytPicture + bigCover), not the 400 px copy.
+- YTThumb's cache is thumbs-v3.
+- Tests: TestSquareCoverKinds (already square with a flat border, 16:9 with bars, 16:9
+  without bars, a dark cover black to its edge, square and letterboxed), TestRefetchCovers,
+  and TestCoverShotsInBrowser (ARES_SHOTS: full player at 412x915 and 1280x800).
+
 ## 0.1.48: My Anchor on a computer stays on Ares's own address (APV, Dec 24)
 
 APV, laptop on 0.1.47: opening Ares from Sol "will take me to a 127.0.0.1 site". Since 0.1.42

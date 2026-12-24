@@ -1,12 +1,11 @@
 package node
 
 import (
-	"bytes"
 	"context"
-	"image"
-	_ "image/jpeg"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/apv022/ares/internal/media"
@@ -14,72 +13,153 @@ import (
 	"github.com/apv022/ares/internal/store"
 )
 
-// coverRepairMark records that saved covers were checked for video bars (0.1.42).
-const coverRepairMark = "covers-v2"
+// coverRefetchMark records that saved covers were fetched again (0.1.48): up to 0.1.47 every
+// picture lost its flat edges, so a square cover with a plain border, like "Eye in the Sky"'s,
+// came out cut on all four sides (APV, Dec 23), and covers-v2 cut the stored copies again.
+// The cut pixels are gone from those copies, so each cover comes from its source once more.
+const coverRefetchMark = "covers-v3"
 
-// RepairCovers redoes the saved songs' covers once, so a cover kept from a YouTube video
-// picture (black bars above and below, grey at the sides: APV's "hope", Dec 23) fills the
-// square like new downloads do. Only covers that change are replaced; the old picture stays in
-// storage, unused.
-func (n *Node) RepairCovers(ctx context.Context) (fixed int) {
-	if _, err := os.Stat(n.path(coverRepairMark)); err == nil {
+// RefetchCovers gives every saved song its whole cover again: from YouTube Music for a song
+// saved from YouTube (its cover as YouTube Music shows it, else the video's picture), from the
+// file itself for a song you added. The cover inside a saved M4A file is replaced too; the
+// audio stays bit for bit the same. Songs whose cover couldn't be fetched (offline) are tried
+// again at the next start; the others aren't fetched twice.
+func (n *Node) RefetchCovers(ctx context.Context) (fixed int) {
+	if _, err := os.Stat(n.path(coverRefetchMark)); err == nil {
 		return 0
 	}
-	done := map[string]*record.Media{} // old hash -> new cover (nil: unchanged)
+	progress := n.path(coverRefetchMark + ".json")
+	var st struct {
+		Done  map[string]bool `json:"done"`
+		Tries map[string]int  `json:"tries"`
+	}
+	_ = store.LoadJSON(progress, &st)
+	if st.Done == nil {
+		st.Done = map[string]bool{}
+	}
+	if st.Tries == nil {
+		st.Tries = map[string]int{}
+	}
+	done := st.Done
+	root := n.LibraryDir()
+	pending, misses, rewrote := 0, 0, false
 	for _, lt := range n.Locals() {
 		if ctx.Err() != nil {
 			return fixed
 		}
-		if lt.Artwork == nil {
+		if done[lt.ID] {
 			continue
 		}
-		if _, seen := done[lt.Artwork.Hash]; seen {
+		p := filepath.Join(root, filepath.FromSlash(lt.Path))
+		var pic []byte
+		video, fromYT := strings.CutPrefix(lt.Source, "youtube:")
+		if fromYT {
+			if pic = n.originalYTCover(ctx, video); pic == nil {
+				// A video that's gone keeps the cover it has after three starts.
+				if st.Tries[lt.ID]++; st.Tries[lt.ID] >= 3 {
+					done[lt.ID] = true
+				} else {
+					pending++
+				}
+				if misses++; misses >= 5 {
+					pending++
+					break // offline or refused: the rest waits for the next start
+				}
+				continue
+			}
+			misses = 0
+		} else if pic = findCover(p, lt.Type); pic == nil {
+			done[lt.ID] = true
 			continue
 		}
-		done[lt.Artwork.Hash] = nil
-		f, _, err := n.blobs.Open(ctx, lt.Artwork.Hash)
-		if err != nil {
+		m := n.storeCover(ctx, pic)
+		done[lt.ID] = true
+		if m == nil || (lt.Artwork != nil && lt.Artwork.Hash == m.Hash) {
 			continue
 		}
-		old, err := io.ReadAll(io.LimitReader(f, media.MaxPictureBytes))
-		f.Close()
-		if err != nil {
-			continue
+		lf := n.folder()
+		lf.mu.Lock()
+		for i := range lf.local {
+			if lf.local[i].ID == lt.ID {
+				lf.local[i].Artwork = m
+			}
 		}
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(old))
-		if err != nil {
-			continue
+		_ = store.SaveJSON(n.path("local.json"), lf.local)
+		lf.mu.Unlock()
+		fixed++
+		if fromYT && lt.Type == "audio/mp4" {
+			rewrote = n.replaceFileCover(ctx, p, m) || rewrote
 		}
-		sq, err := media.SquareCover(old, 1000)
-		if err != nil {
-			continue
-		}
-		now, _, err := image.DecodeConfig(bytes.NewReader(sq))
-		if err != nil || now.Width >= cfg.Width-4 {
-			continue // no bars: leave it
-		}
-		if m := n.storeCover(ctx, old); m != nil {
-			done[lt.Artwork.Hash] = m
-		}
+		_ = store.SaveJSON(progress, st)
 	}
-	lf := n.folder()
-	lf.mu.Lock()
-	for i := range lf.local {
-		if a := lf.local[i].Artwork; a != nil && done[a.Hash] != nil {
-			lf.local[i].Artwork = done[a.Hash]
-			fixed++
-		}
+	if rewrote {
+		n.rehashChanged(root)
+		n.shareSources()
 	}
-	var err error
+	if pending == 0 {
+		_ = os.WriteFile(n.path(coverRefetchMark), []byte(n.now().UTC().Format(time.RFC3339)+"\n"), 0o600)
+		_ = os.Remove(progress)
+	} else {
+		_ = store.SaveJSON(progress, st)
+	}
 	if fixed > 0 {
-		err = store.SaveJSON(n.path("local.json"), lf.local)
-	}
-	lf.mu.Unlock()
-	if err == nil {
-		_ = os.WriteFile(n.path(coverRepairMark), []byte(n.now().UTC().Format(time.RFC3339)+"\n"), 0o600)
-	}
-	if fixed > 0 {
-		n.logf("ares: %d saved covers now fill the square (video bars removed)", fixed)
+		n.logf("ares: %d saved covers fetched again whole", fixed)
 	}
 	return fixed
+}
+
+// originalYTCover is a song's cover as YouTube Music shows it (the album's, 1000 px), or the
+// video's own picture when YouTube Music has none; nil when neither can be fetched now.
+func (n *Node) originalYTCover(ctx context.Context, video string) []byte {
+	if !songID.MatchString(video) {
+		return nil
+	}
+	c, cancel := context.WithTimeout(ctx, 15*time.Second)
+	songs, err := n.YTMRadio(c, video)
+	cancel()
+	if err == nil && len(songs) > 0 && songs[0].ID == video && songs[0].Thumb != "" {
+		if pic, err := n.ytPicture(ctx, bigCover(songs[0].Thumb)); err == nil {
+			return pic
+		}
+	}
+	for _, size := range []string{"maxresdefault", "hqdefault"} {
+		if pic, err := n.ytPicture(ctx, "https://i.ytimg.com/vi/"+video+"/"+size+".jpg"); err == nil && len(pic) > 2000 {
+			return pic
+		}
+	}
+	return nil
+}
+
+// replaceFileCover writes cover m into the M4A file at p, keeping its labels and lyrics. It
+// reports a change.
+func (n *Node) replaceFileCover(ctx context.Context, p string, m *record.Media) bool {
+	info, err := os.Stat(p)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 256<<20 {
+		return false // offloaded, or not here
+	}
+	f, _, err := n.blobs.Open(ctx, m.Hash)
+	if err != nil {
+		return false
+	}
+	pic, _ := io.ReadAll(io.LimitReader(f, media.MaxPictureBytes))
+	f.Close()
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return false
+	}
+	t, _ := media.ReadMP4Tags(data)
+	t.Cover = pic
+	tagged, err := media.WithMP4Tags(data, t)
+	if err != nil {
+		return false
+	}
+	tmp := filepath.Join(filepath.Dir(p), "."+filepath.Base(p)+".tags")
+	if os.WriteFile(tmp, tagged, 0o644) != nil {
+		return false
+	}
+	if os.Rename(tmp, p) != nil {
+		os.Remove(tmp)
+		return false
+	}
+	return true
 }
