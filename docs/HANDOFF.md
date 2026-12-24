@@ -160,6 +160,45 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.49: one Home and one player on every device (APV, Dec 24: three different Homes)
+
+APV's home lab (the Anchor), laptop and phone, all on 0.1.48, showed different Homes. With My
+Anchor on laptop and phone (APV's main use) every device shows the home lab's own Ares, so they
+match by construction; the differences came from This device and from these bugs, each
+reproduced in internal/node/syncrace_test.go before the fix:
+
+1. A like whose log line reached a device before the song (Sol copies the small log first) was
+   marked applied with no song to put it on, and never applied until Ares restarted. Playlists
+   dropped such songs the same way. Now both wait and are tried at every sync.
+2. Rewriting a saved file (labels written in by 0.1.44's RetagFiles, covers by 0.1.48's
+   RefetchCovers, a rename) gives it a new hash. History, plays, the player and other devices'
+   notes still named the old one: Listen again hid the song, stats said "Unknown track", the
+   player lost its song. Now each device keeps hash-aliases.json (old -> new, from its own
+   rehash and from "alias" notes in the shared logs) and every lookup by hash follows it
+   (localByHash, hashIndex, /api/draft, /api/owned; views carry the current hash).
+3. Home's Artists and Albums rows came from index artists and albums opened on that device
+   only. Now an opened one is shared ("idx_used" notes, names only; the page fetches the rest).
+4. Every device rewrote the same shared files, so Sol carried each change back and forth. Now
+   only the Anchor (or the only device) rewrites shared files (rewritesSharedFiles); the phone
+   never rewrites its private copies; a cover already in the file isn't written again.
+5. The phone's DriveSync.run copied all songs down before the logs, and one song Sol couldn't
+   give stopped the whole run. Now the logs go first and one song's failure skips that song.
+6. Other devices listed the phone as "this phone": the app sets ARES_DEVICE_NAME (Android's
+   device name, else the model) and sharedName uses it. The phone's note says "Sol Drive".
+
+backfillShared2 (marker sync-backfill-v2) tells the others once more what each device has, by
+each file's current hash: likes, playlists, history and opened index artists and albums, each
+with its own time, so a newer change made elsewhere still wins. Listens aren't sent again, so
+plays aren't counted twice; listening totals from before can still differ by device.
+
+Test: TestThreeDevicesConverge (three nodes, a Sol Drive stand-in that copies logs before songs
+and the newer file over the older): likes made apart, index rows, a song rewritten after it was
+played and paused (Listen again, stats names, player at 0:42 on all three), the laptop's newer
+pause carried to the others, the phone's name. ARES_SHOTS saves Home from each.
+
+Not covered: Home led by listening (artists and albums from plays rather than opened pages);
+artist pictures on index artists (the index has none, so initials show).
+
 ## 0.1.49: the music index, measured (Dec 24)
 
 The Music index workflow (run 51500895371) published the "music-index" pre-release: 200,000

@@ -3434,7 +3434,8 @@
       $('s-sync-note').textContent = st.reason || 'This device keeps its library to itself.';
       if (st.fix_folder) { $('s-share-lib').hidden = false; }
     } else {
-      const where = st.folder ? (st.folder.includes('Sol Drive') ? st.folder.slice(st.folder.indexOf('Sol Drive')) : st.folder.split('/').slice(-2).join('/')) : 'Sol Drive';
+      // The phone keeps a private copy that it copies to and from Sol Drive: name Sol Drive.
+      const where = phoneMode || !st.folder ? 'Sol Drive' : st.folder.includes('Sol Drive') ? st.folder.slice(st.folder.indexOf('Sol Drive')) : st.folder.split('/').slice(-2).join('/');
       $('s-sync-note').textContent = 'Likes, playlists, history and what you were playing are shared through ' + where + '.' + (st.last_sync ? ' Checked ' + ago(st.last_sync) + '.' : '');
     }
     $('s-offload').hidden = !(st.shared && state.in_sol && !onAnchor && !native && !(st.anchor && st.anchor.this_is_anchor));

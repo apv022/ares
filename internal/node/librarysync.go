@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -33,20 +34,23 @@ import (
 // hash of their audio, which is the same on every device.
 
 type syncEvent struct {
-	T        time.Time     `json:"t"`
-	Dev      string        `json:"dev"`
-	Op       string        `json:"op"` // "like", "playlist", "playlist_delete", or (historysync.go) "play", "listen", "history", "private"
-	Hash     string        `json:"hash,omitempty"`
-	Liked    bool          `json:"liked,omitempty"`
-	Playlist *syncPlaylist `json:"playlist,omitempty"`
-	Ref      *syncRef      `json:"ref,omitempty"`     // play, listen
-	Secs     int           `json:"secs,omitempty"`    // listen
-	Counted  bool          `json:"counted,omitempty"` // listen: long enough to count as a play
-	Off      bool          `json:"off,omitempty"`     // history
-	Erase    bool          `json:"erase,omitempty"`   // history
-	Until    *time.Time    `json:"until,omitempty"`   // private
-	Source   string        `json:"source,omitempty"`  // source: where a saved file came from ("youtube:<id>")
-	Artist   *YTArtist     `json:"artist,omitempty"`  // yt_follow: the artist followed (Off: unfollowed)
+	T         time.Time     `json:"t"`
+	Dev       string        `json:"dev"`
+	Op        string        `json:"op"` // "like", "playlist", "playlist_delete", or (historysync.go) "play", "listen", "history", "private"
+	Hash      string        `json:"hash,omitempty"`
+	Liked     bool          `json:"liked,omitempty"`
+	Playlist  *syncPlaylist `json:"playlist,omitempty"`
+	Ref       *syncRef      `json:"ref,omitempty"`        // play, listen
+	Secs      int           `json:"secs,omitempty"`       // listen
+	Counted   bool          `json:"counted,omitempty"`    // listen: long enough to count as a play
+	Off       bool          `json:"off,omitempty"`        // history
+	Erase     bool          `json:"erase,omitempty"`      // history
+	Until     *time.Time    `json:"until,omitempty"`      // private
+	Source    string        `json:"source,omitempty"`     // source: where a saved file came from ("youtube:<id>")
+	Artist    *YTArtist     `json:"artist,omitempty"`     // yt_follow: the artist followed (Off: unfollowed)
+	Old       string        `json:"old,omitempty"`        // alias: the hash Hash had before its file was rewritten
+	IdxArtist *IndexArtist  `json:"idx_artist,omitempty"` // idx_used: an index artist opened or played
+	IdxAlbum  *IndexAlbum   `json:"idx_album,omitempty"`  // idx_used: an index album opened or played
 }
 
 type syncPlaylist struct {
@@ -187,6 +191,15 @@ func eventKey(e syncEvent) string {
 		if e.Artist != nil {
 			return "ytf:" + e.Artist.ID
 		}
+	case "alias":
+		return "alias:" + e.Old
+	case "idx_used":
+		if e.IdxArtist != nil {
+			return "idx:artist:" + e.IdxArtist.ID
+		}
+		if e.IdxAlbum != nil {
+			return "idx:album:" + e.IdxAlbum.ID
+		}
 	}
 	return "like:" + e.Hash
 }
@@ -222,6 +235,7 @@ func (n *Node) SyncLibrary(ctx context.Context) (adopted int, err error) {
 	n.shareSources()
 	adopted, err = n.AdoptLibraryFolder(ctx)
 	n.backfillShared()
+	n.backfillShared2()
 	n.applyShared()
 	n.shareDeviceMeta(ctx)
 	s := n.libsync()
@@ -237,6 +251,7 @@ func (n *Node) applyShared() {
 		return
 	}
 	s := n.libsync()
+	n.learnAliases(dir)
 	paths, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
 	latest := map[string]syncEvent{}
 	for _, p := range paths {
@@ -262,31 +277,46 @@ func (n *Node) applyShared() {
 		return
 	}
 	sort.Slice(fresh, func(i, j int) bool { return fresh[i].T.Before(fresh[j].T) })
-	// Likes on files.
+	n.applyIndexUsed(fresh)
+	// Likes on files. A like whose song hasn't reached this device yet (Sol copies the small
+	// log before the song) waits and is tried again at the next sync.
+	byHash := n.hashIndex()
+	var waiting []syncEvent
 	lf := n.folder()
 	lf.mu.Lock()
 	changed := false
-	byHash := map[string]string{}
+	at := map[string]int{}
 	for i := range lf.local {
-		lt := &lf.local[i]
-		byHash[lt.Hash] = lt.ID
-		for _, e := range fresh {
-			if e.Op == "like" && e.Hash == lt.Hash && e.T.After(lt.LikedAt) {
-				lt.Liked, lt.LikedAt, changed = e.Liked, e.T, true
-			}
+		at[lf.local[i].ID] = i
+	}
+	for _, e := range fresh {
+		if e.Op != "like" {
+			continue
+		}
+		i, ok := at[byHash[e.Hash]]
+		if !ok {
+			waiting = append(waiting, e)
+			continue
+		}
+		if lt := &lf.local[i]; e.T.After(lt.LikedAt) {
+			lt.Liked, lt.LikedAt, changed = e.Liked, e.T, true
 		}
 	}
 	if changed {
 		_ = store.SaveJSON(n.path("local.json"), lf.local)
 	}
 	lf.mu.Unlock()
-	if waiting := n.applyListening(fresh, byHash); len(waiting) > 0 {
+	waiting = append(waiting, n.applyListening(fresh, byHash)...)
+	defer func() {
+		if len(waiting) == 0 {
+			return
+		}
 		s.mu.Lock()
 		for _, e := range waiting {
 			delete(s.applied, eventKey(e))
 		}
 		s.mu.Unlock()
-	}
+	}()
 	// Playlists, newest version wins.
 	me := n.key.ID()
 	n.mu.Lock()
@@ -302,7 +332,7 @@ func (n *Node) applyShared() {
 				idx = i
 			}
 		}
-		if idx >= 0 && !e.T.After(n.playlists[idx].Updated) {
+		if idx >= 0 && e.T.Before(n.playlists[idx].Updated) || idx >= 0 && e.T.Equal(n.playlists[idx].Updated) && e.Op == "playlist_delete" {
 			continue
 		}
 		if e.Op == "playlist_delete" {
@@ -313,12 +343,23 @@ func (n *Node) applyShared() {
 			continue
 		}
 		var tracks []PlaylistTrack
+		missing := false
 		for _, r := range e.Playlist.Tracks {
 			switch {
 			case r.Hash != "" && byHash[r.Hash] != "":
 				tracks = append(tracks, PlaylistTrack{Artist: me, Track: byHash[r.Hash]})
 			case r.Artist != "" && r.Track != "":
 				tracks = append(tracks, PlaylistTrack{Artist: r.Artist, Track: r.Track})
+			default:
+				missing = true
+			}
+		}
+		if missing {
+			// Some of its songs haven't reached this device: what is here now, the rest when
+			// they come.
+			waiting = append(waiting, e)
+			if idx >= 0 && slices.Equal(n.playlists[idx].Tracks, tracks) {
+				continue
 			}
 		}
 		if len(tracks) > 100 {
@@ -452,6 +493,7 @@ func (n *Node) rehashChanged(root string) {
 	}
 	lf.mu.Unlock()
 	var likes []string
+	var moved [][2]string // old hash, new hash
 	for _, st := range todo {
 		info, err := os.Stat(st.path)
 		if err != nil {
@@ -494,6 +536,9 @@ func (n *Node) rehashChanged(root string) {
 			if lt.Liked && hash != st.old {
 				likes = append(likes, hash)
 			}
+			if hash != st.old {
+				moved = append(moved, [2]string{st.old, hash})
+			}
 			marked = true
 		}
 		lf.mu.Unlock()
@@ -502,6 +547,11 @@ func (n *Node) rehashChanged(root string) {
 		lf.mu.Lock()
 		_ = store.SaveJSON(n.path("local.json"), lf.local)
 		lf.mu.Unlock()
+	}
+	for _, a := range moved {
+		if n.addHashAlias(a[0], a[1]) {
+			n.share(syncEvent{Op: "alias", Old: a[0], Hash: a[1]})
+		}
 	}
 	for _, h := range likes {
 		n.share(syncEvent{Op: "like", Hash: h, Liked: true, T: n.now().UTC()})

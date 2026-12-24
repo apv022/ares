@@ -21,6 +21,15 @@ func (n *Node) aboutLine(ctx context.Context) string {
 	return "Ares " + ares.Version + " on " + n.where(ctx)
 }
 
+// sharedName is how the other devices list this one: the phone's own name (the app sets
+// ARES_DEVICE_NAME; up to 0.1.48 they said "this phone"), else where it runs.
+func (n *Node) sharedName(ctx context.Context) string {
+	if name := strings.TrimSpace(os.Getenv("ARES_DEVICE_NAME")); name != "" && len(name) <= 80 {
+		return name
+	}
+	return n.where(ctx)
+}
+
 func (n *Node) where(ctx context.Context) string {
 	n.placeMu.Lock()
 	defer n.placeMu.Unlock()

@@ -77,6 +77,9 @@ func (n *Node) RetagFiles(ctx context.Context) (done int) {
 	if _, err := os.Stat(n.path(tagsMark)); err == nil {
 		return 0
 	}
+	if !n.rewritesSharedFiles(ctx) {
+		return 0 // the Anchor labels the shared files; Sol brings them here
+	}
 	root := n.LibraryDir()
 	for _, lt := range n.Locals() {
 		if ctx.Err() != nil {

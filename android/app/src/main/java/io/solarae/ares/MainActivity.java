@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.webkit.JavascriptInterface;
 
@@ -92,6 +93,8 @@ public final class MainActivity extends Activity {
             try {
                 System.loadLibrary("ares");
                 java.io.File home = PythonFiles.prepare(this);
+                // Other devices list this phone by its name, not as "this phone".
+                try { android.system.Os.setenv("ARES_DEVICE_NAME", deviceName(), true); } catch (Exception ignored) {}
                 result = startLocal(new java.io.File(getFilesDir(), "node").getAbsolutePath(), library().getAbsolutePath(),
                     getApplicationInfo().nativeLibraryDir, home == null ? "" : home.getAbsolutePath());
             } catch (LinkageError ignored) {}
@@ -362,6 +365,15 @@ public final class MainActivity extends Activity {
      *  notification that count what is left. Nothing is copied down to the phone for this,
      *  and nothing is deleted from it. 0.1.40 blocked the whole screen here, first copying
      *  every song in Sol Drive down to the phone. */
+    /** The phone's name as its owner knows it: the name set in Android, else its model. */
+    private String deviceName() {
+        String name = null;
+        try { name = android.provider.Settings.Global.getString(getContentResolver(), "device_name"); } catch (Exception ignored) {}
+        if (name == null || name.trim().isEmpty()) name = Build.MODEL;
+        name = name == null ? "" : name.trim();
+        return name.length() > 60 ? name.substring(0, 60) : name;
+    }
+
     private void sendThenAnchor() {
         DriveSync.stopPulling(); // This device's copy-down gives way to the send
         SendService.begin(getApplicationContext());

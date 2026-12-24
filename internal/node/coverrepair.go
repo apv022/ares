@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -42,6 +43,7 @@ func (n *Node) RefetchCovers(ctx context.Context) (fixed int) {
 	}
 	done := st.Done
 	root := n.LibraryDir()
+	rewrite := n.rewritesSharedFiles(ctx) // else only the library's picture changes here
 	pending, misses, rewrote := 0, 0, false
 	for _, lt := range n.Locals() {
 		if ctx.Err() != nil {
@@ -87,7 +89,7 @@ func (n *Node) RefetchCovers(ctx context.Context) (fixed int) {
 		_ = store.SaveJSON(n.path("local.json"), lf.local)
 		lf.mu.Unlock()
 		fixed++
-		if fromYT && lt.Type == "audio/mp4" {
+		if rewrite && fromYT && lt.Type == "audio/mp4" {
 			rewrote = n.replaceFileCover(ctx, p, m) || rewrote
 		}
 		_ = store.SaveJSON(progress, st)
@@ -148,6 +150,9 @@ func (n *Node) replaceFileCover(ctx context.Context, p string, m *record.Media) 
 		return false
 	}
 	t, _ := media.ReadMP4Tags(data)
+	if bytes.Equal(t.Cover, pic) {
+		return false // already this cover: another device's change came through Sol
+	}
 	t.Cover = pic
 	tagged, err := media.WithMP4Tags(data, t)
 	if err != nil {

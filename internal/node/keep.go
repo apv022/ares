@@ -524,13 +524,17 @@ func (n *Node) localByID(id string) *LocalTrack {
 }
 
 func (n *Node) localByHash(hash string) *LocalTrack {
+	// A hash the song had before its file was rewritten (labels, cover) still finds it.
+	cur := n.currentHash(hash)
 	lf := n.folder()
 	lf.mu.Lock()
 	defer lf.mu.Unlock()
-	for i := range lf.local {
-		if lf.local[i].Hash == hash {
-			lt := lf.local[i]
-			return &lt
+	for _, h := range []string{hash, cur} {
+		for i := range lf.local {
+			if lf.local[i].Hash == h {
+				lt := lf.local[i]
+				return &lt
+			}
 		}
 	}
 	return nil

@@ -71,7 +71,7 @@ type deviceMeta struct {
 func (n *Node) syncRefOf(artist, track, draft string) (syncRef, bool) {
 	if draft != "" {
 		if lt := n.localByHash(draft); lt != nil && lt.ID == track {
-			return syncRef{Hash: draft}, true
+			return syncRef{Hash: lt.Hash}, true
 		}
 		return syncRef{}, false
 	}
@@ -116,6 +116,7 @@ func (n *Node) hashIndex() map[string]string {
 		byHash[lt.Hash] = lt.ID
 	}
 	lf.mu.Unlock()
+	n.aliasesInto(byHash)
 	return byHash
 }
 
@@ -283,7 +284,7 @@ func (n *Node) shareSession(sess Session) {
 	}
 	s := n.libsync()
 	conv := func(q QueueRef) (syncRef, bool) { return n.syncRefOf(q.Artist, q.Track, q.Draft) }
-	out := sharedSession{Saved: sess.Saved, Dev: s.dev, Name: n.where(context.Background()), Queue: []syncRef{}, Played: []syncRef{},
+	out := sharedSession{Saved: sess.Saved, Dev: s.dev, Name: n.sharedName(context.Background()), Queue: []syncRef{}, Played: []syncRef{},
 		PositionMS: sess.PositionMS, Shuffle: sess.Shuffle, Repeat: sess.Repeat, Speed: sess.Speed}
 	if sess.Current != nil {
 		if r, ok := conv(*sess.Current); ok {
@@ -373,6 +374,72 @@ func (n *Node) newestSharedSession(after time.Time) (*Session, string) {
 
 // backfillShared tells the other devices, once, about the likes, playlists, history and
 // listens this device had before it shared them, so nothing from before is left behind.
+// backfillShared2 (0.1.49) tells the others again what this device has, by each song's file as
+// it is now: likes, playlists, history and opened index artists and albums. Up to 0.1.48 a
+// like that reached a device before its song was lost there, and rewritten files left older
+// notes naming hashes no device had any more (APV, Dec 24: three different Homes). Each note
+// keeps its own time, so a newer change made elsewhere still wins; listens aren't sent again,
+// so nothing is counted twice.
+func (n *Node) backfillShared2() {
+	if n.sharedDir() == "" {
+		return
+	}
+	mark := n.path("sync-backfill-v2")
+	if _, err := os.Stat(mark); err == nil {
+		return
+	}
+	for _, lt := range n.Locals() {
+		if lt.Liked {
+			at := lt.LikedAt
+			if at.IsZero() {
+				at = lt.Added
+			}
+			n.share(syncEvent{Op: "like", Hash: lt.Hash, Liked: true, T: at.UTC()})
+		}
+	}
+	n.mu.Lock()
+	pls := append([]Playlist(nil), n.playlists...)
+	n.mu.Unlock()
+	for _, p := range pls {
+		if p.Updated.IsZero() {
+			p.Updated = n.now().UTC()
+		}
+		n.sharePlaylist(p, false)
+	}
+	n.mu.Lock()
+	h := n.loadHistory()
+	n.mu.Unlock()
+	if !h.Off {
+		for _, e := range h.Entries {
+			if r, ok := n.syncRefOf(e.Artist, e.Track, e.Draft); ok {
+				n.share(syncEvent{Op: "play", Ref: &r, T: e.Played.UTC()})
+			}
+		}
+	}
+	m := n.mbIndex()
+	m.mu.Lock()
+	var used []syncEvent
+	for _, a := range m.data.Artists {
+		if !a.Used.IsZero() {
+			c := *a
+			c.Albums, c.Fetched = nil, time.Time{}
+			used = append(used, syncEvent{Op: "idx_used", IdxArtist: &c, T: c.Used})
+		}
+	}
+	for _, a := range m.data.Albums {
+		if !a.Used.IsZero() {
+			c := *a
+			c.Songs, c.Fetched = nil, time.Time{}
+			used = append(used, syncEvent{Op: "idx_used", IdxAlbum: &c, T: c.Used})
+		}
+	}
+	m.mu.Unlock()
+	for _, e := range used {
+		n.share(e)
+	}
+	_ = os.WriteFile(mark, []byte(n.now().UTC().Format(time.RFC3339)+"\n"), 0o600)
+}
+
 func (n *Node) backfillShared() {
 	if n.sharedDir() == "" {
 		return
@@ -436,7 +503,7 @@ func (n *Node) shareDeviceMeta(ctx context.Context) {
 	p := filepath.Join(dir, s.dev+".device.json")
 	var old deviceMeta
 	_ = store.LoadJSON(p, &old)
-	m := deviceMeta{Dev: s.dev, Name: n.where(ctx), Version: ares.Version, Updated: n.now().UTC()}
+	m := deviceMeta{Dev: s.dev, Name: n.sharedName(ctx), Version: ares.Version, Updated: n.now().UTC()}
 	if old.Name == m.Name && old.Version == m.Version && n.now().Sub(old.Updated) < 6*time.Hour {
 		return
 	}

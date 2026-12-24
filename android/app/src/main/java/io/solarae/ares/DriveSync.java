@@ -159,8 +159,11 @@ final class DriveSync {
                 Uri root = DocumentsContract.buildDocumentUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri));
                 Uri ares = child(r, treeUri, root, "Ares", true);
                 Uri music = child(r, treeUri, ares, "Music", true);
-                // Songs other devices saved come down first, so they are not sent back up.
-                copied = pull(r, treeUri, music, library, "", done);
+                // Likes, history and the player first: they are small, and a long copy of songs
+                // must not keep them from the other devices (APV, Dec 24: three Homes).
+                copied = shareState(c, r, treeUri, ares, library);
+                // Songs other devices saved come down next, so they are not sent back up.
+                copied += pull(r, treeUri, music, library, "", done);
                 copied += SongSender.send(library, new SafDrive(r, treeUri, music), done,
                     () -> prefs.edit().putStringSet("drive_done", new HashSet<>(done)).apply(), null);
                 copied += shareState(c, r, treeUri, ares, library);
@@ -197,6 +200,11 @@ final class DriveSync {
                 if (in == null) continue;
                 byte[] buf = new byte[65536];
                 for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            } catch (IOException | RuntimeException oneSong) {
+                // One song Sol can't give yet doesn't stop the others (or the rest of the sync).
+                tmp.delete();
+                if (stopPull) throw new IOException("stopped: the phone moved to the Anchor");
+                continue;
             }
             if (tmp.length() == size && tmp.renameTo(local)) {
                 done.add(key + "\u0000" + size);

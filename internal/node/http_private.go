@@ -155,7 +155,7 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 		writeJSON(w, t)
 	})
 	mux.HandleFunc("/api/owned/", func(w http.ResponseWriter, r *http.Request) {
-		hash := "sha256:" + strings.TrimPrefix(r.URL.Path, "/api/owned/")
+		hash := n.currentHash("sha256:" + strings.TrimPrefix(r.URL.Path, "/api/owned/"))
 		for _, it := range n.Library() {
 			if it.Available && it.LocalImport && it.Track != nil && it.Track.Media.Hash == hash {
 				r.URL.Path = "/api/draft/" + strings.TrimPrefix(hash, "sha256:")
@@ -167,7 +167,8 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 	})
 	mux.HandleFunc("/api/draft/", func(w http.ResponseWriter, r *http.Request) {
 		// My own media by hash, drafts included: private preview only.
-		hash := "sha256:" + strings.TrimPrefix(r.URL.Path, "/api/draft/")
+		// A song's hash from before its file was rewritten plays the file as it is now.
+		hash := n.currentHash("sha256:" + strings.TrimPrefix(r.URL.Path, "/api/draft/"))
 		n.mu.Lock()
 		var m *record.Media
 		for _, t := range n.creator.Tracks {

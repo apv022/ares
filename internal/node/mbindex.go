@@ -866,6 +866,7 @@ func (n *Node) IndexArtist(ctx context.Context, id string) (*IndexArtistPage, er
 		return nil, sol.Errorf("not_found", "unknown artist")
 	}
 	a.Used = n.now().UTC()
+	n.shareIndexUsed(a, nil)
 	page.Artist = *a
 	for i := len(a.Albums) - 1; i >= 0; i-- { // newest first, like a music app
 		if al := m.data.Albums[a.Albums[i]]; al != nil {
@@ -1015,6 +1016,7 @@ func (n *Node) IndexAlbum(ctx context.Context, id string) (*IndexAlbumPage, erro
 		return nil, sol.Errorf("not_found", "unknown album")
 	}
 	a.Used = n.now().UTC()
+	n.shareIndexUsed(nil, a)
 	page := &IndexAlbumPage{Album: *a, Songs: []IndexSong{}}
 	for _, sid := range a.Songs {
 		if s := m.data.Songs[sid]; s != nil {
@@ -1135,4 +1137,58 @@ func (n *Node) IndexHome() *IndexHomeView {
 	}
 	v.Albums = append(v.Albums, albums...)
 	return v
+}
+
+// shareIndexUsed tells the other devices an index artist or album was opened, so Home's
+// Artists and Albums rows are the same on every device (APV, Dec 24: three Homes). Only the
+// names go: a device fetches the rest when it opens the page. Callers hold m.mu.
+func (n *Node) shareIndexUsed(a *IndexArtist, al *IndexAlbum) {
+	e := syncEvent{Op: "idx_used"}
+	if a != nil {
+		c := *a
+		c.Albums, c.Fetched = nil, time.Time{}
+		e.IdxArtist, e.T = &c, c.Used
+	}
+	if al != nil {
+		c := *al
+		c.Songs, c.Fetched = nil, time.Time{}
+		e.IdxAlbum, e.T = &c, c.Used
+	}
+	go n.share(e)
+}
+
+// applyIndexUsed takes the other devices' opened artists and albums.
+func (n *Node) applyIndexUsed(events []syncEvent) {
+	m := n.mbIndex()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	changed := false
+	for _, e := range events {
+		if e.Op != "idx_used" {
+			continue
+		}
+		if x := e.IdxArtist; x != nil && mbIDPattern.MatchString(x.ID) && x.Name != "" && len(x.Name) <= 300 {
+			cur := m.data.Artists[x.ID]
+			if cur == nil && len(m.data.Artists) < maxIndexArtist {
+				c := *x
+				c.Albums, c.Fetched = nil, time.Time{}
+				m.data.Artists[x.ID], changed = &c, true
+			} else if cur != nil && e.T.After(cur.Used) {
+				cur.Used, changed = e.T, true
+			}
+		}
+		if x := e.IdxAlbum; x != nil && mbIDPattern.MatchString(x.ID) && x.Title != "" && len(x.Title) <= 300 {
+			cur := m.data.Albums[x.ID]
+			if cur == nil && len(m.data.Albums) < maxIndexAlbums {
+				c := *x
+				c.Songs, c.Fetched = nil, time.Time{}
+				m.data.Albums[x.ID], changed = &c, true
+			} else if cur != nil && e.T.After(cur.Used) {
+				cur.Used, changed = e.T, true
+			}
+		}
+	}
+	if changed {
+		_ = n.saveIndexLocked(m)
+	}
 }
