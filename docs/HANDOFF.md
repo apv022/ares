@@ -200,6 +200,13 @@ and the newer file over the older): likes made apart, index rows, a song rewritt
 played and paused (Listen again, stats names, player at 0:42 on all three), the laptop's newer
 pause carried to the others, the phone's name. ARES_SHOTS saves Home from each.
 
+Real Sol: e2e TestSolLibrariesJoin (two real Sol 0.3.32 daemons, fixed ports since both
+restart): each device used while the other is off, a like removed before they meet, the laptop
+killed and restarted right after they meet. Both end up with all songs, both likes, the removed
+like still removed, both plays and the newest player, about 3 s after meeting.
+ARES_TEST_OLD_BUNDLE=<unpacked 0.1.48 release> runs the apart part on 0.1.48 and updates both
+first (passes).
+
 Not covered: Home led by listening (artists and albums from plays rather than opened pages);
 artist pictures on index artists (the index has none, so initials show).
 

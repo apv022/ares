@@ -421,10 +421,15 @@ def device(sol, drive):
     move(drive)
 
 
+# Seconds lost to uiautomator reads that failed, so a timing check measures Ares, not them.
+screen_read_lost = [0.0]
+
+
 def screen_labels():
     # uiautomator dump fails now and then while the screen is still moving ("could not get
-    # idle state"); a second try a moment later reads it.
+    # idle state"), after waiting up to about ten seconds; a second try a moment later reads it.
     for attempt in range(3):
+        began = time.monotonic()
         try:
             shell("uiautomator", "dump", "/data/local/tmp/window.xml")
             break
@@ -432,6 +437,7 @@ def screen_labels():
             if attempt == 2:
                 raise
             time.sleep(2)
+            screen_read_lost[0] += time.monotonic() - began
     tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/window.xml"))
     return [((n.get("text") or n.get("content-desc") or "").strip(), n.get("bounds", "")) for n in tree.iter("node")
             if (n.get("text") or n.get("content-desc") or "").strip()]
@@ -499,11 +505,12 @@ def move(drive):
     picker("Sol")
     picker("Use this folder")
     picker("Allow")
-    tapped = time.monotonic()
+    tapped, lost = time.monotonic(), screen_read_lost[0]
     control("Sending this phone's songs to Sol Drive.*|Checking which of this phone's songs.*", False)
     control("Home|Search|Library", False)
-    waited = time.monotonic() - tapped
-    print("My Anchor's player came up %.1fs after Allow, with the songs still going up" % waited, flush=True)
+    lost = screen_read_lost[0] - lost
+    waited = time.monotonic() - tapped - lost
+    print("My Anchor's player came up %.1fs after Allow, with the songs still going up (%.0fs of failed screen reads left out)" % (waited, lost), flush=True)
     capture("move-sending")
     if waited > 30:
         raise RuntimeError("the Anchor's player took %.0fs to come up" % waited)
