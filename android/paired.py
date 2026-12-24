@@ -133,6 +133,16 @@ def shell(*args):
     return adb("shell", shlex.join(args))
 
 
+def dump_screen():
+    """uiautomator dump, with what it said on both streams (it reports "could not get idle
+    state" on stderr and still exits 0)."""
+    r = sp.run(["adb", "shell", "uiautomator dump /data/local/tmp/window.xml"], text=True, timeout=45,
+               stdout=sp.PIPE, stderr=sp.PIPE)
+    if r.stderr.strip():
+        print(r.stderr.strip(), flush=True)
+    return r.stdout + r.stderr if r.returncode == 0 else "could not get idle state"
+
+
 def capture(name):
     (out / (name + ".png")).write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
 
@@ -160,10 +170,10 @@ def reveal(label, tries=12):
 def control(label, tap=True):
     def find():
         began = time.monotonic()
-        try:
-            shell("uiautomator", "dump", "/data/local/tmp/window.xml")
-        except sp.CalledProcessError:
-            # "could not get idle state": the emulator's screen reader, not the app.
+        said = dump_screen()
+        if "could not get idle state" in said:
+            # The emulator's screen reader waited for the screen to settle (about ten
+            # seconds) and gave up: time lost to the test, not to the app.
             screen_read_lost[0] += time.monotonic() - began
             return None
         tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/window.xml"))
@@ -454,14 +464,13 @@ def screen_labels():
     # idle state"), after waiting up to about ten seconds; a second try a moment later reads it.
     for attempt in range(3):
         began = time.monotonic()
-        try:
-            shell("uiautomator", "dump", "/data/local/tmp/window.xml")
+        said = dump_screen()
+        if "could not get idle state" not in said:
             break
-        except sp.CalledProcessError:
-            if attempt == 2:
-                raise
-            time.sleep(2)
-            screen_read_lost[0] += time.monotonic() - began
+        if attempt == 2:
+            raise sp.CalledProcessError(1, "uiautomator dump")
+        time.sleep(2)
+        screen_read_lost[0] += time.monotonic() - began
     tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/window.xml"))
     return [((n.get("text") or n.get("content-desc") or "").strip(), n.get("bounds", "")) for n in tree.iter("node")
             if (n.get("text") or n.get("content-desc") or "").strip()]
