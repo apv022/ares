@@ -170,6 +170,26 @@ prefetch, the old position is cleared, a song still downloading can be switched 
   Artists from listening (then index artists opened), then Albums from listening (they play
   the saved songs; then index albums opened). Index artists show the same YTM pictures.
 - Test: TestHomeFromListening (fake YTM; ARES_SHOTS saves Home at desktop and phone size).
+- Recently added (saved songs, newest first) shows before anything is played, so a library
+  that came over through Sol Drive isn't an empty "Find something to play".
+
+## 0.1.50: switching mid-song between My Anchor and This device
+
+- The page about to switch saves its player, asks its Ares for it in portable terms
+  (ares.session_handoff: songs by file hash) and keeps that in localStorage, or with
+  AresNative.keepHandoff on the phone (the two pages have different origins there). The new
+  page gives it to its own Ares first (ares.session_take, kept only if newer) and plays on
+  if the old page was playing. The pagehide save is skipped while switching: after
+  ares.anchor_open the old page's address already reaches the other Ares.
+- A saved song is found by its file's hash even when its ID changed (the folder was read
+  again): resolveLocked and syncRefOf no longer insist on the old ID.
+- Test: e2e TestSwitchMidSong (real Sol, real browser; ARES_TEST_SOL, ARES_CHROMIUM,
+  ARES_SHOTS): This device to My Anchor and back mid-song (same song, place, Up next,
+  still playing, about 0.6 s), a like on one side shown on the other (about 4 s), the
+  Anchor off (This device keeps playing, My Anchor says it's offline) and back.
+- Not tested on a phone: the AresNative handoff is checked only by compiling.
+- e2e TestPairedSol fails on a machine without the staged yt-dlp build (not configured);
+  CI stages it.
 
 ## 0.1.49: one Home and one player on every device (APV, Dec 24: three different Homes)
 

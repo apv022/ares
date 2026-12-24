@@ -44,6 +44,10 @@ func queueRefSchema() *sol.Schema {
 	return obj([]string{"artist", "track"}, map[string]*sol.Schema{"artist": str(), "track": str(), "draft": str()})
 }
 
+func syncRefSchema() *sol.Schema {
+	return obj(nil, map[string]*sol.Schema{"hash": str(), "artist": str(), "track": str()})
+}
+
 func decode(c sol.Call, v any) error {
 	if err := c.Decode(v); err != nil {
 		return sol.Errorf("bad_request", err.Error())
@@ -732,6 +736,22 @@ var Actions = []Action{
 				return nil, err
 			}
 			return n.SaveSession(in, c.DryRun)
+		}),
+	act("ares.session_handoff", "Show the saved player session with songs named by their audio file's hash, for another of my devices to carry on from.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Handoff(), nil }),
+	act("ares.session_take", "Carry on from another of my devices' player session (from ares.session_handoff) if it is newer than this host's. It never starts playback by itself.", sol.EffectWrite,
+		obj(nil, map[string]*sol.Schema{"saved": str(), "dev": str(), "name": str(), "current": syncRefSchema(),
+			"queue": {Type: "array", Items: syncRefSchema()}, "played": {Type: "array", Items: syncRefSchema()},
+			"position_ms": integer(), "shuffle": boolean(), "repeat": str(), "speed": {Type: "number"}}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in sharedSession
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return map[string]any{"taken": false}, nil
+			}
+			return n.TakeHandoff(in)
 		}),
 	act("ares.history", "List recent plays on this host, newest first.", sol.EffectRead,
 		obj(nil, map[string]*sol.Schema{"limit": integer()}),

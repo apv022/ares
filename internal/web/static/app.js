@@ -1009,12 +1009,45 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => { lastSave = Date.now(); act('ares.session_save', sessionBody()).catch(() => {}); }, 500);
   }
+  let switching = false;
   addEventListener('pagehide', () => {
-    if (!P.current) return;
+    // Not when switching between My Anchor and This device: the player was handed over
+    // already, and this address may now be the other Ares, which can't read these songs.
+    if (!P.current || switching) return;
     try { fetch('/api/action/ares.session_save', { method: 'POST', keepalive: true, credentials: 'same-origin',
       headers: { 'X-Ares': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(sessionBody()) }); } catch (_) {}
   });
+  // Switching mid-song between My Anchor and This device: the player goes with you, the same
+  // song from the same place with the same Up next, playing if it was. The page about to
+  // switch hands its Ares's player over (in terms both Ares understand); the new page gives
+  // it to its own Ares, which keeps it only if it's newer than what that Ares already has.
+  async function handoffForSwitch() {
+    switching = true;
+    setTimeout(() => { switching = false; }, 60 * 1000); // the switch failed and this page stayed
+    try {
+      if (P.current) { clearTimeout(saveTimer); await act('ares.session_save', sessionBody()); }
+      const h = await act('ares.session_handoff');
+      const keep = JSON.stringify({ at: Date.now(), playing: !audio.paused && !!P.current, h });
+      if (window.AresNative?.keepHandoff) window.AresNative.keepHandoff(keep);
+      else localStorage.setItem('ares-handoff', keep);
+    } catch (_) {}
+  }
+  function takenHandoff() {
+    let raw = null;
+    try {
+      if (window.AresNative?.takeHandoff) raw = window.AresNative.takeHandoff();
+      else { raw = localStorage.getItem('ares-handoff'); localStorage.removeItem('ares-handoff'); }
+      const v = raw ? JSON.parse(raw) : null;
+      return v && Date.now() - v.at < 10 * 60 * 1000 ? v : null;
+    } catch (_) { return null; }
+  }
   async function restoreSession() {
+    const hand = takenHandoff();
+    let resume = false;
+    if (hand) {
+      try { resume = (await act('ares.session_take', hand.h)).taken && hand.playing; } catch (e) { window.__handErr = String(e && e.message || e); }
+      window.__hand = { playing: hand.playing, resume };
+    }
     const l = await act('ares.listening');
     P.historyEnabled = !!l.history_enabled;
     P.privateUntil = l.private_until ? Date.parse(l.private_until) : null;
@@ -1030,6 +1063,7 @@
       else if (P.queue.length) $('player').hidden = false;
       renderControls(); renderQueues();
     } finally { P.restoring = false; }
+    if (resume && P.current && audio.paused) audio.play().then(() => { P.started = true; }).catch((e) => { window.__handErr = String(e && e.message || e); });
   }
 
   // Rendering the player surfaces (bar, mini player and full player).
@@ -1809,6 +1843,11 @@
     }
     for (const a of ix.albums) if (!shownAlbums.has(fold(a.title)) && albumTiles.length < 16) albumTiles.push(albumTile(a));
     if (albumTiles.length) box.append(shelf('Albums', albumTiles));
+    // Newly saved songs, so a library that came over from another device (or was just
+    // filled) shows on Home before anything has been played.
+    const added = savedTracks.filter(it => it.available).sort((a, b) => (b.added || '').localeCompare(a.added || '')).slice(0, 12).map(entryFromLib);
+    if (added.length) box.append(shelf('Recently added', added.map(e => card(e, { from: 'Recently added' })),
+      button('Play all', 'plain', () => playCollection(added, 'Recently added'))));
     const liked = savedTracks.filter(it => it.liked && it.available).sort((a, b) => (b.liked_at || '').localeCompare(a.liked_at || '')).map(entryFromLib);
     if (liked.length) box.append(shelf('Liked tracks', liked.slice(0, 12).map(e => card(e, { from: 'Liked tracks' })),
       button('Play all', 'plain', () => playCollection(liked, 'Liked tracks'))));
@@ -3480,20 +3519,22 @@
     }
   }
   const vnewer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
-  $('s-home-device').addEventListener('click', () => {
-    if (window.AresNative?.chooseHost) { if (state.listener) (window.AresNative.useDevice || window.AresNative.chooseHost).call(window.AresNative); return; }
-    if (state.listener) { localStorage.setItem('ares-home', 'device'); location.href = '/__ares_back'; }
+  $('s-home-device').addEventListener('click', async () => {
+    if (!state.listener) return;
+    await handoffForSwitch();
+    if (window.AresNative?.chooseHost) { (window.AresNative.useDevice || window.AresNative.chooseHost).call(window.AresNative); return; }
+    localStorage.setItem('ares-home', 'device'); location.href = '/__ares_back';
   });
   $('s-home-anchor').addEventListener('click', async () => {
-    if (window.AresNative?.chooseHost) { if (!state.listener) (window.AresNative.useAnchor || window.AresNative.chooseHost).call(window.AresNative); return; }
     if (state.listener) return;
+    if (window.AresNative?.chooseHost) { await handoffForSwitch(); (window.AresNative.useAnchor || window.AresNative.chooseHost).call(window.AresNative); return; }
     // Busy while Sol connects to the Anchor, and the reason beside the button if it can't
     // (APV, Dec 23: "the button ain't buttoning", with nothing shown).
     const btn = $('s-home-anchor'), line = $('s-home-anchor-state'), note = $('s-home-note');
     if (btn.getAttribute('aria-busy') === 'true') return;
     const was = line.textContent;
     btn.setAttribute('aria-busy', 'true'); line.textContent = 'Connecting to ' + (homeInfo?.anchor?.name || 'your Anchor') + '…'; note.hidden = true;
-    try { await openAnchor(true); }
+    try { await handoffForSwitch(); await openAnchor(true); }
     catch (e) { line.textContent = was; note.hidden = false; note.textContent = e.message; toast(e.message, true); }
     finally { btn.removeAttribute('aria-busy'); }
   });

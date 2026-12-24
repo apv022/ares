@@ -1219,6 +1219,93 @@
       "effect": "write"
     },
     {
+      "name": "ares.session_handoff",
+      "description": "Show the saved player session with songs named by their audio file's hash, for another of my devices to carry on from.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
+      "name": "ares.session_take",
+      "description": "Carry on from another of my devices' player session (from ares.session_handoff) if it is newer than this host's. It never starts playback by itself.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "current": {
+            "type": "object",
+            "properties": {
+              "artist": {
+                "type": "string"
+              },
+              "hash": {
+                "type": "string"
+              },
+              "track": {
+                "type": "string"
+              }
+            }
+          },
+          "dev": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "played": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "artist": {
+                  "type": "string"
+                },
+                "hash": {
+                  "type": "string"
+                },
+                "track": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "position_ms": {
+            "type": "integer"
+          },
+          "queue": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "artist": {
+                  "type": "string"
+                },
+                "hash": {
+                  "type": "string"
+                },
+                "track": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "repeat": {
+            "type": "string"
+          },
+          "saved": {
+            "type": "string"
+          },
+          "shuffle": {
+            "type": "boolean"
+          },
+          "speed": {
+            "type": "number"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
       "name": "ares.history",
       "description": "List recent plays on this host, newest first.",
       "input": {

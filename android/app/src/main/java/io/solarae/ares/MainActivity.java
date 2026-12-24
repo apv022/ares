@@ -354,6 +354,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean pendingAnchor;
+    private static volatile String handoff;
 
     private boolean hasMusic() {
         String[] kids = library().list();
@@ -420,6 +421,9 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void chooseHost() { runOnUiThread(() -> { if (view != null) { PlaybackService.end(); view.destroy(); view = null; } choose(null); }); }
         /** Settings' two choices, straight from the page. */
         @JavascriptInterface public void useAnchor() { runOnUiThread(() -> chooseAnchor("phone".equals(prefs.getString("mode", "")))); }
+        // The player handed from the page being left to the page switched to (app.js).
+        @JavascriptInterface public void keepHandoff(String v) { handoff = v != null && v.length() < 512 * 1024 ? v : null; }
+        @JavascriptInterface public String takeHandoff() { String v = handoff; handoff = null; return v; }
         @JavascriptInterface public void useDevice() { runOnUiThread(MainActivity.this::startPhone); }
         /** Where music lives now: {"mode":"anchor"|"phone","name":...}. */
         @JavascriptInterface public String musicHome() {

@@ -70,7 +70,8 @@ type deviceMeta struct {
 // device's artist key, the song's ID here and its audio hash as "draft".
 func (n *Node) syncRefOf(artist, track, draft string) (syncRef, bool) {
 	if draft != "" {
-		if lt := n.localByHash(draft); lt != nil && lt.ID == track {
+		// The file's hash names the song; its ID can change when the folder is read again.
+		if lt := n.localByHash(draft); lt != nil {
 			return syncRef{Hash: lt.Hash}, true
 		}
 		return syncRef{}, false
@@ -283,8 +284,26 @@ func (n *Node) shareSession(sess Session) {
 		return
 	}
 	s := n.libsync()
+	out := n.portableSession(sess)
+	shape, _ := json.Marshal([]any{out.Current, out.Queue})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if string(shape) == s.sessionShape && n.now().Sub(s.sessionAt) < sessionShareEvery {
+		return
+	}
+	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	if store.SaveJSON(filepath.Join(dir, s.dev+".session.json"), out) == nil {
+		s.sessionShape, s.sessionAt = string(shape), n.now()
+	}
+}
+
+// portableSession is a player session in terms every device understands: saved songs by
+// their audio file's hash, the rest by catalog ID.
+func (n *Node) portableSession(sess Session) sharedSession {
 	conv := func(q QueueRef) (syncRef, bool) { return n.syncRefOf(q.Artist, q.Track, q.Draft) }
-	out := sharedSession{Saved: sess.Saved, Dev: s.dev, Name: n.sharedName(context.Background()), Queue: []syncRef{}, Played: []syncRef{},
+	out := sharedSession{Saved: sess.Saved, Dev: n.libsync().dev, Name: n.sharedName(context.Background()), Queue: []syncRef{}, Played: []syncRef{},
 		PositionMS: sess.PositionMS, Shuffle: sess.Shuffle, Repeat: sess.Repeat, Speed: sess.Speed}
 	if sess.Current != nil {
 		if r, ok := conv(*sess.Current); ok {
@@ -301,18 +320,7 @@ func (n *Node) shareSession(sess Session) {
 			out.Played = append(out.Played, r)
 		}
 	}
-	shape, _ := json.Marshal([]any{out.Current, out.Queue})
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if string(shape) == s.sessionShape && n.now().Sub(s.sessionAt) < sessionShareEvery {
-		return
-	}
-	if os.MkdirAll(dir, 0o700) != nil {
-		return
-	}
-	if store.SaveJSON(filepath.Join(dir, s.dev+".session.json"), out) == nil {
-		s.sessionShape, s.sessionAt = string(shape), n.now()
-	}
+	return out
 }
 
 // newestSharedSession is the newest session another device left, if it is newer than
@@ -338,6 +346,14 @@ func (n *Node) newestSharedSession(after time.Time) (*Session, string) {
 	if best == nil {
 		return nil, ""
 	}
+	sess := n.localSession(*best)
+	return &sess, firstNonEmpty(best.Name, "another device")
+}
+
+// localSession turns another device's player into this device's terms. A song that isn't
+// here is left out; when that is the current song, the next one starts from its beginning.
+func (n *Node) localSession(ss sharedSession) Session {
+	best := &ss
 	byHash := n.hashIndex()
 	conv := func(rs []syncRef) []QueueRef {
 		out := []QueueRef{}
@@ -369,7 +385,45 @@ func (n *Node) newestSharedSession(after time.Time) (*Session, string) {
 	if sess.PositionMS < 0 || sess.PositionMS > 48*3600*1000 {
 		sess.PositionMS = 0
 	}
-	return &sess, firstNonEmpty(best.Name, "another device")
+	return sess
+}
+
+// Switching mid-song between My Anchor and This device (APV, Dec 24: "i want there to be
+// this ability to switch"). The page about to switch saves its player, asks its Ares for
+// it in portable terms (Handoff) and gives it to the Ares it switches to (TakeHandoff), so
+// the same song carries on from the same place with the same Up next, without waiting for
+// Sol Drive to copy the player across. The newer player wins: one played since on the
+// other side is kept.
+func (n *Node) Handoff() sharedSession {
+	n.mu.Lock()
+	var sess Session
+	_ = store.LoadJSON(n.path("session.json"), &sess)
+	n.mu.Unlock()
+	return n.portableSession(sess)
+}
+
+func (n *Node) TakeHandoff(ss sharedSession) (map[string]any, error) {
+	if ss.Current == nil && len(ss.Queue) == 0 {
+		return map[string]any{"taken": false}, nil
+	}
+	n.mu.Lock()
+	var mine Session
+	_ = store.LoadJSON(n.path("session.json"), &mine)
+	n.mu.Unlock()
+	if mine.Current != nil && !ss.Saved.After(mine.Saved) {
+		return map[string]any{"taken": false}, nil
+	}
+	if len(ss.Queue) > maxSessionQueue {
+		ss.Queue = ss.Queue[:maxSessionQueue]
+	}
+	if len(ss.Played) > maxSessionQueue {
+		ss.Played = ss.Played[len(ss.Played)-maxSessionQueue:]
+	}
+	sess := n.localSession(ss)
+	if _, err := n.SaveSession(sess, false); err != nil {
+		return nil, err
+	}
+	return map[string]any{"taken": sess.Current != nil}, nil
 }
 
 // backfillShared tells the other devices, once, about the likes, playlists, history and
