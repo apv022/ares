@@ -244,4 +244,3 @@ func TestSquareCoverKinds(t *testing.T) {
 		t.Fatal("dark cover in a letterbox lost part of itself")
 	}
 }
-
