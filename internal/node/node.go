@@ -358,7 +358,8 @@ func (n *Node) StartLibrarySync(ctx context.Context) {
 		ctx, n.stopping = context.WithCancel(ctx)
 	}
 	n.wg.Add(1)
-	go func() { defer n.wg.Done(); n.syncLoop(ctx, 90*time.Second) }()
+	// The others' changes show within half a minute of Sol bringing them.
+	go func() { defer n.wg.Done(); n.syncLoop(ctx, 30*time.Second) }()
 }
 
 // Stop ends background work and waits for it.

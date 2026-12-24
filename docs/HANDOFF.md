@@ -162,6 +162,10 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 
 ## 0.1.49: one Home and one player on every device (APV, Dec 24: three different Homes)
 
+A computer now reads the others' changes every 30 s (was 90 s); the player is shared at most
+every 15 s; the phone copies on every resume and every 30 s while open. Add Sol Drive's own
+copy time (not measured here).
+
 APV's home lab (the Anchor), laptop and phone, all on 0.1.48, showed different Homes. With My
 Anchor on laptop and phone (APV's main use) every device shows the home lab's own Ares, so they
 match by construction; the differences came from This device and from these bugs, each
