@@ -38,6 +38,9 @@ func ConnectAnchor(api sol.API, device string) (string, func(), error) {
 //	anchor_slow    The connection took too long.
 //	anchor_unreachable anything else; detail has Sol's words.
 func AnchorProblem(err error) (state, detail string) {
+	if err == nil {
+		return "", ""
+	}
 	var se *sol.Error
 	msg := err.Error()
 	if errors.As(err, &se) {

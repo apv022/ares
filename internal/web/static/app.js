@@ -3471,7 +3471,10 @@
     const r = await act('ares.anchor_open', { back });
     localStorage.setItem('ares-home', 'anchor');
     if (asked) toast('Opening ' + (r.name || 'your Anchor') + '…');
-    location.href = r.url;
+    // Ares 0.1.48 and later answer "/": the Anchor's library on this same address. Only a
+    // page on this origin is followed, never another address.
+    const to = new URL(r.url || '/', location.href);
+    location.href = to.origin === location.origin ? to.pathname + to.search : '/';
   }
   $('s-offload').addEventListener('click', () => openOffload([], ''));
   $('s-share-lib').addEventListener('click', guard(async () => {
@@ -3610,6 +3613,9 @@
   // here with ?home=device.
   const homeParam = new URLSearchParams(location.search).get('home');
   if (homeParam === 'device') { localStorage.setItem('ares-home', 'device'); history.replaceState(null, '', location.pathname + location.hash); }
+  // The Anchor stopped answering while this computer showed it: its own library is back.
+  const anchorGone = new URLSearchParams(location.search).get('anchor') === 'unavailable';
+  if (anchorGone) history.replaceState(null, '', location.pathname + location.hash);
   const startHash = (() => {
     const tab = decodeURIComponent(location.hash.slice(1));
     if (tab.startsWith('artist/') || tab.startsWith('idx-artist/') || tab.startsWith('idx-album/') || tab.startsWith('yt-artist/') || tab.startsWith('yt-album/') || tab.startsWith('yt-disco/')) return location.hash;
@@ -3618,7 +3624,8 @@
   history.replaceState({ depth: 0 }, '', startHash);
   guard(async () => {
     await loadSettings();
-    if (!state.listener && !window.AresNative && state.in_sol && localStorage.getItem('ares-home') === 'anchor') {
+    if (anchorGone) toast('Your Anchor stopped answering, so this computer’s own library is showing. Choose My Anchor in Settings to try again.', true);
+    else if (!state.listener && !window.AresNative && state.in_sol && localStorage.getItem('ares-home') === 'anchor') {
       try { await openAnchor(false); return; } catch (e) { toast('Your Anchor isn’t available, so this computer’s own library is showing. ' + e.message, true); }
     }
     await loadLibraryData();

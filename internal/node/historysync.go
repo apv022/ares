@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -705,13 +706,65 @@ func (n *Node) OpenAnchor(ctx context.Context, back string) (map[string]any, err
 		n.anchorClose()
 		n.anchorClose = nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	origin, closeFn, err := listener.ConnectBack(ctx, n.sol, info["id"].(string), back)
+	n.anchorView = nil
+	var view http.Handler
+	var closeFn func()
+	var err error
+	for try := 0; try < 2; try++ {
+		c, cancel := context.WithTimeout(ctx, 30*time.Second)
+		view, closeFn, err = listener.Bridge(c, n.sol, info["id"].(string), n.anchorFailed)
+		cancel()
+		if state, _ := listener.AnchorProblem(err); err == nil || (state != "anchor_slow" && state != "anchor_unreachable") {
+			break
+		}
+	}
 	if err != nil {
 		n.logf("ares: My Anchor: connecting to %v: %v", info["name"], err)
-		return nil, sol.Errorf("unavailable", "Your Anchor, "+fmt.Sprint(info["name"])+", is on, but Ares isn't answering there. Install or update Ares on it.")
+		name := fmt.Sprint(info["name"])
+		switch state, detail := listener.AnchorProblem(err); state {
+		case "anchor_no_ares":
+			return nil, sol.Errorf("unavailable", "Your Anchor, "+name+", is on, but Ares isn't running there. On it, run sol update --app ares, then check sol inbox for an update waiting for your OK.")
+		case "anchor_old":
+			return nil, sol.Errorf("unavailable", "Your Anchor, "+name+", has an Ares too old to play here. On it, run sol update --app ares.")
+		case "anchor_slow":
+			return nil, sol.Errorf("unavailable", "Reaching your Anchor, "+name+", took too long, twice. The connection may be slow right now; try again.")
+		default:
+			return nil, sol.Errorf("unavailable", "Your Anchor, "+name+", is on, but Ares there didn't answer. Sol said: "+detail+".")
+		}
 	}
-	n.anchorClose = closeFn
-	return map[string]any{"url": origin, "name": info["name"]}, nil
+	n.anchorClose, n.anchorView = closeFn, view
+	// The same address: this page reloads as the Anchor's (back is no longer needed, the
+	// computer's Ares takes /__ares_back itself).
+	_ = back
+	return map[string]any{"url": "/", "name": info["name"]}, nil
+}
+
+// anchorPage is the Anchor's Ares while this computer shows it (My Anchor), or nil.
+func (n *Node) anchorPage() http.Handler {
+	n.anchorMu.Lock()
+	defer n.anchorMu.Unlock()
+	return n.anchorView
+}
+
+// LeaveAnchor goes back to This device: the page on this address is this computer's again.
+func (n *Node) LeaveAnchor() {
+	n.anchorMu.Lock()
+	defer n.anchorMu.Unlock()
+	n.anchorView = nil
+	if n.anchorClose != nil {
+		n.anchorClose()
+		n.anchorClose = nil
+	}
+}
+
+// anchorFailed answers a request the Anchor couldn't take. The page itself comes back as
+// this computer's, which says the Anchor isn't available (not a bare error, and no loop of
+// reconnecting); any other request fails plainly.
+func (n *Node) anchorFailed(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && r.URL.Path == "/" {
+		n.LeaveAnchor()
+		http.Redirect(w, r, "/?anchor=unavailable", http.StatusSeeOther)
+		return
+	}
+	http.Error(w, "Your Anchor isn't answering", http.StatusServiceUnavailable)
 }

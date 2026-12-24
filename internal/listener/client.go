@@ -47,26 +47,11 @@ func ConnectBack(ctx context.Context, api sol.API, host, back string) (string, f
 			return "", nil, fmt.Errorf("bad back address")
 		}
 	}
-	me, err := api.WhoAmI(ctx)
+	tr, err := transport(ctx, api, host)
 	if err != nil {
 		return "", nil, err
 	}
-	if host == "" || host == me.Device.ID {
-		return "", nil, fmt.Errorf("select another device")
-	}
-	tr := &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 45 * time.Second, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return api.Dial(ctx, sol.DialRequest{Person: me.Person.ID, Device: host, App: "ares", Path: Path})
-	}}
 	target := &url.URL{Scheme: "http", Host: "listener"}
-	req, _ := http.NewRequestWithContext(ctx, "GET", "http://listener/api/state", nil)
-	res, err := tr.RoundTrip(req)
-	if err != nil {
-		return "", nil, err
-	}
-	res.Body.Close()
-	if res.StatusCode != 200 || res.Header.Get("X-Ares-Listener") != "1" {
-		return "", nil, fmt.Errorf("host unavailable")
-	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return "", nil, err
@@ -109,4 +94,68 @@ func ConnectBack(ctx context.Context, api sol.API, host, back string) (string, f
 	})}
 	go srv.Serve(ln)
 	return "http://" + addr + "/login?token=" + token, func() { srv.Close(); tr.CloseIdleConnections() }, nil
+}
+
+// transport reaches the listener of Ares on host through Sol, after checking that an Ares
+// that serves listeners answers there.
+func transport(ctx context.Context, api sol.API, host string) (*http.Transport, error) {
+	me, err := api.WhoAmI(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if host == "" || host == me.Device.ID {
+		return nil, fmt.Errorf("select another device")
+	}
+	tr := &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 45 * time.Second, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return api.Dial(ctx, sol.DialRequest{Person: me.Person.ID, Device: host, App: "ares", Path: Path})
+	}}
+	req, _ := http.NewRequestWithContext(ctx, "GET", "http://listener/api/state", nil)
+	res, err := tr.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("X-Ares-Listener") != "1" {
+		return nil, fmt.Errorf("host unavailable")
+	}
+	return tr, nil
+}
+
+// Bridge is My Anchor on a computer without leaving Ares's own address (APV, Dec 24: Ares in
+// Sol "will take me to a 127.0.0.1 site"): the computer's Ares hands its page's requests to
+// this handler, which sends the ones a listener may make to the Anchor's Ares through Sol.
+// The caller has already checked the request is the person's own; the Anchor checks again.
+// failed is called when the Anchor can't be reached, with the request that found it.
+func Bridge(ctx context.Context, api sol.API, host string, failed func(http.ResponseWriter, *http.Request)) (http.Handler, func(), error) {
+	tr, err := transport(ctx, api, host)
+	if err != nil {
+		return nil, nil, err
+	}
+	target := &url.URL{Scheme: "http", Host: "listener"}
+	proxy := &httputil.ReverseProxy{Transport: tr, Rewrite: func(p *httputil.ProxyRequest) {
+		p.SetURL(target)
+		for k := range p.Out.Header {
+			// Nothing of this browser's sign-ins or of Sol's caller headers goes to the Anchor:
+			// it knows the caller from the Sol stream.
+			if strings.HasPrefix(strings.ToLower(k), "sol-") {
+				p.Out.Header.Del(k)
+			}
+		}
+		p.Out.Header.Del("Cookie")
+		p.Out.Header.Del("Authorization")
+		p.Out.Header.Del("Origin")
+		p.Out.Header.Del("Referer")
+	}, ModifyResponse: func(r *http.Response) error {
+		r.Header.Del("Set-Cookie")
+		r.Header.Set("Cache-Control", "no-store")
+		return nil
+	}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) { failed(w, r) }}
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !AllowedPath(r.URL.Path) {
+			http.Error(w, "Listener only", http.StatusForbidden)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})
+	return h, tr.CloseIdleConnections, nil
 }

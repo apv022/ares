@@ -160,6 +160,28 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.48: My Anchor on a computer stays on Ares's own address (APV, Dec 24)
+
+APV, laptop on 0.1.47: opening Ares from Sol "will take me to a 127.0.0.1 site". Since 0.1.42
+My Anchor on a computer went to listener.ConnectBack's own loopback page (127.0.0.1, random
+port), and a page set to My Anchor jumped there at every start.
+
+- Now the computer's Ares serves the Anchor's Ares on its own Sol address: OpenAnchor sets
+  n.anchorView (listener.Bridge, the same listener paths and Sol stream as before) and returns
+  url "/". PrivateHandler hands the person's own browser requests to it; agents, Sol's actions
+  (/_sol/actions/), the CLI's admin socket and listeners are never sent on. Cookies, Origin,
+  Referer and Sol-* headers don't go to the Anchor; Set-Cookie doesn't come back.
+- "This device" (/__ares_back) is answered by the computer's Ares: anchor view off, back to "/".
+- The Anchor stops answering: the page comes back as the computer's own with
+  ?anchor=unavailable (a toast, no reconnect loop); other requests get 503.
+- After an update nothing needs clearing: the view isn't kept across restarts, and the page's
+  saved choice (localStorage ares-home=anchor) opens it again on the same address.
+- An Anchor on an older Ares (tested with the 0.1.46 release) works the same.
+- Test: e2e TestDesktopMyAnchor (real Sol 0.3.32) over HTTP and, with ARES_CHROMIUM, in a real
+  browser opened from `sol open --print ares` with My Anchor chosen: the address stays on
+  ares.localhost, the Anchor's song plays, This device comes back.
+  ARES_TEST_ANCHOR_BUNDLE=<unpacked release> puts an older Ares on the Anchor.
+
 ## 0.1.48: My Anchor on the phone with Sol 0.3.31+ (APV's Pixel, Dec 23, 5:31 PM)
 
 APV's Pixel said "Your Anchor, Homelab, is on, but Ares isn't answering there" after they

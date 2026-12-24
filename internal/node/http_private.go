@@ -407,6 +407,20 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 				return
 			}
 		}
+		// My Anchor on this computer: the person's own page on this address is the Anchor's,
+		// until "This device" comes back here. An agent, the CLI and a listener are never sent on.
+		if !opt.Listener && !opt.Admin && r.URL.Path == listener.BackPath {
+			n.LeaveAnchor()
+			http.Redirect(w, r, "/?home=device", http.StatusSeeOther)
+			return
+		}
+		if view := n.anchorPage(); view != nil && !opt.Listener && !opt.Admin && !(opt.Sol && sol.CallerOf(r).IsAgent()) {
+			for k := range h {
+				delete(h, k) // the Anchor's Ares sends its own
+			}
+			view.ServeHTTP(w, r)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }

@@ -8,13 +8,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/apv022/ares/internal/browsertest"
 	"github.com/apv022/ares/internal/listener"
 	sdk "github.com/apv022/sol/sdk/go/sol"
 )
@@ -78,7 +78,13 @@ func TestDesktopMyAnchor(t *testing.T) {
 	laptop.decode("sync_status", map[string]any{}, &before)
 	t.Logf("laptop on the 0.1.41 manifest: %v", before.Anchor)
 	for _, d := range devs {
-		d.run("app", "install", bundle)
+		// ARES_TEST_ANCHOR_BUNDLE: an older released Ares on the Anchor (APV's home lab was on
+		// 0.1.46 when the laptop had 0.1.47).
+		if b := os.Getenv("ARES_TEST_ANCHOR_BUNDLE"); b != "" && d == anchor {
+			d.run("app", "install", b)
+		} else {
+			d.run("app", "install", bundle)
+		}
 		d.openAres()
 	}
 	work := filepath.Join(root, "work")
@@ -104,42 +110,32 @@ func TestDesktopMyAnchor(t *testing.T) {
 		t.Fatalf("anchor_check from the laptop: %v", check)
 	}
 	t.Logf("anchor_check from the laptop: %v", check)
-	// My Anchor: a page on the laptop that is the Anchor's Ares.
+	// My Anchor: the laptop's page, on Ares's own Sol address, becomes the Anchor's Ares
+	// (APV, Dec 24: up to 0.1.47 it jumped to a 127.0.0.1 page).
 	start := time.Now()
 	var open struct{ URL, Name string }
 	laptop.decode("anchor_open", map[string]any{"back": laptop.base + "/?home=device"}, &open)
-	if open.URL == "" || open.Name != "Anchor" {
-		t.Fatalf("anchor_open: %+v", open)
+	if open.URL != "/" || open.Name != "Anchor" {
+		t.Fatalf("anchor_open: %+v, want the same address", open)
 	}
-	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar, Timeout: 60 * time.Second}
-	res, err := client.Get(open.URL)
-	if err != nil {
-		t.Fatal(err)
+	code, page := laptop.http("GET", "/", nil, nil)
+	if code != 200 || !strings.Contains(string(page), "<") {
+		t.Fatalf("Anchor page on the laptop's address: %d %.200s", code, page)
 	}
-	page, _ := io.ReadAll(res.Body)
-	res.Body.Close()
-	if res.StatusCode != 200 || !strings.Contains(string(page), "<") {
-		t.Fatalf("Anchor page: %d %.200s", res.StatusCode, page)
+	var st2 struct {
+		Listener bool `json:"listener"`
 	}
-	t.Logf("My Anchor page open on the laptop %.1fs after the click", time.Since(start).Seconds())
-	u, _ := url.Parse(open.URL)
-	origin := u.Scheme + "://" + u.Host
+	_, body := laptop.http("GET", "/api/state", nil, nil)
+	if json.Unmarshal(body, &st2) != nil || !st2.Listener {
+		t.Fatalf("the laptop's address doesn't show the Anchor's Ares: %.300s", body)
+	}
+	t.Logf("My Anchor open on %s (the laptop's own Ares address) %.1fs after the click", laptop.base, time.Since(start).Seconds())
 	call := func(name string, args any) []byte {
 		t.Helper()
-		body, _ := json.Marshal(args)
-		req, _ := http.NewRequest("POST", origin+"/api/action/"+name, strings.NewReader(string(body)))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Ares", "1")
-		req.Header.Set("Origin", origin)
-		res, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		out, _ := io.ReadAll(res.Body)
-		if res.StatusCode != 200 {
-			t.Fatalf("%s through My Anchor: %d %.300s", name, res.StatusCode, out)
+		b, _ := json.Marshal(args)
+		code, out := laptop.http("POST", "/api/action/"+name, b, http.Header{"Content-Type": {"application/json"}})
+		if code != 200 {
+			t.Fatalf("%s through My Anchor: %d %.300s", name, code, out)
 		}
 		return out
 	}
@@ -157,35 +153,51 @@ func TestDesktopMyAnchor(t *testing.T) {
 		if it.Title == "Anchor Tune" {
 			hash = it.TrackRecord.Media.Hash
 		}
+		if it.Title == "Laptop Tune" {
+			t.Fatal("the laptop's own song shows in the Anchor's library")
+		}
 	}
 	if hash != sum(tune) {
 		t.Fatalf("the Anchor's library on the laptop: %+v", items)
 	}
-	// Play it as the page does (/api/owned/ for a saved file): the Anchor's bytes.
-	req, _ := http.NewRequest("GET", origin+"/api/owned/"+strings.TrimPrefix(hash, "sha256:"), nil)
-	req.Header.Set("X-Ares", "1")
+	// Play it as the page does (/api/owned/ for a saved file), and seek: the Anchor's bytes.
 	start = time.Now()
-	res, err = client.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	code, audio := laptop.http("GET", "/api/owned/"+strings.TrimPrefix(hash, "sha256:"), nil, nil)
+	if code != 200 || sum(audio) != sum(tune) {
+		t.Fatalf("playing from the Anchor: %d, %d bytes", code, len(audio))
 	}
-	audio, _ := io.ReadAll(res.Body)
-	res.Body.Close()
-	if res.StatusCode != 200 || sum(audio) != sum(tune) {
-		t.Fatalf("playing from the Anchor: %d, %d bytes", res.StatusCode, len(audio))
+	code, part := laptop.http("GET", "/api/owned/"+strings.TrimPrefix(hash, "sha256:"), nil, http.Header{"Range": {"bytes=100-399"}})
+	if code != 206 || string(part) != string(tune[100:400]) {
+		t.Fatalf("seeking in the Anchor's song: %d, %d bytes", code, len(part))
 	}
-	t.Logf("Anchor Tune played on the laptop from the Anchor (%.1fs for the whole file)", time.Since(start).Seconds())
-	// This device again: the bridge sends the page back to the laptop's own Ares.
-	noFollow := &http.Client{Jar: jar, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err = noFollow.Get(origin + "/__ares_back")
-	if err != nil {
-		t.Fatal(err)
+	t.Logf("Anchor Tune played and seeked on the laptop from the Anchor (%.1fs)", time.Since(start).Seconds())
+	// A path a listener may not use stays refused, on the laptop and at the Anchor.
+	if code, _ := laptop.http("GET", "/api/share.zip", nil, nil); code != 403 {
+		t.Fatalf("a host-only path through My Anchor: %d, want 403", code)
 	}
-	res.Body.Close()
-	if res.StatusCode != 303 || !strings.HasPrefix(res.Header.Get("Location"), laptop.base) {
-		t.Fatalf("back to This device: %d %s", res.StatusCode, res.Header.Get("Location"))
+	// Sol's own actions (the CLI, agents) still reach the laptop's Ares, not the Anchor's.
+	var mine []struct{ Title string }
+	laptop.decode("library", map[string]any{}, &mine)
+	found := false
+	for _, it := range mine {
+		found = found || it.Title == "Laptop Tune"
 	}
-	t.Log("laptop: My Anchor lists and plays the Anchor's songs; This device goes back to the laptop's own Ares")
+	if !found {
+		t.Fatalf("Sol's action on the laptop went to the Anchor: %+v", mine)
+	}
+	// This device again: the laptop's own Ares on the same address.
+	if code, _ := laptop.http("GET", "/__ares_back", nil, nil); code != 200 {
+		t.Fatalf("back to This device: %d", code)
+	}
+	_, body = laptop.http("GET", "/api/state", nil, nil)
+	var st3 struct {
+		Listener bool `json:"listener"`
+	}
+	if json.Unmarshal(body, &st3) != nil || st3.Listener {
+		t.Fatalf("after This device the laptop's address still shows the Anchor: %.200s", body)
+	}
+	t.Log("laptop: My Anchor lists, plays and seeks the Anchor's songs on Ares's own address; This device goes back to the laptop's own Ares")
+	anchorInBrowser(t, laptop, hash)
 	phoneReachesAnchor(t, root, solBin, laptop, anchor, &devs, sum(tune))
 }
 
@@ -266,3 +278,73 @@ func phoneReachesAnchor(t *testing.T, root, solBin string, laptop, anchor *solDe
 	}
 	t.Logf("phone as ares: Anchor Tune played from the Anchor %.1fs after connecting", time.Since(start).Seconds())
 }
+
+// anchorInBrowser opens Ares from Sol in a real browser with My Anchor chosen, as APV's laptop
+// does after updating: the page must stay on Ares's Sol address (not a 127.0.0.1 page), show the
+// Anchor's Ares, play its song, and come back to This device.
+func anchorInBrowser(t *testing.T, laptop *solDevice, hash string) {
+	exe := browsertest.Executable()
+	if exe == "" {
+		t.Log("set ARES_CHROMIUM for the browser part")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	b, err := browsertest.Launch(ctx, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	p, err := b.NewPage(ctx, 1280, 800, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := strings.TrimSpace(laptop.run("open", "--print", "ares"))
+	if err := p.Go(ctx, open); err != nil {
+		t.Fatal(err)
+	}
+	origin := laptop.base
+	if err := p.WaitFor(ctx, `location.origin === `+jsString(origin)+` && document.querySelector('#s-home-anchor')`, 20*time.Second); err != nil {
+		var at string
+		p.Eval(ctx, "location.href", &at)
+		t.Fatalf("Ares from Sol: %v (at %s)", err, at)
+	}
+	// Chosen before the update: the page's saved choice is My Anchor.
+	if err := p.Eval(ctx, `localStorage.setItem('ares-home','anchor'); location.reload()`, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	cond := `location.origin === ` + jsString(origin) + ` && fetch('/api/state').then(r => r.json()).then(s => window.__st = s) && window.__st && window.__st.listener === true`
+	if err := p.WaitFor(ctx, cond, 30*time.Second); err != nil {
+		var at string
+		p.Eval(ctx, "location.href", &at)
+		t.Fatalf("My Anchor in the browser: %v (at %s)", err, at)
+	}
+	var where struct{ Href, Host string }
+	p.Eval(ctx, `({href: location.href, host: location.hostname})`, &where)
+	if strings.HasPrefix(where.Host, "127.") || !strings.HasPrefix(where.Href, origin) {
+		t.Fatalf("the browser left Ares's address: %s", where.Href)
+	}
+	if err := p.Eval(ctx, `window.__a = new Audio('/api/owned/`+strings.TrimPrefix(hash, "sha256:")+`'); __a.play().catch(e => window.__ae = String(e))`, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.WaitFor(ctx, `window.__a && __a.currentTime > 0.3 && !__a.error`, 15*time.Second); err != nil {
+		var why string
+		p.Eval(ctx, `String(window.__ae || (window.__a && window.__a.error && window.__a.error.code))`, &why)
+		t.Fatalf("playing the Anchor's song in the browser: %v (%s)", err, why)
+	}
+	p.Eval(ctx, `__a.pause()`, nil)
+	t.Logf("browser: Ares from Sol with My Anchor chosen stays on %s and plays the Anchor's song", where.Href)
+	// This device, as the button does.
+	if err := p.Eval(ctx, `localStorage.setItem('ares-home','device'); window.__st = null; location.href = '/__ares_back'`, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	back := `location.origin === ` + jsString(origin) + ` && fetch('/api/state').then(r => r.json()).then(s => window.__st = s) && window.__st && !window.__st.listener`
+	if err := p.WaitFor(ctx, back, 30*time.Second); err != nil {
+		t.Fatalf("This device in the browser: %v", err)
+	}
+	t.Log("browser: This device shows the laptop's own Ares on the same address")
+}
+
+func jsString(s string) string { b, _ := json.Marshal(s); return string(b) }
