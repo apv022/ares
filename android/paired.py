@@ -422,7 +422,16 @@ def device(sol, drive):
 
 
 def screen_labels():
-    shell("uiautomator", "dump", "/data/local/tmp/window.xml")
+    # uiautomator dump fails now and then while the screen is still moving ("could not get
+    # idle state"); a second try a moment later reads it.
+    for attempt in range(3):
+        try:
+            shell("uiautomator", "dump", "/data/local/tmp/window.xml")
+            break
+        except sp.CalledProcessError:
+            if attempt == 2:
+                raise
+            time.sleep(2)
     tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/window.xml"))
     return [((n.get("text") or n.get("content-desc") or "").strip(), n.get("bounds", "")) for n in tree.iter("node")
             if (n.get("text") or n.get("content-desc") or "").strip()]
