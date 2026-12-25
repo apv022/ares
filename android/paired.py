@@ -332,7 +332,11 @@ def device(sol, drive):
     trace = work / "requests"
     # Every search also asks YouTube Music, once, through the host's yt-dlp; no audio yet.
     asked = lambda: [l for l in trace.read_text().splitlines() if l not in ("warm", "prepare")]  # lookups ahead download nothing
-    wait("one YouTube Music query", lambda: trace.exists() and asked() == ["search"], 30)
+    try:
+        wait("one YouTube Music query", lambda: trace.exists() and asked() == ["search"], 30)
+    except RuntimeError:
+        print("the stand-in yt-dlp was asked:", trace.read_text().splitlines() if trace.exists() else "nothing", flush=True)
+        raise
     reveal("Play Harbor by Fixture Singer")
     capture("songs")
     tapped = time.monotonic()
