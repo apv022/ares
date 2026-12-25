@@ -212,6 +212,31 @@ What changed:
 Needs APV's phone and homelab: the real start times (Copy as text), whether the lock-screen pause
 was what held songs, and whether Sol streams kept open stay healthy over a long session.
 
+### A bigger local catalog for the Anchor, measured (Dec 25; not built into the app yet)
+
+APV asked to have MusicBrainz local ("vendor it into the app or something"). The whole mirror is
+about 100 GB, so not that. The canonical data the phone's index comes from has no release years
+or kinds, so the measurement reads the core dump (mbdump.tar.bz2, CC0) on GitHub:
+`.github/workflows/music-catalog-measure.yml` (run by hand or by pushing `measure/catalog`) with
+`cmd/aresdisco`. Run 51726616314, export 20261216-002810: the dump is 7,858 MB; downloading it
+and keeping the seven tables took 13 min; reading them 94 s and 3.3 GB of memory on GitHub.
+3,651,372 albums, EPs and singles (no live, compilation or remix releases); 1,047,608 artists
+with at least one; 97 to 98% have a year.
+
+| Cut | Artists | Albums, EPs, singles | Raw | Download (gzip) |
+|---|---|---|---|---|
+| the phone index's artists | 28,771 | 614,602 | 42 MB | 23 MB |
+| 10 or more releases | 89,272 | 2,185,761 | 144 MB | 80 MB |
+| 5 or more | 203,643 | 2,924,705 | 196 MB | 109 MB |
+| phone's artists or 5 or more | 211,800 | 2,942,896 | 197 MB | 110 MB |
+| 3 or more | 352,535 | 3,428,304 | 234 MB | 132 MB |
+| every artist | 1,047,608 | 4,296,254 | 323 MB | 185 MB |
+
+Suggested cut, waiting on APV's yes: "the phone's artists or 5 or more", about 110 MB to
+download and about 200 MB on the Anchor's disk, searched from disk (not loaded into memory),
+as its own file on the music-index release, updated twice a month, not in the APK. The phone
+keeps today's 28 MB index.
+
 ## 0.1.51: songs on tap, Play next ready, alive after a pause, full-screen player, accent (APV, Dec 25)
 
 - Start time. YouTube can't be reached from the build machines, so nothing here measures a

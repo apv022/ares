@@ -8,8 +8,10 @@ for last; do :; done
 # details, so the tap downloads as usual.
 for arg; do
   if [ "$arg" = --simulate ]; then echo warm >> "$work/requests"; exit 0; fi
-  if [ "$arg" = --skip-download ]; then echo prepare >> "$work/requests"; exit 0; fi
+  if [ "$arg" = --write-info-json ]; then info=1; fi
+  if [ "$arg" = --skip-download ]; then skip=1; fi
 done
+if [ "${skip:-}" = 1 ] && [ "${info:-}" = 1 ]; then echo prepare >> "$work/requests"; exit 0; fi
 case "$last" in
   'https://music.youtube.com/search?q=Harbor#songs')
     echo search >> "$work/requests"
