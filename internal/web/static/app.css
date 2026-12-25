@@ -817,3 +817,25 @@ dialog.np.moving::backdrop { background: transparent; }
 .pp-play, .pp-pause { transition: transform .18s cubic-bezier(.22,1,.36,1); }
 .pp:active .pp-play, .pp:active .pp-pause { transform: scale(.85); }
 @media (prefers-reduced-motion: reduce) { .np-art img { transform: none; } }
+
+/* Full discography: a heading a year, the year's releases as tiles. */
+.disco-year h2 { margin: 18px 0 10px; font-size: 20px; }
+.disco-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px 16px; }
+.disco-grid .card-tile { width: auto; }
+.disco-more { display: grid; place-items: center; background: rgb(255 255 255 / .06); color: var(--tint-text); border-radius: 12px; aspect-ratio: 1; }
+@media (max-width: 760px) { .disco-grid { grid-template-columns: repeat(2, 1fr); gap: 12px; } }
+
+/* Swipe a row for its quick action. */
+.swipeable { position: relative; touch-action: pan-y; }
+.swipeable > :not(.swipe-hint) { transform: translateX(var(--sx, 0)); }
+.swipeable.swipe-back > :not(.swipe-hint) { transition: transform .22s cubic-bezier(.22,1,.36,1); }
+.swipeable.swiping { overflow: hidden; }
+.swipe-hint { position: absolute; inset: 0; z-index: 0; display: flex; align-items: center; padding: 0 18px; border-radius: 12px; font-weight: 650; font-size: 14px;
+  background: rgb(255 255 255 / .06); color: var(--label-2, #ccc); transition: background-color .15s, color .15s; pointer-events: none; }
+.swipe-hint.left { justify-content: flex-end; }
+.swipe-hint.armed { background: var(--tint); color: var(--on-tint); }
+.swipeable > :not(.swipe-hint) { position: relative; z-index: 1; }
+/* Up next on a phone: a row is a song to tap, drag by its grip or swipe; the step buttons stay for keyboards and screen readers. */
+@media (max-width: 760px) and (pointer: coarse) {
+  .qrow [data-act="Earlier"], .qrow [data-act="Later"], .qrow [data-act="Play now"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); opacity: 0; }
+}

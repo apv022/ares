@@ -115,23 +115,28 @@ func (n *Node) HomeListening() map[string]any {
 	}
 	pics := n.pictures()
 	var outA []HomeArtist
-	var missing []string
-	pics.mu.Lock()
-	for key, a := range artists {
-		ha := HomeArtist{Name: a.name, IndexID: a.index, Plays: a.plays, Last: a.last}
-		if p, ok := pics.m[key]; ok {
-			ha.YTID, ha.Thumb = p.YTID, p.Thumb
-		}
-		if ha.Thumb == "" && (pics.m[key].Tried.IsZero() || n.now().Sub(pics.m[key].Tried) > 7*24*time.Hour) {
-			missing = append(missing, a.name)
-		}
-		outA = append(outA, ha)
+	for _, a := range artists {
+		outA = append(outA, HomeArtist{Name: a.name, IndexID: a.index, Plays: a.plays, Last: a.last})
 	}
-	pics.mu.Unlock()
 	sort.Slice(outA, func(i, j int) bool { return outA[i].Last.After(outA[j].Last) })
 	if len(outA) > 12 {
 		outA = outA[:12]
 	}
+	// Pictures for the artists shown, looked up together in the background (APV, Dec 25:
+	// they "don't load as quickly"); the page asks again shortly while some are on the way.
+	var missing []string
+	pics.mu.Lock()
+	for i := range outA {
+		key := leadArtistKey(outA[i].Name)
+		p, ok := pics.m[key]
+		if ok {
+			outA[i].YTID, outA[i].Thumb = p.YTID, tileSize(p.Thumb)
+		}
+		if outA[i].Thumb == "" && (!ok || n.now().Sub(p.Tried) > 7*24*time.Hour) {
+			missing = append(missing, outA[i].Name)
+		}
+	}
+	pics.mu.Unlock()
 	outAl := make([]HomeAlbum, 0, len(albums))
 	for _, al := range albums {
 		outAl = append(outAl, *al)
@@ -146,7 +151,7 @@ func (n *Node) HomeListening() map[string]any {
 	if outA == nil {
 		outA = []HomeArtist{}
 	}
-	return map[string]any{"artists": outA, "albums": outAl}
+	return map[string]any{"artists": outA, "albums": outAl, "pictures_pending": len(missing) > 0}
 }
 
 // findArtistPictures looks artists up on YouTube Music, a few at a time, in the background;
@@ -160,28 +165,50 @@ func (n *Node) findArtistPictures(names []string) {
 	}
 	p.running = true
 	p.mu.Unlock()
-	if len(names) > 8 {
-		names = names[:8]
+	if len(names) > 12 {
+		names = names[:12]
 	}
 	go func() {
 		defer func() { p.mu.Lock(); p.running = false; p.mu.Unlock() }()
+		var wg sync.WaitGroup
+		gate := make(chan struct{}, 4) // four at a time
 		for _, name := range names {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			found, err := n.YTMSearchArtists(ctx, name)
-			cancel()
-			pic := artistPicture{Name: name, Tried: n.now().UTC()}
-			if err == nil {
-				for _, a := range found {
-					if leadArtistKey(a.Name) == leadArtistKey(name) {
-						pic.YTID, pic.Thumb = a.ID, a.Thumb
-						break
-					}
-				}
-			}
-			p.mu.Lock()
-			p.m[leadArtistKey(name)] = pic
-			_ = store.SaveJSON(n.path("artist-pictures.json"), p.m)
-			p.mu.Unlock()
+			wg.Add(1)
+			gate <- struct{}{}
+			go func(name string) {
+				defer func() { <-gate; wg.Done() }()
+				n.findArtistPicture(name)
+			}(name)
 		}
+		wg.Wait()
 	}()
+}
+
+func (n *Node) findArtistPicture(name string) {
+	p := n.pictures()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	found, err := n.YTMSearchArtists(ctx, name)
+	cancel()
+	pic := artistPicture{Name: name, Tried: n.now().UTC()}
+	if err == nil {
+		for _, a := range found {
+			if leadArtistKey(a.Name) == leadArtistKey(name) {
+				pic.YTID, pic.Thumb = a.ID, a.Thumb
+				break
+			}
+		}
+	}
+	p.mu.Lock()
+	p.m[leadArtistKey(name)] = pic
+	_ = store.SaveJSON(n.path("artist-pictures.json"), p.m)
+	p.mu.Unlock()
+}
+
+// tileSize asks YouTube Music for an artist picture the size of a Home tile: search lists
+// give a small one, blurry on a phone.
+func tileSize(raw string) string {
+	if i := strings.Index(raw, "=w"); i > 0 && strings.Contains(raw, "googleusercontent.com") {
+		return raw[:i] + "=w320-h320-l90-rj"
+	}
+	return raw
 }

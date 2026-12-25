@@ -72,12 +72,15 @@ func TestFollowAndDiscographyInBrowser(t *testing.T) {
 			check(`document.querySelector('[data-follow]').textContent==='Following'`) // the same follow, seen again
 		}
 		shot("artist-follow")
-		run(`[...document.querySelectorAll('.artist-hero button')].find(b=>b.textContent==='Discography').click()`)
-		check(`location.hash==='#yt-disco/` + fakeArtist + `' && document.querySelectorAll('#artist .trow, .view:not([hidden]) .trow').length===35`)
+		// No pill: the full discography opens from the end of the releases row, or the link above it.
+		check(`![...document.querySelectorAll('.artist-hero button')].some(b=>b.textContent==='Discography') && [...document.querySelectorAll('.shelf .t1')].some(t=>t.textContent==='See full discography') && [...document.querySelectorAll('.shelf-head button')].some(b=>b.textContent==='See full discography')`)
+		run(`[...document.querySelectorAll('.shelf .tile-main')].find(b=>b.textContent.includes('See full discography')).click()`)
+		const tiles = `[...document.querySelectorAll('.view:not([hidden]) .disco-grid .card-tile')]`
+		check(`location.hash==='#yt-disco/` + fakeArtist + `' && ` + tiles + `.length===35 && document.querySelectorAll('.view:not([hidden]) .disco-year h2').length>=20`)
 		run(`[...document.querySelectorAll('.disco-filter button')].find(b=>b.textContent.startsWith('EPs')).click()`)
-		check(`[...document.querySelectorAll('.view:not([hidden]) .trow')].length===1 && document.querySelector('.view:not([hidden])').textContent.includes('Fixture Single 3')`)
+		check(tiles + `.length===1 && document.querySelector('.view:not([hidden])').textContent.includes('Fixture Single 3')`)
 		run(`[...document.querySelectorAll('.disco-filter button')].find(b=>b.textContent==='All').click()`)
-		check(`[...document.querySelectorAll('.view:not([hidden]) .trow')][0]?.textContent.includes('Fixture Album 30') && document.documentElement.scrollWidth<=innerWidth`)
+		check(`document.querySelector('.view:not([hidden]) .disco-year h2')?.textContent==='2020' && ` + tiles + `[0]?.textContent.includes('Fixture Album 30') && document.documentElement.scrollWidth<=innerWidth`)
 		shot("discography")
 		if size.name == "phone" {
 			// A release that comes out after the follow shows on Home.

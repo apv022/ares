@@ -257,7 +257,7 @@
       { label: 'Add to queue', icon: 'i-queue', fn: () => queueAdd([e], false) },
       e.draftHash ? null : { label: 'Start radio', icon: 'i-radio', fn: () => startRadio(e) },
       { label: 'Go to artist', icon: 'i-people', fn: () => goArtist(e) },
-      e.albumId ? { label: 'Go to album', icon: 'i-library', fn: () => openIndexAlbum(e.albumId) } : null,
+      albumMenuItem(e),
     ];
     if (!e.draftHash && !it) items.push({ label: 'Save to Library', icon: 'i-plus', fn: async () => { await act('ares.save', { artist: e.artist, track: e.track }); await loadLibraryData(); toast('Saved'); rerenderLibraryIfOpen(); } });
     if (likable(e)) items.push({ label: it && it.liked ? 'Remove from Liked' : 'Add to Liked', icon: 'i-heart', fn: () => toggleLike(e) });
@@ -368,6 +368,54 @@
     rerenderLibraryIfOpen();
   }
 
+  // Swipe a row sideways for its quick action (APV, Dec 25: "slide on a song... play next"):
+  // the row follows the finger and, past a short distance, does what the label under it
+  // says when lifted. Only a finger or pen: a mouse has the menu. Up and down stay
+  // scrolling, and a swipe that starts at the screen's edge is left to Android's back
+  // gesture.
+  function swipeRow(row, actions) {
+    row.classList.add('swipeable');
+    let id = null, x0 = 0, y0 = 0, dx = 0, going = false, armed = false, hint = null, swipedAt = 0;
+    const edge = 28, far = 72;
+    const set = (x) => row.style.setProperty('--sx', x + 'px');
+    const end = () => {
+      const act = armed ? (dx > 0 ? actions.right : actions.left) : null;
+      id = null; going = false; armed = false;
+      row.classList.add('swipe-back'); set(0);
+      setTimeout(() => { row.classList.remove('swipe-back', 'swiping'); if (hint) { hint.remove(); hint = null; } }, 220);
+      if (act) { swipedAt = Date.now(); act.fn(); }
+    };
+    row.addEventListener('pointerdown', (ev) => {
+      if (ev.pointerType === 'mouse' || ev.button > 0 || !ev.isPrimary || ev.target.closest('.grip, .like, [data-act], .icon-btn')) return;
+      if (ev.clientX < edge || ev.clientX > innerWidth - edge) return;
+      id = ev.pointerId; x0 = ev.clientX; y0 = ev.clientY; dx = 0; going = false; armed = false;
+    });
+    row.addEventListener('pointermove', (ev) => {
+      if (ev.pointerId !== id) return;
+      const mx = ev.clientX - x0, my = ev.clientY - y0;
+      if (!going) {
+        if (Math.abs(my) > 10 && Math.abs(my) >= Math.abs(mx)) { id = null; return; }
+        if (Math.abs(mx) < 12 || Math.abs(mx) < 1.6 * Math.abs(my)) return;
+        if (!(mx > 0 ? actions.right : actions.left)) { id = null; return; }
+        going = true;
+        try { row.setPointerCapture(ev.pointerId); } catch (_) {}
+        hint = el('span', 'swipe-hint'); row.prepend(hint); row.classList.add('swiping');
+      }
+      const act = mx > 0 ? actions.right : actions.left;
+      dx = act ? (Math.abs(mx) > far ? Math.sign(mx) * (far + (Math.abs(mx) - far) * 0.35) : mx) : 0;
+      set(dx);
+      if (hint && act) { hint.textContent = act.label; hint.classList.toggle('left', dx < 0); }
+      const now = Math.abs(mx) >= far;
+      if (now !== armed) { armed = now; hint && hint.classList.toggle('armed', armed); if (armed && navigator.vibrate) navigator.vibrate(8); }
+    });
+    row.addEventListener('pointerup', (ev) => { if (ev.pointerId === id && going) end(); else id = null; });
+    row.addEventListener('pointercancel', (ev) => { if (ev.pointerId === id) { armed = false; end(); } });
+    // The lift that ended a swipe isn't also a tap on the row.
+    row.addEventListener('click', (ev) => { if (Date.now() - swipedAt < 400) { ev.stopPropagation(); ev.preventDefault(); } }, true);
+  }
+  function songSwipes(row, e) {
+    swipeRow(row, { right: { label: 'Play next', fn: () => queueAdd([e], true) }, left: { label: 'Add to queue', fn: () => queueAdd([e], false) } });
+  }
   // A track row: tap to play; heart and a menu for everything else.
   function trackRow(e, opts = {}) {
     const row = el('div', 'trow');
@@ -396,6 +444,7 @@
     row.append(more);
     rowSong.set(row, e);
     if (sameSong(P.current, e)) row.classList.add('playing');
+    if (!opts.noSwipe && e.available !== false) songSwipes(row, e);
     return row;
   }
   const rowSong = new WeakMap();
@@ -1577,7 +1626,7 @@
     const now = root.querySelector('.q-now'); now.replaceChildren();
     if (P.current) {
       now.append(el('h3', null, 'Now playing'));
-      const r = trackRow(P.current, { like: true, onPlay: () => togglePlay() });
+      const r = trackRow(P.current, { like: true, noSwipe: true, onPlay: () => togglePlay() });
       r.classList.add('playing'); now.append(r);
       if (P.from) now.append(el('p', 'hint', 'Playing from ' + P.from));
     }
@@ -1628,6 +1677,11 @@
         const target = neighbor && neighbor.querySelector('[data-act="Remove"]');
         (target || root.querySelector('.q-clear')).focus();
         change.textContent = t.title + ' removed from Up next.';
+      });
+      // Swipe right: play it next; left: take it out of Up next.
+      swipeRow(row, {
+        right: i > 0 ? { label: 'Play next', fn: () => { P.queue.splice(i, 1); P.queue.unshift(t); renderQueues(); saveSoon(); change.textContent = t.title + ' plays next.'; } } : null,
+        left: { label: 'Remove', fn: () => { P.queue.splice(i, 1); if (P.unshuffled) P.unshuffled = P.unshuffled.filter(x => x !== t); renderQueues(); saveSoon(); change.textContent = t.title + ' removed from Up next.'; } },
       });
       box.append(row);
     });
@@ -1884,6 +1938,7 @@
     const moreArtists = ix.artists.filter(a => !shown.has(fold(a.name)));
     const artistTiles = [...heardArtists, ...decorateTiles(moreArtists.map(artistTile), moreArtists.map(a => a.name))].slice(0, 16);
     if (artistTiles.length) box.append(shelf('Artists', artistTiles, button('Find more', 'plain', () => show('search'))));
+    if (heard.pictures_pending) pictureLater(1);
     const albumTiles = [];
     const shownAlbums = new Set();
     for (const al of heard.albums) {
@@ -2135,7 +2190,7 @@
     row.append(main);
     if (like) row.append(like);
     if (menu) { const more = iconButton('i-more', 'More for ' + title, () => openMenu(more, title, menu())); row.append(more); }
-    if (song) rowSong.set(row, song);
+    if (song) { rowSong.set(row, song); songSwipes(row, song); }
     if (song ? sameSong(P.current, song) : key && P.current && tkey(P.current.artist, P.current.track) === key) row.classList.add('playing');
     return row;
   }
@@ -2162,9 +2217,9 @@
         { label: 'Play next', icon: 'i-play', fn: () => queueAdd([e], true) },
         { label: 'Add to queue', icon: 'i-queue', fn: () => queueAdd([e], false) },
         e.ytArtist ? { label: 'Go to artist', icon: 'i-people', fn: () => openYTArtist(e.ytArtist) } : e.artistId ? { label: 'Go to artist', icon: 'i-people', fn: () => openIndexArtist(e.artistId) } : null,
-        e.ytAlbum ? { label: 'Go to album', icon: 'i-library', fn: () => openYTAlbum(e.ytAlbum) } : e.albumId ? { label: 'Go to album', icon: 'i-library', fn: () => openIndexAlbum(e.albumId) } : null,
+        albumMenuItem(e),
         videoOf(e) ? { label: 'Open in YouTube', icon: 'i-play', fn: () => openYouTube(videoOf(e)) } : null,
-        ...(e.pending ? [] : trackMenuItems(e).filter(x => x && !['Play next', 'Add to queue', 'Go to artist'].includes(x.label))),
+        ...(e.pending ? [] : trackMenuItems(e).filter(x => x && !['Play next', 'Add to queue', 'Go to artist', 'Go to album', 'Go to single'].includes(x.label))),
       ] });
     if (e.yt) row.dataset.source = 'yt';
     if (e.idx && e.pending) row.addEventListener('pointerdown', () => findVideo(e), { passive: true });
@@ -2199,7 +2254,26 @@
     const open = a.yt_id ? () => openYTArtist(a.yt_id) : a.index_id ? () => openIndexArtist(a.index_id) : () => { show('search'); runSearch(a.name); };
     const c = card({ artist: '', title: a.name, name: '' }, { round: true, art: '', sub: 'Artist', label: 'Open ' + a.name, onClick: open });
     c.querySelector('.art').replaceWith(idxArt(a.name, 'tile round', a.thumb ? ytImg(a.thumb) : ''));
+    c.dataset.artist = fold(a.name);
+    if (!a.thumb) c.dataset.noPicture = '1';
     return c;
+  }
+  // Pictures still being looked up arrive in the tiles already shown, a moment later,
+  // without drawing Home again.
+  function pictureLater(round) {
+    setTimeout(async () => {
+      if ($('home').hidden || !document.querySelector('#home [data-no-picture]')) return;
+      let heard; try { heard = await act('ares.home_listening'); } catch (_) { return; }
+      for (const a of heard.artists || []) {
+        if (!a.thumb) continue;
+        const tile = document.querySelector('#home [data-no-picture][data-artist="' + CSS.escape(fold(a.name)) + '"]');
+        if (!tile) continue;
+        tile.querySelector('.art').replaceWith(idxArt(a.name, 'tile round', ytImg(a.thumb)));
+        delete tile.dataset.noPicture;
+        if (a.yt_id) { const b = tile.querySelector('.tile-main'); const nb = b.cloneNode(true); nb.addEventListener('click', guard(() => openYTArtist(a.yt_id))); b.replaceWith(nb); }
+      }
+      if (heard.pictures_pending && round < 4) pictureLater(round + 1);
+    }, 1500 * round);
   }
   function decorateTiles(tiles, names) { tiles.forEach((t, i) => { const a = t.querySelector('.art'); if (a && !a.querySelector('img')) a.replaceWith(idxArt(names[i], a.className.replace('art ', ''))); }); return tiles; }
   // nameLike: the query is the name, give or take a typo or two ("radiohed" for Radiohead).
@@ -2349,6 +2423,30 @@
   // ---------- Index artist and album pages ----------
   // Any track's artist opens a page: the index page when the track is linked to the index, the
   // Ares catalog for published tracks, else the index artist with that name.
+  // Go to album, or Go to single when the song is its own release (APV, Dec 25), from any
+  // song's menu: its YouTube Music or index album when known, else found by name.
+  function albumOf(e) { const it = libItem(e); return (e.album || (it && it.album) || '').trim(); }
+  function albumMenuItem(e) {
+    if (!e || (!e.ytAlbum && !e.albumId && !e.title)) return null;
+    const a = albumOf(e);
+    const single = !e.ytAlbum && !e.albumId && (!a || fold(a) === fold(e.title) || / - single$/i.test(a));
+    return { label: single ? 'Go to single' : 'Go to album', icon: 'i-library', fn: () => goAlbum(e) };
+  }
+  async function goAlbum(e) {
+    if (!e) return;
+    if (e.ytAlbum) return openYTAlbum(e.ytAlbum);
+    if (e.albumId) return openIndexAlbum(e.albumId);
+    const a = albumOf(e).replace(/ - single$/i, '') || e.title;
+    const y = await act('ares.yt_search', { query: [e.name, a].filter(Boolean).join(' ') }).catch(() => null);
+    const albums = (y && y.albums) || [];
+    const byArtist = (x) => !e.name || nameLike(e.name, x.artist || '') || fold(x.artist || '').includes(fold(e.name));
+    const hit = albums.find(x => fold(x.title) === fold(a) && byArtist(x)) || albums.find(x => fold(x.title).startsWith(fold(a)) && byArtist(x));
+    if (hit) return openYTAlbum(hit.id);
+    // A song YouTube Music lists on its own: its song search gives the release it's on.
+    const song = ((y && y.songs) || []).find(x => fold(x.title) === fold(e.title) && x.album_id);
+    if (song) return openYTAlbum(song.album_id);
+    toast('No album page for ' + e.title + ' yet', true);
+  }
   async function goArtist(e) {
     if (!e) return;
     if (e.ytArtist) return openYTArtist(e.ytArtist);
@@ -2451,7 +2549,7 @@
     const acts = el('div', 'row-actions');
     if (songs.length) acts.append(button('Play', 'primary', () => playCollection(songs, a.name)), button('Shuffle', 'plain', () => playCollection(shuffleArray(songs.slice()), a.name)));
     if (!ytFollowCache.artists.length) await loadYTFollows();
-    acts.append(followButton(a), button('Discography', 'plain', () => openYTDiscography(id)));
+    acts.append(followButton(a));
     info.append(acts); hero.append(info);
     box.append(backButton(), hero);
     if (songs.length) {
@@ -2459,15 +2557,30 @@
       songs.slice(0, 10).forEach((e, i) => s.append(songRow(e, songs, i, a.name)));
       box.append(s);
     }
+    // Every release is a scroll away (APV, Dec 25): "See full discography" sits at the top
+    // of the releases and as the last tile of each row, where the artist page's short list
+    // ends.
     const groups = { Album: [], EP: [], Single: [] };
     for (const al of v.albums || []) (groups[al.type] || groups.Album).push(Object.assign({ yt: true }, al));
+    let first = true;
     for (const [k, title] of [['Album', 'Albums'], ['EP', 'EPs'], ['Single', 'Singles']]) {
-      if (groups[k].length) box.append(shelf(title, groups[k].map(al => albumTile(al, false))));
+      if (!groups[k].length) continue;
+      const link = first ? button('See full discography', 'plain', () => openYTDiscography(id)) : null;
+      first = false;
+      box.append(shelf(title, [...groups[k].map(al => albumTile(al, false)), discoTile(id)], link));
     }
     if (!songs.length && !(v.albums || []).length) box.append(el('p', 'empty-note', 'Nothing is listed for this artist yet.'));
   }
-  // Every album, EP and single, newest first. The full list loads only when this opens, and
-  // the host keeps it for a day; if it can't be read, the artist page's short list shows.
+  // The last tile of an artist's row of releases: every one of them, by year.
+  function discoTile(id) {
+    const c = card({ artist: '', title: 'See full discography', name: '' }, { title: 'See full discography', sub: 'Every release, by year', art: '',
+      label: 'See the full discography', onClick: () => openYTDiscography(id) });
+    const a = c.querySelector('.art'); const more = el('span', 'art tile disco-more'); more.append(svg('i-library', 32)); a.replaceWith(more);
+    return c;
+  }
+  // Every album, EP and single, by year, newest first. The full list loads only when this
+  // opens, and the host keeps it for a day; if it can't be read, the artist page's short list
+  // shows.
   async function openYTDiscography(id, fromHistory, kind = 'all') {
     const hash = '#yt-disco/' + id, box = ytPageStart(hash, fromHistory);
     let v;
@@ -2493,11 +2606,21 @@
       }
       box.append(chips);
       if (v.error) box.append(el('p', 'hint', v.error));
-      const list = el('section', 'result-sec');
       const shown = (v.albums || []).filter(al => kind === 'all' || al.type === kind);
-      for (const al of shown) list.append(resultRow({ art: idxArt(al.title, 'sm', ytImg(al.thumb)), title: al.title, sub: [al.type, al.year].filter(Boolean).join(' · '), onTap: () => openYTAlbum(al.id) }));
-      if (!shown.length) list.append(el('p', 'empty-note', 'Nothing is listed for this artist yet.'));
-      box.append(list);
+      const total = el('p', 'hint'); total.textContent = shown.length + (shown.length === 1 ? ' release' : ' releases'); box.append(total);
+      // One heading a year, newest first; the year's albums before its EPs and singles.
+      const byYear = new Map();
+      for (const al of shown) { const y = /^\d{4}$/.test(al.year || '') ? al.year : ''; if (!byYear.has(y)) byYear.set(y, []); byYear.get(y).push(al); }
+      const order = { Album: 0, EP: 1, Single: 2 };
+      const years = [...byYear.keys()].sort((a, b) => (b || '0').localeCompare(a || '0'));
+      for (const y of years) {
+        const sec = el('section', 'result-sec disco-year');
+        sec.append(el('h2', null, y || 'Year not listed'));
+        const grid = el('div', 'disco-grid');
+        for (const al of byYear.get(y).sort((a, b) => (order[a.type] ?? 0) - (order[b.type] ?? 0))) grid.append(albumTile(Object.assign({ yt: true }, al, { year: '' }), false));
+        sec.append(grid); box.append(sec);
+      }
+      if (!shown.length) box.append(el('p', 'empty-note', 'Nothing is listed for this artist yet.'));
     };
     draw();
   }

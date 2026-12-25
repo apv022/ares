@@ -191,6 +191,22 @@ prefetch, the old position is cleared, a song still downloading can be switched 
   A colour this browser kept before is sent once when Ares has none. Test:
   TestAccentOnEveryDevice. Other per-browser settings on the phone have the same problem
   (search history, the saved home choice); not changed yet.
+- Discography: ytmReleases followed only the grid's old "continuations" token, so it stopped
+  after the first page of about 100; it now also follows the newer token in the grid's last
+  item (continuationItemRenderer, answered by appendContinuationItemsAction), up to 30
+  pages. Cached lists moved to discography-v2 so lists cut at 100 are read again. The artist
+  page has no Discography button: "See full discography" sits at the top of its releases and
+  as the last tile of each row; the page groups releases by year (albums, then EPs, then
+  singles). Tests: TestDiscographyPastOneHundred (230), TestFollowAndDiscographyInBrowser.
+- Menus: Go to album, or Go to single when the song is its own release (goAlbum: its YouTube
+  Music or index album, else found by artist and album name).
+- Swipe (swipeRow): a song row swiped right plays next, left goes to the end of Up next; in
+  Up next, right plays next and left removes. Finger or pen only; a vertical move or a
+  start within 28 px of the screen's edge (Android's back gesture) is ignored. On a phone,
+  Up next shows grip, cover, title and remove; the step buttons stay for keyboards and
+  screen readers. Test: TestSwipeToPlayNext.
+- Home artist pictures: looked up only for the artists shown, four at a time, at tile size;
+  the page asks again a few times and puts pictures into the tiles already shown.
 
 ## 0.1.50: Home led by what you play, with artist pictures (APV, Dec 24: "relavant")
 

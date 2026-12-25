@@ -1133,7 +1133,7 @@ func (n *Node) IndexHome() *IndexHomeView {
 	pics.mu.Lock()
 	for i := range artists {
 		p, ok := pics.m[leadArtistKey(artists[i].Name)]
-		artists[i].Thumb = p.Thumb
+		artists[i].Thumb = tileSize(p.Thumb)
 		if !ok || p.Thumb == "" && n.now().Sub(p.Tried) > 7*24*time.Hour {
 			missing = append(missing, artists[i].Name)
 		}

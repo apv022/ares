@@ -7,10 +7,10 @@
 3. [x] Phone: stays alive after a long pause; page reopens if Android closes its renderer (0.1.51).
 4. [x] Phone player fills the screen (under the bars), smoother open and cover motion (0.1.51).
 5. [x] Accent colour kept by Ares and the same on every device (0.1.51).
-6. [ ] Full discography: no 100 cap, by year, "See full discography" at the end of the albums row.
-7. [ ] Three-dot menu: Go to album, or Go to single.
-8. [ ] Swipe a song row to play it next (lists and Up next); easier Up next.
-9. [ ] Artist pictures on Home quicker.
+6. [x] Full discography: no 100 cap, by year, "See full discography" at the end of the albums row.
+7. [x] Three-dot menu: Go to album, or Go to single.
+8. [x] Swipe a song row to play it next (lists and Up next); easier Up next.
+9. [x] Artist pictures on Home quicker.
 10. [ ] Measure real start times on APV's Anchor (Settings > How fast songs start) and decide
     whether a warm yt-dlp process or fetching the opening seconds ahead is still needed.
 11. Peers over Nostr (below).

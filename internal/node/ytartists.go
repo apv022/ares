@@ -38,7 +38,7 @@ func (n *Node) YTMDiscography(ctx context.Context, id string) (*Discography, err
 	if !strings.HasPrefix(id, "UC") || len(id) > 64 || strings.ContainsAny(id, "/\\.") {
 		return nil, sol.Errorf("bad_request", "not a YouTube Music artist")
 	}
-	cache := n.path(filepath.Join("discography", id+".json"))
+	cache := n.path(filepath.Join("discography-v2", id+".json")) // v2: past the first 100
 	var kept Discography
 	if b, err := os.ReadFile(cache); err == nil && json.Unmarshal(b, &kept) == nil && kept.Artist.ID == id {
 		if n.now().Sub(kept.Checked) < discographyFresh && !kept.Partial {
@@ -100,14 +100,19 @@ func (n *Node) ytmReleases(ctx context.Context, b ytBrowse, artist YTArtist) ([]
 		return nil, err
 	}
 	var out []YTAlbum
+	// A grid comes in pages of about 100 (APV, Dec 25: Marty Robbins has more, with
+	// specials and repackages). The next page's token is either in the grid's own
+	// continuations or, in newer answers, in a last item of its own; both are followed,
+	// up to 3,000 releases.
 	grid := nav(m, "contents", "singleColumnBrowseResultsRenderer", "tabs", 0, "tabRenderer", "content", "sectionListRenderer", "contents", 0, "gridRenderer")
-	for page := 0; grid != nil && page < 6; page++ {
-		for _, it := range navList(grid, "items") {
+	items := navList(grid, "items")
+	token := releasesToken(grid, items)
+	for page := 0; page < 30; page++ {
+		for _, it := range items {
 			if a, ok := ytReleaseItem(nav(it, "musicTwoRowItemRenderer"), b.Kind, artist.Name, artist.ID); ok {
 				out = append(out, a)
 			}
 		}
-		token := navStr(grid, "continuations", 0, "nextContinuationData", "continuation")
 		if token == "" {
 			break
 		}
@@ -115,12 +120,32 @@ func (n *Node) ytmReleases(ctx context.Context, b ytBrowse, artist YTArtist) ([]
 		if err != nil {
 			break
 		}
-		grid = nav(next, "continuationContents", "gridContinuation")
+		if g := nav(next, "continuationContents", "gridContinuation"); g != nil {
+			items = navList(g, "items")
+			token = releasesToken(g, items)
+		} else {
+			items = navList(next, "onResponseReceivedActions", 0, "appendContinuationItemsAction", "continuationItems")
+			token = releasesToken(nil, items)
+		}
 	}
 	if len(out) == 0 {
 		return nil, sol.Errorf("source_failed", "empty release list")
 	}
 	return out, nil
+}
+
+// releasesToken is the token of a release grid's next page, wherever the answer put it.
+func releasesToken(grid any, items []any) string {
+	if t := navStr(grid, "continuations", 0, "nextContinuationData", "continuation"); t != "" {
+		return t
+	}
+	if len(items) > 0 {
+		last := items[len(items)-1]
+		if t := navStr(last, "continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token"); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 // ---------- Following ----------
