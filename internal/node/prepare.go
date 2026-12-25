@@ -118,13 +118,23 @@ func (n *Node) PrepareSongs(ctx context.Context, ids []string, wait time.Duratio
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	ready := []string{}
+	expired := false
 	for i, e := range waiting {
 		select {
-		case <-e.done:
-		case <-timer.C:
-			return ready
-		case <-ctx.Done():
-			return ready
+		case <-e.done: // done already: never lose it to the timer
+		default:
+			if expired {
+				continue
+			}
+			select {
+			case <-e.done:
+			case <-timer.C:
+				expired = true
+				continue
+			case <-ctx.Done():
+				expired = true
+				continue
+			}
 		}
 		if e.err == nil && e.info != "" {
 			ready = append(ready, waitIDs[i])

@@ -523,10 +523,16 @@
       const ids = found.map(e => e.yt).filter(id => id && !prepAsked.has(id) && !prepared.has(id));
       if (!ids.length) return;
       ids.forEach(id => prepAsked.add(id));
-      act('ares.song_prepare', { ids, wait_ms: 15000 }).then((r) => {
+      // Asked without waiting, then checked a few seconds later: a request held open would
+      // take one of the few connections the page has to the host, and a search could
+      // queue behind it.
+      const ask = (left) => act('ares.song_prepare', { ids, wait_ms: 0 }).then((r) => {
         for (const id of (r && r.ready) || []) prepared.add(id);
-        for (const id of ids) prepAsked.delete(id);
+        const waiting = ids.filter(id => !prepared.has(id));
+        if (waiting.length && left > 0) setTimeout(() => ask(left - 1), 1500);
+        else ids.forEach(id => prepAsked.delete(id));
       }).catch(() => ids.forEach(id => prepAsked.delete(id)));
+      ask(10);
     });
   }
   let prepTimer = null;
