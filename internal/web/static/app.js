@@ -50,9 +50,26 @@
     $('custom-accent').value = hex;
     for (const b of $('accents').children) b.setAttribute('aria-pressed', String(active ? b.textContent === active && active !== 'Reset' : b.textContent !== 'Reset' && accents[b.textContent] === hex));
   }
+  // The accent is kept by Ares itself and shared with your other devices (appearance.go);
+  // this browser's copy only paints it before Ares answers.
+  let accentSave = null;
   function storeAccent(hex, active) {
     try { if (active === 'Reset') localStorage.removeItem('ares-accent'); else localStorage.setItem('ares-accent', hex); } catch (_) {}
     tint(hex, active);
+    clearTimeout(accentSave);
+    accentSave = setTimeout(() => act('ares.accent_set', { accent: active === 'Reset' ? '' : hex }).catch(() => {}), 400);
+  }
+  function applyAppearance(a) {
+    if (!a) return;
+    // Never chosen on Ares yet: the colour this browser kept before becomes everyone's.
+    if (!a.accent && (!a.t || a.t.startsWith('0001'))) {
+      let mine = null; try { mine = localStorage.getItem('ares-accent'); } catch (_) {}
+      if (mine && !applyAppearance.sent) { applyAppearance.sent = true; act('ares.accent_set', { accent: mine }).catch(() => {}); }
+      return;
+    }
+    const hex = a.accent || accents.Iris;
+    try { if (a.accent) localStorage.setItem('ares-accent', a.accent); else localStorage.removeItem('ares-accent'); } catch (_) {}
+    tint(hex, a.accent ? '' : 'Reset');
   }
   for (const [name, hex] of Object.entries(accents)) {
     const b = el('button', 'plain accent-choice', name); b.type = 'button';
@@ -438,6 +455,12 @@
     }).catch(() => null);
     return e.finding;
   }
+  // The first few index songs on a page get their upload looked up before they're tapped
+  // (one YouTube Music request each, kept by the host for an hour), so a tap goes straight
+  // to the download. A row being pressed is looked up at once.
+  function prefind(entries) {
+    entries.filter(e => e && e.idx && !e.yt && e.pending).slice(0, 3).forEach((e, i) => setTimeout(() => findVideo(e), 300 * i));
+  }
   function resolveEntry(e, ahead) {
     if (!e || !e.pending) return Promise.resolve(e);
     if (e.resolving) return e.resolving;
@@ -466,13 +489,33 @@
     e.resolving.catch(() => { e.resolving = null; });
     return e.resolving;
   }
+  // Whatever plays next is made ready ahead, whoever put it there: Up next changed by Play
+  // next, Add to queue or a drag gets it too, not only autoplay (APV, Dec 25). Not while the
+  // song playing is itself still being found: its own download comes first, and it asks for
+  // the next one once it has played.
+  let prefetchTimer = null;
+  function prefetchSoon() { clearTimeout(prefetchTimer); prefetchTimer = setTimeout(prefetchNext, 400); }
   function prefetchNext() {
     const n = P.queue[0];
     if (!n || !n.pending || n.resolving) return;
+    if (!P.current || P.current.pending) return;
     resolveEntry(n, true).then((r) => { const i = P.queue.indexOf(n); if (i >= 0) { P.queue[i] = r; if (P.unshuffled) { const j = P.unshuffled.indexOf(n); if (j >= 0) P.unshuffled[j] = r; } renderQueues(); } }).catch(() => {});
+  }
+  // How long a song takes to start, from the tap to the first sound (starttime.go): kept on
+  // the host and shown in Settings, since only a real connection to YouTube can measure it.
+  let startClock = null;
+  const sinceTap = () => startClock ? Math.round(performance.now() - startClock.t0) : 0;
+  function startReported() {
+    const m = startClock; startClock = null;
+    if (!m || P.restoring) return;
+    act('ares.start_time', { title: m.title, video: m.video || '', find_ms: m.find || 0, ready_ms: m.ready || 0, sound_ms: Math.round(performance.now() - m.t0),
+      saved: !!m.saved, through: state && state.listener ? 'anchor' : '' }).catch(() => {});
   }
   function load(e, autoplay, position = 0) {
     const serial = ++loadSerial;
+    // A song found, then loaded again as its saved copy, keeps the clock of its tap.
+    const again = startClock && startClock.title === (e && e.title) && startClock.pending;
+    if (autoplay && e && !again) startClock = { t0: performance.now(), title: e.title, video: e.yt || '', saved: !e.pending, pending: !!e.pending };
     if (e && e.pending) {
       flushListen(P.current);
       P.current = e; P.started = false;
@@ -513,10 +556,12 @@
       // its upload (findVideo), then streams the same way.
       return findVideo(e).then(() => {
         if (serial !== loadSerial) return;
+        if (startClock && e.idx) { startClock.find = sinceTap(); startClock.video = e.yt || ''; }
         const saved = resolveEntry(e);
         const stream = e.yt && !e.noStream ? act('ares.song_stream', { id: e.yt }).catch(() => null) : Promise.resolve(null);
         return stream.then((s) => {
           if (serial !== loadSerial) return;
+          if (startClock && s && s.url) startClock.ready = sinceTap();
           if (s && s.url) return playStream(e, s.url, autoplay, saved, fail);
           return saved.then((r) => { if (serial === loadSerial) return load(r, autoplay, position); });
         });
@@ -951,7 +996,8 @@
     audio.playbackRate = P.speed;
     tick();
   });
-  audio.addEventListener('playing', () => { if (P.current) console.info('Ares: playing ' + P.current.title); failStreak = 0; lastFailure = ''; if (P.current) delete P.current.failed; P.started = true; markPlaying(); });
+  audio.addEventListener('playing', () => { if (startClock && P.current && startClock.title === P.current.title) startReported(); else startClock = null;
+    if (P.current) console.info('Ares: playing ' + P.current.title); failStreak = 0; lastFailure = ''; if (P.current) delete P.current.failed; P.started = true; markPlaying(); });
   audio.addEventListener('play', () => { renderPlaying(); positionState(); listenAt = performance.now(); });
   audio.addEventListener('pause', () => { renderPlaying(); saveSoon(); countListen(); listenAt = 0; });
   audio.addEventListener('ratechange', positionState);
@@ -1107,6 +1153,8 @@
     const url = songArt(e);
     for (const [id, cls] of [['p-cover', 'sm'], ['np-art', 'xl']]) {
       const holder = $(id);
+      const shown = holder.querySelector('img');
+      if (url && shown && shown.getAttribute('src') === url) continue; // the same cover: no new fade
       const box = artBox(url, cls);
       const img = box.querySelector('img'); if (img) img.loading = 'eager';
       holder.replaceChildren(...[...box.childNodes]);
@@ -1521,6 +1569,7 @@
   }
   function renderQueues() {
     nativeUpdate();
+    if (!P.restoring) prefetchSoon();
     renderControls();
     for (const root of document.querySelectorAll('.queue-panel')) renderQueue(root);
   }
@@ -2118,6 +2167,7 @@
         ...(e.pending ? [] : trackMenuItems(e).filter(x => x && !['Play next', 'Add to queue', 'Go to artist'].includes(x.label))),
       ] });
     if (e.yt) row.dataset.source = 'yt';
+    if (e.idx && e.pending) row.addEventListener('pointerdown', () => findVideo(e), { passive: true });
     return row;
   }
   function artistTile(a) {
@@ -2329,6 +2379,7 @@
     const years = a.begin ? a.begin + (a.end ? '–' + a.end : '') : '';
     info.append(el('span', 'eyebrow', 'Artist'), el('h1', null, a.name), el('p', 't2', [a.type, a.country, years, a.disambiguation].filter(Boolean).join(' · ')));
     const songs = (v.songs || []).map(idxEntry);
+    prefind(songs);
     const acts = el('div', 'row-actions');
     if (songs.length) acts.append(button('Play', 'primary', () => playCollection(songs, a.name)), button('Shuffle', 'plain', () => playCollection(shuffleArray(songs.slice()), a.name)));
     info.append(acts); hero.append(info);
@@ -2563,6 +2614,7 @@
     const back = button('Back', 'plain back', () => { if (navDepth() > 0) history.back(); else show(tabBefore); }); back.prepend(svg('i-down', 18));
     const al = v.album;
     const songs = (v.songs || []).map(idxEntry);
+    prefind(songs);
     const hero = el('header', 'artist-hero album');
     const savedArt = songs.find(e => !e.pending && e.artwork);
     hero.append(savedArt ? artBox(artURL(savedArt.artist, savedArt.artwork), 'hero') : idxArt(al.title, 'hero', coverURL(al.id)));
@@ -3178,7 +3230,7 @@
 
   // Studio.
   async function loadStudio() {
-    state = await api('/api/state');
+    state = await api('/api/state'); applyAppearance(state.appearance);
     const c = state.creator;
     if ($('studio-imports').open) refreshGetMusic();
     $('p-name').value = c.name || ''; $('p-bio').value = c.bio || '';
@@ -3560,8 +3612,25 @@
     toast('Your library is now shared through Sol Drive');
     loadSettings();
   }));
+  $('s-starts').addEventListener('toggle', async () => {
+    if (!$('s-starts').open) return;
+    const list = $('s-start-list');
+    const secs = (ms) => (ms / 1000).toFixed(1) + ' s';
+    let rows = [];
+    try { rows = await act('ares.start_times'); } catch (_) {}
+    list.replaceChildren(...(rows.length ? rows.map(r => {
+      const parts = [r.saved ? 'saved' : 'from its download'];
+      if (r.find_ms) parts.push('found ' + secs(r.find_ms));
+      if (r.ready_ms) parts.push('ready ' + secs(r.ready_ms));
+      if (r.ytdlp_ms) parts.push('yt-dlp ' + secs(r.ytdlp_ms) + (r.warm ? '' : ', first of the day'));
+      if (r.through) parts.push('through My Anchor');
+      const li = el('li');
+      li.append(el('strong', null, secs(r.sound_ms)), document.createTextNode(' ' + r.title), el('span', 'hint', parts.join(' · ')));
+      return li;
+    }) : [el('li', 'hint', 'Play a song, then look here.')]));
+  });
   async function loadSettings() {
-    state = await api('/api/state');
+    state = await api('/api/state'); applyAppearance(state.appearance);
     const c = state.config;
     // Which Ares this page talks to: this phone's own, or the computer's it is connected to.
     const about = state.about || {};

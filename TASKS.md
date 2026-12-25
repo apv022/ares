@@ -1,10 +1,19 @@
 # Ares tasks
 
-## Next, in order (Dec 23, 2026)
+## Next, in order (Dec 25, 2026; APV's voice note, see `docs/HANDOFF.md` 0.1.51)
 
-1. Release 0.1.40: one library on every device, playback, phone player spacing (see `docs/HANDOFF.md`).
-2. Static search index searched on the device (see `docs/HANDOFF.md`, "Search").
-3. Peers over Nostr (below).
+1. [x] Songs start faster: yt-dlp cache, uploads looked up ahead, start times in Settings (0.1.51).
+2. [x] Play next / Add to queue songs made ready ahead like autoplay's (0.1.51).
+3. [x] Phone: stays alive after a long pause; page reopens if Android closes its renderer (0.1.51).
+4. [x] Phone player fills the screen (under the bars), smoother open and cover motion (0.1.51).
+5. [x] Accent colour kept by Ares and the same on every device (0.1.51).
+6. [ ] Full discography: no 100 cap, by year, "See full discography" at the end of the albums row.
+7. [ ] Three-dot menu: Go to album, or Go to single.
+8. [ ] Swipe a song row to play it next (lists and Up next); easier Up next.
+9. [ ] Artist pictures on Home quicker.
+10. [ ] Measure real start times on APV's Anchor (Settings > How fast songs start) and decide
+    whether a warm yt-dlp process or fetching the opening seconds ahead is still needed.
+11. Peers over Nostr (below).
 
 ## Peers over Nostr (APV, Dec 23, 2026; planned, not started)
 

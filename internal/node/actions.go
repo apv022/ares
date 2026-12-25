@@ -753,6 +753,36 @@ var Actions = []Action{
 			}
 			return n.TakeHandoff(in)
 		}),
+	act("ares.accent_set", "Set the accent colour of Ares on every device (#rrggbb, or empty for the default).", sol.EffectWrite,
+		obj([]string{"accent"}, map[string]*sol.Schema{"accent": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Accent string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return appearance{Accent: in.Accent}, nil
+			}
+			return n.SetAccent(in.Accent)
+		}),
+	act("ares.start_time", "Keep how long a tapped song took to start, as the player measured it (milliseconds from the tap).", sol.EffectWrite,
+		obj([]string{"title", "sound_ms"}, map[string]*sol.Schema{"title": str(), "video": str(), "find_ms": integer(), "ready_ms": integer(),
+			"sound_ms": integer(), "saved": boolean(), "through": str()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				StartTime
+				Video string `json:"video"`
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if c.DryRun {
+				return in.StartTime, nil
+			}
+			return n.AddStartTime(in.StartTime, in.Video), nil
+		}),
+	act("ares.start_times", "List how long the last tapped songs took to start, newest first.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.StartTimes(), nil }),
 	act("ares.history", "List recent plays on this host, newest first.", sol.EffectRead,
 		obj(nil, map[string]*sol.Schema{"limit": integer()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {

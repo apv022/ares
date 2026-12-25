@@ -160,6 +160,38 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.51: songs on tap, Play next ready, alive after a pause, full-screen player, accent (APV, Dec 25)
+
+- Start time. YouTube can't be reached from the build machines, so nothing here measures a
+  real start; the cause found in the code: yt-dlp ran with --no-cache-dir, so every song
+  fetched YouTube's player script again and solved its JavaScript challenges in QuickJS
+  (seconds). Songs now use a private cache (yt-dlp-cache in Ares's folder). A search (or an
+  index song's lookup) warms it in the background at most every 6 hours (starttime.go
+  warmYTDLP). Index songs' uploads are looked up for the first three on an artist or album
+  page, and as soon as a row is pressed; the host keeps them an hour (foundVideo).
+- Each tapped song's wait is measured: the page reports find, ready and first sound
+  (ares.start_time), the host adds yt-dlp's time to the first audio bytes; Settings > How fast
+  songs start lists the last 20, and each is logged. Use these numbers on APV's Anchor
+  before deciding on a long-running yt-dlp process or fetching opening seconds ahead.
+- Up next: prefetchNext ran only after a song loaded, so Play next / Add to queue songs added
+  while a song played weren't fetched ahead. Now any change to Up next prefetches its first
+  song (not while the playing song is itself still being found).
+- Phone, long pause: PlaybackService left the foreground the moment playback paused, so
+  Android could close Ares (the player and the Anchor connection live in its process). It
+  now stays in the foreground for 45 minutes paused (PAUSED_FOREGROUND_MS), with no wake
+  lock. If Android closes the WebView's renderer anyway, onRenderProcessGone opens the page
+  again (it used to take the whole app down). Not tried on a real phone.
+- Phone player: the app draws under the status and navigation bars; MainActivity tells the
+  page their heights as --safe-top / --safe-bottom (CSS uses them over env(safe-area-*)).
+  Test: TestPlayerFillsPhoneScreen (Pixel 9a size; ARES_SHOTS saves it). The player slides
+  up from the bottom, covers settle in, buttons give under a finger.
+- Accent: kept in the browser's storage, which on the phone belongs to a 127.0.0.1 address
+  whose port changes every start, so it was lost at each start. Now ares.accent_set keeps it
+  in appearance.json and shares an "accent" event (newest wins); /api/state carries it.
+  A colour this browser kept before is sent once when Ares has none. Test:
+  TestAccentOnEveryDevice. Other per-browser settings on the phone have the same problem
+  (search history, the saved home choice); not changed yet.
+
 ## 0.1.50: Home led by what you play, with artist pictures (APV, Dec 24: "relavant")
 
 - ares.home_listening (homelisten.go): the artists and albums of the songs in the shared

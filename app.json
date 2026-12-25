@@ -1306,6 +1306,65 @@
       "effect": "write"
     },
     {
+      "name": "ares.accent_set",
+      "description": "Set the accent colour of Ares on every device (#rrggbb, or empty for the default).",
+      "input": {
+        "type": "object",
+        "required": [
+          "accent"
+        ],
+        "properties": {
+          "accent": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.start_time",
+      "description": "Keep how long a tapped song took to start, as the player measured it (milliseconds from the tap).",
+      "input": {
+        "type": "object",
+        "required": [
+          "title",
+          "sound_ms"
+        ],
+        "properties": {
+          "find_ms": {
+            "type": "integer"
+          },
+          "ready_ms": {
+            "type": "integer"
+          },
+          "saved": {
+            "type": "boolean"
+          },
+          "sound_ms": {
+            "type": "integer"
+          },
+          "through": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "video": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
+      "name": "ares.start_times",
+      "description": "List how long the last tapped songs took to start, newest first.",
+      "input": {
+        "type": "object"
+      },
+      "effect": "read"
+    },
+    {
       "name": "ares.history",
       "description": "List recent plays on this host, newest first.",
       "input": {

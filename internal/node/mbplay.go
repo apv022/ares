@@ -396,6 +396,12 @@ func (n *Node) FindIndexVideo(ctx context.Context, id string) (map[string]string
 		n.linkLocalRecording(l, id)
 		return map[string]string{"artist": n.ArtistID(), "track": l}, nil
 	}
+	// Found a moment ago (the page looks songs up ahead, before they're tapped): offer the
+	// same upload again rather than asking YouTube Music twice.
+	if y, ok := n.foundVideo(id); ok {
+		n.ytmSongs([]YTSong{y})
+		return map[string]string{"video": y.ID, "title": y.Title, "artist": y.Artist, "album": y.Album, "thumb": y.Thumb}, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	list, err := n.YTMSearchSongs(ctx, s.Artist+" "+s.Title)
@@ -422,8 +428,10 @@ func (n *Node) FindIndexVideo(ctx context.Context, id string) (map[string]string
 			}
 		}
 	}
-	for _, y := range songs {
+	for i, y := range songs {
 		if y.ID == vid {
+			n.keepFoundVideo(id, list[i])
+			n.warmYTDLP(y.ID)
 			return map[string]string{"video": y.ID, "title": y.Title, "artist": y.Artist, "album": y.Album, "thumb": y.Thumb}, nil
 		}
 	}

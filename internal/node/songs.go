@@ -106,7 +106,9 @@ func (n *Node) songToolTrace(ctx context.Context, dir string, trace *dlTrace, ar
 	}
 	defer closeProxy()
 	base := []string{
-		"--ignore-config", "--no-plugin-dirs", "--no-cache-dir",
+		// A private cache: YouTube's player script and its solved challenges, kept between
+		// songs instead of fetched and solved again for each (starttime.go).
+		"--ignore-config", "--no-plugin-dirs", "--cache-dir", n.ytCacheDir(),
 		// Phones drop connections now and then: retry a few times before giving up.
 		"--fixup", "never", "--proxy", proxy, "--retries", "3", "--extractor-retries", "2", "--fragment-retries", "3",
 		"--retry-sleep", "1", "--socket-timeout", "15",

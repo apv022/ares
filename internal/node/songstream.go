@@ -131,7 +131,8 @@ func (n *Node) runSongJob(j *songJob) {
 		n.songs.streams[j.id] = j
 		n.songs.jm.Unlock()
 		stop := make(chan struct{})
-		go j.watch(dir, stop)
+		began, warm := n.now(), n.ytCacheWarm()
+		go j.watch(dir, stop, func() { n.noteYTDLPStart(j.id, n.now().Sub(began), warm) })
 		return func() { close(stop) }
 	})
 	if err != nil && j.ctx.Err() != nil {
@@ -158,8 +159,8 @@ var streamTypes = map[string]string{".m4a": "audio/mp4", ".mp4": "audio/mp4", ".
 
 // watch waits for the audio file yt-dlp writes, then opens it. The file is kept open, so
 // it stays readable when yt-dlp renames it at the end and Ares moves it into the library.
-func (j *songJob) watch(dir string, stop <-chan struct{}) {
-	t := time.NewTicker(100 * time.Millisecond)
+func (j *songJob) watch(dir string, stop <-chan struct{}, found func()) {
+	t := time.NewTicker(50 * time.Millisecond)
 	defer t.Stop()
 	for {
 		select {
@@ -185,6 +186,9 @@ func (j *songJob) watch(dir string, stop <-chan struct{}) {
 		j.file, j.mime = f, streamTypes[filepath.Ext(strings.TrimSuffix(media, ".part"))]
 		j.mu.Unlock()
 		j.readyOne.Do(func() { close(j.ready) })
+		if found != nil {
+			found()
+		}
 		return
 	}
 }

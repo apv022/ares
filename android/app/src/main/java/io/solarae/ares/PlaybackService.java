@@ -152,14 +152,28 @@ public final class PlaybackService extends Service {
             .build());
         if (s.playing) wake.acquire(4 * 60 * 60 * 1000L); else if (wake.isHeld()) wake.release();
         Notification n = build();
+        idle.removeCallbacks(letGo);
         if (s.playing && !foreground) goForeground();
         else if (!s.playing && foreground) {
-            // Paused: the notification stays (so play works from the lock screen) but can be swiped away.
-            if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_DETACH); else stopForeground(false);
-            foreground = false;
+            // Paused: Ares stays a foreground service for a while, so Android doesn't close it
+            // while it waits (APV, Dec 25: paused ten minutes, then the app was gone). The
+            // music player and the Anchor connection live in this app's process; once it is
+            // closed, play from the lock screen has nothing to resume. After a long pause the
+            // notification stays but can be swiped away, and Android may close Ares.
+            idle.postDelayed(letGo, PAUSED_FOREGROUND_MS);
         }
         getSystemService(NotificationManager.class).notify(NOTE, n);
     }
+
+    /** How long a paused Ares stays in the foreground: longer than a usual break. */
+    static final long PAUSED_FOREGROUND_MS = 45 * 60 * 1000L;
+    private final android.os.Handler idle = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable letGo = () -> {
+        if (state.playing || !foreground) return;
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_DETACH); else stopForeground(false);
+        foreground = false;
+        getSystemService(NotificationManager.class).notify(NOTE, build());
+    };
 
     private PendingIntent command(String cmd, int code) {
         Intent i = new Intent(this, PlaybackService.class).setAction(ACTION).putExtra("cmd", cmd);
@@ -177,7 +191,7 @@ public final class PlaybackService extends Service {
             .setDeleteIntent(command("pause", 5))
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setShowWhen(false)
-            .setOngoing(state.playing)
+            .setOngoing(state.playing || foreground)
             .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous, "Previous", command("prev", 1)).build())
             .addAction(state.playing
                 ? new Notification.Action.Builder(android.R.drawable.ic_media_pause, "Pause", command("pause", 2)).build()
@@ -189,6 +203,7 @@ public final class PlaybackService extends Service {
     }
 
     @Override public void onDestroy() {
+        idle.removeCallbacks(letGo);
         instance = null;
         if (wake.isHeld()) wake.release();
         session.setActive(false);

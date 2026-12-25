@@ -51,6 +51,7 @@ type syncEvent struct {
 	Old       string        `json:"old,omitempty"`        // alias: the hash Hash had before its file was rewritten
 	IdxArtist *IndexArtist  `json:"idx_artist,omitempty"` // idx_used: an index artist opened or played
 	IdxAlbum  *IndexAlbum   `json:"idx_album,omitempty"`  // idx_used: an index album opened or played
+	Accent    string        `json:"accent,omitempty"`     // accent: the colour chosen ("" for the default)
 }
 
 type syncPlaylist struct {
@@ -183,7 +184,7 @@ func eventKey(e syncEvent) string {
 		}
 	case "listen": // every listen is its own
 		return "listen:" + e.Dev + ":" + e.T.Format(time.RFC3339Nano)
-	case "history", "private":
+	case "history", "private", "accent":
 		return e.Op
 	case "source":
 		return "source:" + e.Hash
@@ -278,6 +279,7 @@ func (n *Node) applyShared() {
 	}
 	sort.Slice(fresh, func(i, j int) bool { return fresh[i].T.Before(fresh[j].T) })
 	n.applyIndexUsed(fresh)
+	n.applyAppearance(fresh)
 	// Likes on files. A like whose song hasn't reached this device yet (Sol copies the small
 	// log before the song) waits and is tried again at the next sync.
 	byHash := n.hashIndex()

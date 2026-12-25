@@ -32,6 +32,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        edgeToEdge();
         prefs = getSharedPreferences("sol", MODE_PRIVATE);
         dropOtherFolder();
         // Two places music can live: the Anchor (an always-on device of the person's Sol) or
@@ -179,7 +180,7 @@ public final class MainActivity extends Activity {
         if (sendBar == null) return;
         if (finished && !failed) {
             sendBar.setText(total > 0 ? "All " + total + " songs from this phone are in Sol Drive." : "This phone's songs are in Sol Drive.");
-            sendBar.postDelayed(() -> sendBar.setVisibility(android.view.View.GONE), 6000);
+            sendBar.postDelayed(() -> { sendBar.setVisibility(android.view.View.GONE); pushInsets(); }, 6000);
         } else if (failed) {
             sendBar.setText("Sol Drive couldn't be reached. Ares sends the rest the next time you open it.");
         } else if (total == 0) {
@@ -187,7 +188,42 @@ public final class MainActivity extends Activity {
         } else {
             sendBar.setText("Sending this phone's songs to Sol Drive: " + (total - sent) + " of " + total + " left");
         }
+        boolean shown = sendBar.getVisibility() == android.view.View.VISIBLE;
         sendBar.setVisibility(android.view.View.VISIBLE);
+        if (!shown) pushInsets();
+    }
+
+    /** Ares draws under the status and navigation bars, as music players do (APV, Dec 25: the
+     *  player "doesn't go all the way to the top and the bottom of my screen"). The page
+     *  learns how tall the bars are through --safe-top and --safe-bottom and keeps its
+     *  buttons clear of them. */
+    @SuppressWarnings("deprecation")
+    private void edgeToEdge() {
+        android.view.Window w = getWindow();
+        w.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        w.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) { w.setNavigationBarContrastEnforced(false); w.setStatusBarContrastEnforced(false); }
+        if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
+        else w.getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        if (Build.VERSION.SDK_INT >= 28) w.getAttributes().layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+    }
+
+    private int insetTop, insetBottom;
+    private boolean pageMounted;
+
+    /** Tells the page the bars' heights; the bar about sending songs, when shown, takes the top. */
+    private void pushInsets() {
+        if (sendBar != null) {
+            int pad = (int)(8 * getResources().getDisplayMetrics().density);
+            sendBar.setPadding(pad * 2, pad + (pageMounted ? insetTop : 0), pad * 2, pad);
+        }
+        if (view == null) return;
+        float d = getResources().getDisplayMetrics().density;
+        boolean bar = sendBar != null && sendBar.getVisibility() == android.view.View.VISIBLE;
+        String js = "(function(s){s.setProperty('--safe-top','" + Math.round((bar ? 0 : insetTop) / d) + "px');"
+            + "s.setProperty('--safe-bottom','" + Math.round(insetBottom / d) + "px');})(document.documentElement.style)";
+        view.evaluateJavascript(js, null);
     }
 
     private void syncDrive() {
@@ -381,8 +417,11 @@ public final class MainActivity extends Activity {
         start("anchor");
     }
 
+    private String shownUrl;
+
     private void showAres(String url) {
         final Uri origin = Uri.parse(url);
+        shownUrl = url;
         view = new WebView(this);
         view.getSettings().setJavaScriptEnabled(true);
         view.getSettings().setDomStorageEnabled(true);
@@ -393,6 +432,21 @@ public final class MainActivity extends Activity {
         view.getSettings().setAllowContentAccess(false);
         view.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         view.setWebViewClient(new WebViewClient() {
+            // Android closes the page's renderer to free memory while Ares waits in the
+            // background, paused. Without this the whole app closes with it (APV, Dec 25:
+            // paused ten minutes, then the app was gone); now the page opens again, with the
+            // player where it was, and the lock screen's Play reaches it.
+            @Override public boolean onRenderProcessGone(WebView web, android.webkit.RenderProcessGoneDetail detail) {
+                android.util.Log.w("Ares", "the page's renderer was closed; opening the page again");
+                runOnUiThread(() -> {
+                    if (web != view || shownUrl == null) return;
+                    view = null;
+                    try { web.destroy(); } catch (RuntimeException ignored) {}
+                    showAres(shownUrl);
+                });
+                return true;
+            }
+            @Override public void onPageFinished(WebView web, String url) { if (web == view) pushInsets(); }
             @Override public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) {
                 Uri target = request.getUrl();
                 if (request.isForMainFrame() && request.hasGesture() &&
@@ -502,9 +556,16 @@ public final class MainActivity extends Activity {
     private void mount(android.view.View child) {
         FrameLayout content = new FrameLayout(this);
         content.setBackgroundColor(0xff09090b);
+        final boolean page = child instanceof WebView;
+        pageMounted = page;
         content.setOnApplyWindowInsetsListener((container, insets) -> {
-            container.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                                 insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            // The page draws under the bars and keeps clear of them itself (pushInsets); the
+            // screens before it (connecting, choosing) stay inside them.
+            insetTop = insets.getSystemWindowInsetTop();
+            insetBottom = insets.getSystemWindowInsetBottom();
+            container.setPadding(insets.getSystemWindowInsetLeft(), page ? 0 : insetTop,
+                                 insets.getSystemWindowInsetRight(), page ? 0 : insetBottom);
+            if (page) pushInsets();
             return insets.consumeSystemWindowInsets();
         });
         LinearLayout column = new LinearLayout(this);
