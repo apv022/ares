@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ type dlTrace struct {
 	partial []byte
 	lines   []string
 	errs    []string
+	began   time.Time // each kept line says how long after the start it came
 }
 
 const maxTraceLines = 80
@@ -78,7 +80,11 @@ func (t *dlTrace) add(line string) {
 	if !keep || len(t.lines) >= maxTraceLines {
 		return
 	}
-	t.lines = append(t.lines, cleanTraceLine(line))
+	line = cleanTraceLine(line)
+	if !t.began.IsZero() {
+		line = "+" + strconv.FormatFloat(time.Since(t.began).Seconds(), 'f', 1, 64) + "s " + line
+	}
+	t.lines = append(t.lines, line)
 }
 
 // errorLines is the run's warnings and errors, for the short reason shown in the player.
@@ -104,8 +110,12 @@ type downloadReport struct {
 func (n *Node) newDownloadReport(id string) *downloadReport {
 	r := &downloadReport{n: n, id: id, started: n.now()}
 	runtime := "none (yt-dlp is limited to clients that need no JavaScript)"
-	if n.jsRuntime != "" {
+	switch name := n.JSRuntimeName(); name {
+	case "quickjs":
 		runtime = "QuickJS, bundled"
+	case "none":
+	default:
+		runtime = name + ", on this computer"
 	}
 	r.text = append(r.text, n.aboutLine(context.Background()), "Song: youtube "+id, "When: "+r.started.UTC().Format("2006-01-02 15:04 UTC"), "JavaScript runtime: "+runtime)
 	n.songs.rm.Lock()
@@ -135,7 +145,7 @@ func (r *downloadReport) try(i int, extra []string) *dlTrace {
 	r.mu.Lock()
 	r.text = append(r.text, "", "Try "+string(rune('0'+i))+": "+clients)
 	r.mu.Unlock()
-	return &dlTrace{}
+	return &dlTrace{began: time.Now()}
 }
 
 func (r *downloadReport) result(t *dlTrace, err error) {

@@ -116,11 +116,7 @@ func (n *Node) songToolTrace(ctx context.Context, dir string, trace *dlTrace, ar
 	// YouTube's audio links sit behind JavaScript challenges. With QuickJS bundled (the
 	// phone), yt-dlp solves them and can use its usual player clients; without a runtime it
 	// is limited to one client whose links YouTube now often refuses.
-	if n.jsRuntime != "" {
-		base = append(base, "--no-js-runtimes", "--js-runtimes", "quickjs:"+n.jsRuntime)
-	} else {
-		base = append(base, "--no-js-runtimes")
-	}
+	base = append(base, n.jsRuntimeArgs()...) // a faster runtime than QuickJS when the host has one (fastjs.go)
 	if trace != nil {
 		base = append(base, "--verbose")
 	} else {
@@ -228,6 +224,9 @@ func (n *Node) saveSong(ctx context.Context, id string) (map[string]string, erro
 func (n *Node) saveSongAs(ctx context.Context, id string, ahead bool) (map[string]string, error) {
 	if !songID.MatchString(id) {
 		return nil, sol.Errorf("bad_request", "Not a Songs result.")
+	}
+	if !ahead {
+		n.tapPriority(id)
 	}
 	j := n.songJobFor(id, ahead)
 	select {
@@ -435,9 +434,22 @@ func (n *Node) ytDownload(ctx context.Context, dir, id string, upload bool, watc
 			stop = watch(dir)
 		}
 		trace := report.try(i+1, extra)
+		began := time.Now()
 		data, err = n.songToolTrace(ctx, dir, trace, args...)
 		stop()
 		report.result(trace, err)
+		// Each try's steps, timed, for Settings > How fast songs start.
+		n.songs.om.Lock()
+		title := n.songs.offered[id].title
+		n.songs.om.Unlock()
+		note := LookupNote{At: n.now().UTC(), Video: id, Title: title, Kind: "tap", MS: time.Since(began).Milliseconds(), Steps: trace.lines}
+		if i == 0 && info != "" {
+			note.Kind = "tap, from the lookup ahead"
+		}
+		if err != nil {
+			note.Error = err.Error()
+		}
+		n.noteLookup(note)
 		if err == nil || ctx.Err() != nil || !refusedLink(err) {
 			return data, err
 		}

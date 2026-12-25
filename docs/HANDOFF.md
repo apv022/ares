@@ -160,6 +160,50 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.53: a tap goes first on a one-core Anchor (APV, Dec 24, 10 PM: still about 9 s)
+
+APV on 0.1.52, every device updated: about 9 s a song (Eleanor Rigby, never played), on all
+devices. Their homelab VM has one core (they're adding more); Ethernet straight to the router.
+
+YouTube can't be reached from the machines that test Ares (the agent proxy refuses youtube.com
+and googlevideo.com), so real yt-dlp can't be timed there. `TestTapToSoundThroughMyAnchor` now
+has `ARES_TAP_ONECORE=1`: the stand-in's lookup is processor work pinned to one core (taskset),
+so two lookups at once take twice as long. `ARES_TAP_ROW=2` taps the second result.
+
+What 0.1.52 got wrong on one core, and the fix:
+- A tap waited 1.5 s for its own song's lookup under way, then stopped it and started over.
+  On a slow core that threw away most of a lookup. Now a tap joins it (up to 25 s) and
+  downloads from its details (`waitPrepared`, `infoReady`).
+- Lookups ahead of other songs kept running beside the tap. Now a tap stops them and drops the
+  queue (`tapPriority`), and lookups ahead start only while no tapped song is being looked up,
+  at most cores minus one at a time.
+- A song looked up whose opening seconds hadn't been fetched (or couldn't be) still went to
+  the page as "ready"; the page asked for the stream before the download had a file, got
+  "no longer downloading", and waited for the whole saved copy. Now "ready" means the opening
+  seconds are there, and the stream waits for the file instead of refusing.
+- If the Anchor has Deno, Node or Bun, yt-dlp uses it for YouTube's challenge instead of the
+  bundled QuickJS (`fastjs.go`, checked with yt-dlp at start, logged). QuickJS takes seconds
+  of a core per song.
+- Settings > How fast songs start > Copy as text adds the host's cores, the JavaScript runtime
+  and the last six yt-dlp lookups with every step timed from yt-dlp's start (`ares.lookups`).
+  That shows where a real Anchor's seconds go.
+
+One core, stand-in lookup of 3 s of processor work, link 150 ms each way:
+
+| Tap | 0.1.52 | 0.1.53 |
+|---|---|---|
+| first result, 2 s after the results (its lookup half done) | 6.3 s | 1.7 s |
+| first result before any lookup started | 4.8 s | 3.2 s |
+| second result, 2 s after (first result's lookup running) | 3.3 s | 3.4 s |
+| either, 9 s after (looked up) | 0.4 s | 0.4 s |
+
+Song switching test (search tap mid-song): 2.0 s before, 0.4 s now.
+
+A song tapped before its lookup is done still waits for the rest of it. If APV's copied
+steps show the lookup itself is several seconds on one core, the next steps are a resolver
+that stays running (no interpreter start per song) and, if Node isn't on the homelab, asking
+APV whether to install it there.
+
 ## 0.1.52: songs on tap for real, and artist pages that always fill in (APV, Dec 24 evening)
 
 APV's numbers on 0.1.51 (phone and homelab both on 0.1.51, through My Anchor): 8 to 9 s from a

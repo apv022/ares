@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -41,22 +42,24 @@ const (
 	prepareWindow = 10 * time.Minute
 	prepareQueue  = 3
 	headBytes     = 192 << 10 // about twelve seconds of YouTube's 128 kbps audio
-	// prepareTapWait: how long a tap waits for its song's lookup that is under way.
-	prepareTapWait = 1500 * time.Millisecond
+	// prepareTapWait: how long a tap waits for its song's lookup under way to finish.
+	prepareTapWait = 25 * time.Second
 )
 
 // prepareAllowLocal lets tests serve the stand-in's audio from this machine.
 var prepareAllowLocal bool
 
 type prepEntry struct {
-	done chan struct{}
-	stop context.CancelFunc // set while yt-dlp looks it up
-	err  error
-	at   time.Time
-	dir  string // yt-dlp's output: the info file and the thumbnail, as a download would name them
-	info string // the info file
-	head []byte // the song's opening bytes, from the address in the info file
-	mime string
+	done      chan struct{}
+	infoReady chan struct{}      // closed once yt-dlp's lookup is done (or failed)
+	stop      context.CancelFunc // set while yt-dlp looks it up
+	infoOnce  sync.Once
+	err       error
+	at        time.Time
+	dir       string // yt-dlp's output: the info file and the thumbnail, as a download would name them
+	info      string // the info file
+	head      []byte // the song's opening bytes, from the address in the info file
+	mime      string
 }
 
 type prepState struct {
@@ -65,7 +68,46 @@ type prepState struct {
 	queue   []string
 	running bool
 	starts  []time.Time
+	lookups []LookupNote // the last few lookups, step by step, for Settings
 }
+
+// LookupNote is one yt-dlp lookup of a song, ahead or after a tap, with its steps timed:
+// what a person copies from Settings so a slow start can be read off a real Anchor.
+type LookupNote struct {
+	At     time.Time `json:"at"`
+	Video  string    `json:"video"`
+	Title  string    `json:"title"`
+	Kind   string    `json:"kind"`    // "ahead" or "tap"
+	MS     int64     `json:"ms"`      // yt-dlp start to its end (ahead) or to the first audio bytes (tap)
+	HeadMS int64     `json:"head_ms"` // fetching the opening seconds (ahead)
+	Error  string    `json:"error,omitempty"`
+	Steps  []string  `json:"steps,omitempty"`
+}
+
+func (n *Node) noteLookup(l LookupNote) {
+	p := &n.prep
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.lookups = append(p.lookups, l)
+	if len(p.lookups) > 6 {
+		p.lookups = p.lookups[len(p.lookups)-6:]
+	}
+}
+
+// Lookups lists the last lookups, newest first, with how many cores the host has (a lookup
+// solves YouTube's JavaScript challenge, which takes a core to itself for seconds).
+func (n *Node) Lookups() map[string]any {
+	p := &n.prep
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]LookupNote, 0, len(p.lookups))
+	for i := len(p.lookups) - 1; i >= 0; i-- {
+		out = append(out, p.lookups[i])
+	}
+	return map[string]any{"lookups": out, "cores": runtime.NumCPU(), "js": n.JSRuntimeName()}
+}
+
+func (e *prepEntry) infoDone() { e.infoOnce.Do(func() { close(e.infoReady) }) }
 
 func (n *Node) prepDir() string { return n.path("prepared") }
 
@@ -95,7 +137,7 @@ func (n *Node) PrepareSongs(ctx context.Context, ids []string, wait time.Duratio
 		if !n.offeredNow(id) || n.savedSource("youtube:"+id) || n.downloading(id) {
 			continue
 		}
-		e := &prepEntry{done: make(chan struct{})}
+		e := &prepEntry{done: make(chan struct{}), infoReady: make(chan struct{})}
 		p.entries[id] = e
 		p.queue = append([]string{id}, removeString(p.queue, id)...)
 		waiting, waitIDs = append(waiting, e), append(waitIDs, id)
@@ -106,6 +148,7 @@ func (n *Node) PrepareSongs(ctx context.Context, ids []string, wait time.Duratio
 		p.queue = p.queue[:len(p.queue)-1]
 		if e := p.entries[old]; e != nil && e.at.IsZero() {
 			e.err = sol.Errorf("busy", "dropped for newer songs")
+			e.infoDone()
 			close(e.done)
 			delete(p.entries, old)
 		}
@@ -136,7 +179,7 @@ func (n *Node) PrepareSongs(ctx context.Context, ids []string, wait time.Duratio
 				continue
 			}
 		}
-		if e.err == nil && e.info != "" {
+		if e.err == nil && len(e.head) > 0 { // ready to play on a tap: its opening seconds are here
 			ready = append(ready, waitIDs[i])
 		}
 	}
@@ -151,6 +194,41 @@ func removeString(list []string, s string) []string {
 		}
 	}
 	return out
+}
+
+// tapsDownloading counts songs someone is waiting for that are still downloading.
+func (n *Node) tapsDownloading() int {
+	n.songs.jm.Lock()
+	defer n.songs.jm.Unlock()
+	k := 0
+	for _, j := range n.songs.jobs {
+		if !j.ahead {
+			select {
+			case <-j.ready: // its audio is coming: the lookup part is over
+			default:
+				k++
+			}
+		}
+	}
+	return k
+}
+
+// lookupsRunning counts lookups ahead under way.
+func (n *Node) lookupsRunning() int {
+	p := &n.prep
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	k := 0
+	for _, e := range p.entries {
+		if e.at.IsZero() && e.stop != nil {
+			select {
+			case <-e.done:
+			default:
+				k++
+			}
+		}
+	}
+	return k
 }
 
 // downloading reports whether the song is downloading already (tapped, or next in Up next).
@@ -215,12 +293,26 @@ func (n *Node) prepareLoop() {
 			for _, id := range p.queue {
 				if e := p.entries[id]; e != nil {
 					e.err, e.at = sol.Errorf("busy", "looked up enough songs ahead for now"), now
+					e.infoDone()
 					close(e.done)
 				}
 			}
 			p.queue, p.running = nil, false
 			p.mu.Unlock()
 			return
+		}
+		p.mu.Unlock()
+		// A song someone tapped goes first: on a small Anchor (APV's has one core) a lookup
+		// ahead would take the processor from it. Lookups ahead wait for taps to finish
+		// downloading, one at a time, and never more than the cores allow.
+		if n.tapsDownloading() > 0 || n.lookupsRunning() >= max(1, runtime.NumCPU()-1) {
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+		p.mu.Lock()
+		if len(p.queue) == 0 {
+			p.mu.Unlock()
+			continue
 		}
 		id := p.queue[0]
 		p.queue = p.queue[1:]
@@ -234,6 +326,7 @@ func (n *Node) prepareLoop() {
 		err := n.prepareSong(id, e)
 		p.mu.Lock()
 		e.err, e.at = err, n.now()
+		e.infoDone()
 		close(e.done)
 		p.mu.Unlock()
 		if err != nil {
@@ -273,7 +366,14 @@ func (n *Node) prepareSong(id string, e *prepEntry) error {
 		link = fixtureMediaURL + id + ".m4a"
 	}
 	args := append([]string{"--no-playlist", "--skip-download"}, audioOutputArgs(n.Config().KeepFormat, dir, link)...)
-	if _, err := n.songToolTrace(ctx, dir, nil, args...); err != nil {
+	note := LookupNote{At: n.now().UTC(), Video: id, Title: offered.title, Kind: "ahead"}
+	trace := &dlTrace{began: time.Now()}
+	began := time.Now()
+	_, err = n.songToolTrace(ctx, dir, trace, args...)
+	note.MS, note.Steps = time.Since(began).Milliseconds(), trace.lines
+	if err != nil {
+		note.Error = err.Error()
+		n.noteLookup(note)
 		_ = os.RemoveAll(dir)
 		return err
 	}
@@ -288,7 +388,11 @@ func (n *Node) prepareSong(id string, e *prepEntry) error {
 		_ = os.RemoveAll(dir)
 		return sol.Errorf("source_failed", "yt-dlp wrote no details")
 	}
+	n.prep.mu.Lock()
 	e.dir, e.info = dir, info
+	n.prep.mu.Unlock()
+	e.infoDone() // a tap waiting for this song can download now
+	defer func() { n.noteLookup(note) }()
 	// The opening bytes: a failure here leaves the song looked up, which is most of the wait.
 	var meta struct {
 		ID      string            `json:"id"`
@@ -304,8 +408,11 @@ func (n *Node) prepareSong(id string, e *prepEntry) error {
 	if mime == "" {
 		return nil
 	}
+	headBegan := time.Now()
 	head, err := fetchHead(ctx, meta.URL, meta.Headers)
+	note.HeadMS = time.Since(headBegan).Milliseconds()
 	if err != nil {
+		note.Error = "opening seconds: " + err.Error()
 		n.logf("ares: %s: opening seconds: %v", id, err)
 		return nil
 	}
@@ -371,30 +478,67 @@ func (n *Node) preparedSong(id string) *prepEntry {
 	return e
 }
 
-// waitPrepared waits a little for a song being looked up ahead, for a tap that came while
-// its lookup was nearly done. A lookup that isn't done by then is stopped, and the tap's own
-// download starts as it always did: a tap never waits long behind a lookup.
+// tapPriority makes way for a song someone tapped: lookups ahead of other songs are
+// stopped and dropped (on a one-core Anchor they would slow the tap down), and the tapped
+// song's own lookup, if one is under way, carries on for the tap to use.
+func (n *Node) tapPriority(id string) {
+	p := &n.prep
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for other, e := range p.entries {
+		if !e.at.IsZero() {
+			continue
+		}
+		if inQueue(p.queue, other) { // not started: the tapped song downloads the usual way
+			e.err, e.at = sol.Errorf("busy", "made way for a song you tapped"), n.now()
+			e.infoDone()
+			close(e.done)
+			delete(p.entries, other)
+		} else if e.stop != nil && other != id {
+			e.stop()
+			n.logf("ares: %s: stopped looking it up ahead for a song you tapped", other)
+		}
+	}
+	p.queue = nil
+}
+
+// waitPrepared joins a lookup of the tapped song that is under way: a new lookup would
+// redo the same work from the start (on APV's Anchor, about as long as the whole wait). It
+// returns once yt-dlp has the song's details, or after wait.
 func (n *Node) waitPrepared(ctx context.Context, id string, wait time.Duration) *prepEntry {
 	p := &n.prep
 	p.mu.Lock()
 	e := p.entries[id]
-	running := e != nil && e.at.IsZero() && !inQueue(p.queue, id)
 	p.mu.Unlock()
-	if !running {
-		return n.preparedSong(id)
+	if e == nil {
+		return nil
 	}
 	select {
-	case <-e.done:
+	case <-e.infoReady:
 	case <-time.After(wait):
-		p.mu.Lock()
-		if e.stop != nil {
-			e.stop()
-		}
-		p.mu.Unlock()
-		n.logf("ares: %s: tapped while it was being looked up ahead; downloading it the usual way", id)
 	case <-ctx.Done():
 	}
-	return n.preparedSong(id)
+	return n.preparedInfo(id)
+}
+
+// preparedInfo gives a song whose lookup is done, whether or not its opening seconds are.
+func (n *Node) preparedInfo(id string) *prepEntry {
+	p := &n.prep
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e := p.entries[id]
+	if e == nil || e.info == "" || e.err != nil {
+		return nil
+	}
+	select {
+	case <-e.infoReady:
+	default:
+		return nil
+	}
+	if !e.at.IsZero() && n.now().Sub(e.at) > prepareKeep {
+		return nil
+	}
+	return e
 }
 
 func inQueue(q []string, id string) bool {
@@ -410,7 +554,7 @@ func inQueue(q []string, id string) bool {
 // info file to load: yt-dlp downloads from it without looking the song up again, and
 // finds the thumbnail already there.
 func (n *Node) usePrepared(id, dir string) string {
-	e := n.preparedSong(id)
+	e := n.preparedInfo(id)
 	if e == nil {
 		return ""
 	}

@@ -805,6 +805,8 @@ var Actions = []Action{
 			}
 			return n.AddStartTime(in.StartTime, in.Video), nil
 		}),
+	act("ares.lookups", "List the last yt-dlp lookups of songs, ahead of a tap or after one, step by step.", sol.EffectRead, obj(nil, nil),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Lookups(), nil }),
 	act("ares.start_times", "List how long the last tapped songs took to start, newest first.", sol.EffectRead, obj(nil, nil),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.StartTimes(), nil }),
 	act("ares.history", "List recent plays on this host, newest first.", sol.EffectRead,

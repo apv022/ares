@@ -160,6 +160,14 @@ func TestTapToSoundThroughMyAnchor(t *testing.T) {
 	sec := func(d time.Duration) string { return fmt.Sprintf("%.3f", d.Seconds()) }
 	n.bundled = filepath.Join(t.TempDir(), "yt-dlp")
 	callLog := filepath.Join(t.TempDir(), "calls")
+	// With ARES_TAP_ONECORE=1 the lookup is work for the processor, not a wait: every
+	// stand-in yt-dlp does it on the same one core, so two at once take twice as long, as
+	// on APV's one-core Anchor.
+	burn := "sleep " + sec(extract)
+	if os.Getenv("ARES_TAP_ONECORE") == "1" {
+		burn = fmt.Sprintf(`taskset -c 0 python3 -c 'n=0
+while n < %d: n+=1'`, int(extract.Seconds()*8e6))
+	}
 	script := `#!/bin/sh
 set -eu
 log=` + callLog + `
@@ -172,19 +180,21 @@ for a; do
 done
 for last; do :; done
 case "$last" in
- https://music.youtube.com/search*) echo '{"entries":[{"id":"ttttttttttt","title":"Tidewater","artist":"Fixture Band","duration":240}]}'; exit 0 ;;
+ https://music.youtube.com/search*) echo '{"entries":[{"id":"ttttttttttt","title":"Tidewater","artist":"Fixture Band","duration":240},{"id":"sssssssssss","title":"Second Song","artist":"Fixture Band","duration":200}]}'; exit 0 ;;
 esac
+id=ttttttttttt; title=Tidewater
+case "$last$info" in *sssssssssss*|*Second*) id=sssssssssss; title='Second Song' ;; esac
 if [ -z "$info" ]; then
- echo extract >> "$log"
- sleep ` + sec(extract) + `
+ echo "extract $id" >> "$log"
+ ` + burn + `
 fi
 mkdir -p 'Fixture Band - NA'
-printf '{"id":"ttttttttttt","title":"Tidewater","artist":"Fixture Band","ext":"mp3","url":"` + yt.URL + `/a.mp3","http_headers":{}}' > 'Fixture Band - NA/NA Tidewater.info.json'
+printf '{"id":"%s","title":"%s","artist":"Fixture Band","ext":"mp3","url":"` + yt.URL + `/a.mp3","http_headers":{}}' "$id" "$title" > "Fixture Band - NA/NA $title.info.json"
 sleep ` + sec(thumb) + `
-if [ -n "$skip" ]; then echo prepared >> "$log"; exit 0; fi
-echo download >> "$log"
+if [ -n "$skip" ]; then echo "prepared $id" >> "$log"; exit 0; fi
+echo "download $id" >> "$log"
 sleep ` + sec(firstByte) + `
-out='Fixture Band - NA/NA Tidewater.mp3.part'
+out="Fixture Band - NA/NA $title.mp3.part"
 : > "$out"
 size=$(wc -c < ` + media + `)
 off=0
@@ -193,8 +203,8 @@ while [ $off -lt $size ]; do
  off=$((off+8192))
  sleep 0.03
 done
-mv "$out" 'Fixture Band - NA/NA Tidewater.mp3'
-echo ttttttttttt
+mv "$out" "Fixture Band - NA/NA $title.mp3"
+echo $id
 `
 	if err := os.WriteFile(n.bundled, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
@@ -233,7 +243,11 @@ echo ttttttttttt
 	}
 	check(`!document.querySelector('#search').hidden`, 20*time.Second)
 	run(`document.querySelector('#q').value='fixture band tidewater';document.querySelector('#search-form').requestSubmit()`)
-	row := `[...document.querySelectorAll('#results .trow.result')].find(r=>r.dataset.source==='yt' && r.querySelector('.t1').textContent==='Tidewater')`
+	tapTitle := "Tidewater"
+	if os.Getenv("ARES_TAP_ROW") == "2" {
+		tapTitle = "Second Song" // the second result: looked up after the first, ahead
+	}
+	row := `[...document.querySelectorAll('#results .trow.result')].find(r=>r.dataset.source==='yt' && r.querySelector('.t1').textContent==='` + tapTitle + `')`
 	check(row, 30*time.Second)
 	settle := tapEnv("SETTLE", 4000*time.Millisecond) // a person reading the results before tapping
 	time.Sleep(settle)
@@ -256,10 +270,10 @@ echo ttttttttttt
 		time.Sleep(100 * time.Millisecond)
 	}
 	calls, _ := os.ReadFile(callLog)
-	t.Logf("link %v each way; yt-dlp start %v, YouTube lookup %v, thumbnail %v, first bytes %v; read results for %v before the tap",
-		oneWay, pyStart, extract, thumb, firstByte, settle)
+	t.Logf("link %v each way; yt-dlp start %v, YouTube lookup %v (one core: %v), thumbnail %v, first bytes %v; tapped %s %v after the results",
+		oneWay, pyStart, extract, os.Getenv("ARES_TAP_ONECORE") == "1", thumb, firstByte, tapTitle, settle)
 	t.Logf("tap to sound %.1fs (page: host ready %.1fs, sound %.1fs, ready ahead %v, nudged %v; host: yt-dlp to first bytes %.1fs); %d Sol streams opened after the tap; yt-dlp calls: %s",
-		sound.Seconds(), float64(st.Ready)/1000, float64(st.Sound)/1000, st.Ahead, st.Nudged, float64(st.YTDLP)/1000, dials, strings.Join(strings.Fields(string(calls)), ","))
+		sound.Seconds(), float64(st.Ready)/1000, float64(st.Sound)/1000, st.Ahead, st.Nudged, float64(st.YTDLP)/1000, dials, strings.ReplaceAll(strings.TrimSpace(string(calls)), "\n", ", "))
 	if dir := os.Getenv("ARES_SHOTS"); dir != "" {
 		_ = p.Screenshot(ctx, filepath.Join(dir, "tap-to-sound.png"))
 	}

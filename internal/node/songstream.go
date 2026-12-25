@@ -204,7 +204,15 @@ func (n *Node) StreamSong(ctx context.Context, id string) (map[string]string, er
 	// A song looked up ahead plays its opening seconds at once, while yt-dlp downloads the
 	// rest from the same address (prepare.go). A lookup still running for it is waited for
 	// a moment: it is further on than a new one would be.
-	if e := n.waitPrepared(ctx, id, prepareTapWait); e != nil && len(e.head) > 0 {
+	n.tapPriority(id)
+	e := n.waitPrepared(ctx, id, prepareTapWait)
+	if e != nil {
+		select { // its opening seconds come a moment after its details
+		case <-e.done:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	if e != nil && len(e.head) > 0 {
 		j := n.songJobFor(id, false)
 		j.mu.Lock()
 		if j.head == nil && j.file == nil {
@@ -284,6 +292,17 @@ func (n *Node) servePartial(w http.ResponseWriter, r *http.Request) {
 	if j == nil {
 		gone()
 		return
+	}
+	j.mu.Lock()
+	f, head := j.file, j.head
+	j.mu.Unlock()
+	if f == nil && head == nil { // started a moment ago: its audio is on the way
+		select {
+		case <-j.ready:
+		case <-r.Context().Done():
+			return
+		case <-time.After(25 * time.Second):
+		}
 	}
 	j.mu.Lock()
 	f, mime, head := j.file, j.mime, j.head

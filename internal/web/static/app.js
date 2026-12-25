@@ -542,7 +542,7 @@
       if ($('search').hidden) return;
       const rows = [...document.querySelectorAll('#results .trow.result')].map(r => rowSong.get(r)).filter(e => e && e.pending);
       prepareAhead(rows.slice(0, 2));
-    }, 700);
+    }, 300);
   }
   function resolveEntry(e, ahead) {
     if (!e || !e.pending) return Promise.resolve(e);
@@ -3886,9 +3886,17 @@
     const about = (state && state.about) || {};
     let app = '';
     try { app = window.AresNative?.appVersion ? window.AresNative.appVersion() : ''; } catch (_) {}
-    const text = ['Ares ' + (about.version || '?') + (app ? ', phone app ' + app : '') + ': how fast songs started, from the tap to the first sound']
-      .concat(startRows.map(r => new Date(r.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '  ' +
-        (r.sound_ms / 1000).toFixed(1) + ' s  ' + r.title + '  (' + startParts(r).join(', ') + ')')).join('\n');
+    const when = (t) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    let lk = null;
+    try { lk = await act('ares.lookups'); } catch (_) {}
+    const lines = ['Ares ' + (about.version || '?') + (app ? ', phone app ' + app : '') + (lk && lk.cores ? ', host with ' + lk.cores + (lk.cores === 1 ? ' core' : ' cores') + (lk.js ? ' and ' + lk.js + ' for YouTube\'s challenges' : '') : '') + ': how fast songs started, from the tap to the first sound']
+      .concat(startRows.map(r => when(r.at) + '  ' + (r.sound_ms / 1000).toFixed(1) + ' s  ' + r.title + '  (' + startParts(r).join(', ') + ')'));
+    // yt-dlp's last lookups, each step with its time from the start (where the seconds go).
+    for (const l of (lk && lk.lookups) || []) {
+      lines.push('', when(l.at) + '  yt-dlp ' + l.kind + ': ' + (l.title || l.video) + ', ' + (l.ms / 1000).toFixed(1) + ' s' + (l.head_ms ? ', opening seconds ' + (l.head_ms / 1000).toFixed(1) + ' s' : '') + (l.error ? ', ' + l.error : ''));
+      for (const st of l.steps || []) lines.push('   ' + st);
+    }
+    const text = lines.join('\n');
     let done = false;
     try { await navigator.clipboard.writeText(text); done = true; } catch (_) {}
     if (!done) {

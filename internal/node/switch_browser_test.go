@@ -54,6 +54,7 @@ func switchFixture(t *testing.T, delay, slow int) *Node {
    %[11]ssleep %[6]d
    mkdir -p 'Switcher - Mix'; f='Switcher - Mix/0%[2]d Song %[3]s.m4a'
    echo '{"id":"%[1]s","title":"Song %[3]s","track":"Song %[3]s","artist":"Switcher","album":"Mix","ext":"m4a","filesize":%[4]d}' > 'Switcher - Mix/0%[2]d Song %[3]s.info.json'
+   [ -z "$lookup" ] || exit 0  # a lookup ahead downloads nothing (prepare.go)
    head -c %[5]d '%[7]s' > "$f.part"
    sleep %[8]d
    tail -c +%[9]d '%[7]s' >> "$f.part"; mv "$f.part" "$f"; echo %[1]s ;;
@@ -61,7 +62,7 @@ func switchFixture(t *testing.T, delay, slow int) *Node {
 `, id, i+1, name, size.Size(), size.Size()/2, wait, f, delay, size.Size()/2+1, "RADIO", failOnce))
 	}
 	all := strings.Join(entries, ",")
-	script := "#!/bin/sh\nset -eu\nfor last; do :; done\ncase \"$last\" in\n 'https://music.youtube.com/search?q=Switch#songs') echo '{\"entries\":[" + all + "]}' ;;\n" +
+	script := "#!/bin/sh\nset -eu\nlookup=''; for a; do [ \"$a\" = --write-info-json ] && lookup=$lookup.; [ \"$a\" = --skip-download ] && lookup=$lookup.; done; [ \"$lookup\" = .. ] || lookup=''\nfor last; do :; done\ninfo=''; prev=''; for a; do [ \"$prev\" = --load-info-json ] && info=$a; prev=$a; done\nif [ -n \"$info\" ]; then last=\"https://music.youtube.com/watch?v=$(sed -n 's/.*\"id\":\"\\([^\"]*\\)\".*/\\1/p' \"$info\")\"; fi\ncase \"$last\" in\n 'https://music.youtube.com/search?q=Switch#songs') echo '{\"entries\":[" + all + "]}' ;;\n" +
 		strings.ReplaceAll(strings.Join(cases, ""), "RADIO", all) + " *) exit 2 ;;\nesac\n"
 	n.bundled = filepath.Join(t.TempDir(), "fixture")
 	if err := os.WriteFile(n.bundled, []byte(script), 0o700); err != nil {

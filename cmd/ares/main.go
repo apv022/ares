@@ -972,7 +972,10 @@ func (c *CLI) serve(args []string) error {
 	defer n.Stop()
 	go n.ServePublic(ctx)
 	if jsRuntime != "" {
-		go func() { logger.Printf("ares: helper JavaScript check: %s", n.HelperJSCheck(ctx)) }()
+		go func() {
+			logger.Printf("ares: helper JavaScript check: %s", n.HelperJSCheck(ctx))
+			logger.Printf("ares: faster JavaScript runtime for YouTube's challenges: %s", n.FindFastJS(ctx))
+		}()
 	}
 
 	// The admin socket: a 0600 unix socket in the 0700 data directory, for the CLI.

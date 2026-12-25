@@ -16,8 +16,11 @@
     streams kept open between requests, a loaded song that didn't start is started.
 11. [x] Artist pages open from YouTube Music when the music index is slow, down or busy (0.1.52).
 12. [x] Anchor and phone on different Ares versions said plainly in Settings (0.1.52).
-13. [ ] Ask APV for Settings > How fast songs start > Copy as text after 0.1.52, and check the
-    "ready ahead" rows are under a second and cold ones near the yt-dlp time.
+13. [x] 0.1.52 still ~9 s on APV's one-core homelab: 0.1.53 makes a tap go first (joins its
+    song's lookup, stops others), uses Node/Deno/Bun when installed, and times yt-dlp's steps.
+13b. [ ] Ask APV for Settings > How fast songs start > Copy as text on 0.1.53 (it now has each
+    lookup's steps, cores and JS runtime) and decide: resolver that stays running, Node on the
+    homelab, or both.
 14. [ ] A bigger local music index for the Anchor (APV, Dec 25: "Can I not just download music
     brains?"): measure sizes first and report a cut to APV before it downloads by default.
 15. Later, if APV's numbers say so: a resolver that stays running (saves yt-dlp's interpreter
