@@ -60,6 +60,7 @@ type Options struct {
 type Node struct {
 	songs    songSession
 	starts   startTimes    // tapped songs' start times (starttime.go)
+	prep     prepState     // songs made ready before they're tapped (prepare.go)
 	warmedAt time.Time     // when yt-dlp's cache was last warmed (under starts.mu)
 	saveAll  saveAllRuns   // whole albums saved in one tap (saveall.go)
 	ytFollow ytFollowState // followed YouTube Music artists' new releases (ytartists.go)

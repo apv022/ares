@@ -110,6 +110,14 @@ type mbState struct {
 	base             string // tests point this at a fake server
 	gate             sync.Mutex
 	last             time.Time
+	// artistRuns are artist pages being fetched from MusicBrainz, each fetched once however
+	// many pages wait for it, and carried on after a page stopped waiting (under gate).
+	artistRuns map[string]*artistRun
+}
+
+type artistRun struct {
+	done        chan struct{}
+	err, groups error
 }
 
 func (n *Node) mbIndex() *mbState {
@@ -182,6 +190,13 @@ func keysOf[T any](m map[string]T) []string {
 
 // mbGet calls the MusicBrainz web service, at most once a second, with a generic user agent
 // that names the app and nothing about its owner.
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
 func (n *Node) mbGet(ctx context.Context, path string, q url.Values, out any) error {
 	m := n.mbIndex()
 	base := m.base
@@ -194,26 +209,36 @@ func (n *Node) mbGet(ctx context.Context, path string, q url.Values, out any) er
 	var body []byte
 	var err error
 	// MusicBrainz answers 503 when requests come too fast, and phones drop requests
-	// now and then; try three times, spaced by the shared one-a-second gate.
+	// now and then; try three times, spaced by the shared one-a-second gate. Each request
+	// books its turn and waits outside the lock (Dec 25: a request held the gate through its
+	// retries and every page queued behind it, so Dion's artist page took ages to give up).
 	for attempt := 0; attempt < 3; attempt++ {
 		gap := 1100 * time.Millisecond
 		if attempt > 0 {
 			gap = time.Duration(attempt) * 2 * time.Second
 		}
 		m.gate.Lock()
-		if wait := time.Until(m.last.Add(gap)); wait > 0 && (m.base == "" || attempt > 0) {
-			if m.base != "" {
-				wait = 10 * time.Millisecond
+		now := time.Now()
+		at := m.last.Add(1100 * time.Millisecond)
+		if attempt > 0 {
+			at = later(at, now.Add(gap))
+		}
+		if m.base != "" { // a test's stand-in: no real rate to keep
+			at = now
+			if attempt > 0 {
+				at = now.Add(10 * time.Millisecond)
 			}
+		}
+		at = later(at, now)
+		m.last = at
+		m.gate.Unlock()
+		if wait := time.Until(at); wait > 0 {
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():
-				m.gate.Unlock()
 				return sol.Errorf("unavailable", "The music index (MusicBrainz) is not answering. Saved results still work.")
 			}
 		}
-		m.last = time.Now()
-		m.gate.Unlock()
 		rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		body, err = policy.GetUA(rctx, policy.Client(15*time.Second), u, 24<<20, "Ares/1 ( https://github.com/apv022/ares )")
 		cancel()
@@ -806,6 +831,76 @@ type IndexArtistPage struct {
 	Albums []IndexAlbum `json:"albums"`
 	Songs  []IndexSong  `json:"songs"`
 	Error  string       `json:"error,omitempty"`
+	// Refreshing: the index hadn't answered yet; ask again in a few seconds.
+	Refreshing bool `json:"refreshing,omitempty"`
+}
+
+// indexArtistWait shortens how long an artist page waits for the index, for tests.
+var indexArtistWait time.Duration
+
+// artistRun starts fetching an artist from MusicBrainz, or joins the fetch already running.
+func (n *Node) artistRun(id string) *artistRun {
+	m := n.mbIndex()
+	m.gate.Lock()
+	defer m.gate.Unlock()
+	if r := m.artistRuns[id]; r != nil {
+		return r
+	}
+	if m.artistRuns == nil {
+		m.artistRuns = map[string]*artistRun{}
+	}
+	r := &artistRun{done: make(chan struct{})}
+	m.artistRuns[id] = r
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		r.err, r.groups = n.fetchIndexArtist(ctx, id)
+		close(r.done)
+		m.gate.Lock()
+		delete(m.artistRuns, id)
+		m.gate.Unlock()
+	}()
+	return r
+}
+
+// fetchIndexArtist reads an artist and its releases from MusicBrainz into the index.
+func (n *Node) fetchIndexArtist(ctx context.Context, id string) (err error, errGroups error) {
+	m := n.mbIndex()
+	var info mbArtist
+	var groups struct {
+		Groups []mbReleaseGroupRef `json:"release-groups"`
+	}
+	err = n.mbGet(ctx, "/ws/2/artist/"+id, url.Values{}, &info)
+	if err == nil {
+		errGroups = n.mbGet(ctx, "/ws/2/release-group", url.Values{"artist": {id}, "type": {"album|ep|single"}, "limit": {"100"}}, &groups)
+	}
+	if err != nil {
+		return err, nil
+	} else {
+		// Keep the artist even when the album list didn't come; the page shows what it has.
+		m.mu.Lock()
+		x := m.noteArtist(info)
+		if x != nil && errGroups == nil {
+			sort.SliceStable(groups.Groups, func(i, j int) bool { return groups.Groups[i].FirstDate < groups.Groups[j].FirstDate })
+			x.Albums = x.Albums[:0]
+			for _, g := range groups.Groups {
+				if !mbIDPattern.MatchString(g.ID) || len(g.Secondary) > 0 && albumKind(g) != "Soundtrack" {
+					continue // live sets, compilations and remixes crowd an artist page
+				}
+				al := m.data.Albums[g.ID]
+				if al == nil {
+					al = &IndexAlbum{ID: g.ID}
+					m.data.Albums[g.ID] = al
+				}
+				al.Title, al.Type, al.Artist, al.ArtistID, al.Year = clip(g.Title, 200), albumKind(g), x.Name, id, year(g.FirstDate)
+				x.Albums = append(x.Albums, g.ID)
+			}
+			x.Fetched = n.now().UTC()
+		}
+		_ = n.saveIndexLocked(m)
+		m.mu.Unlock()
+	}
+	return nil, errGroups
 }
 
 func (n *Node) IndexArtist(ctx context.Context, id string) (*IndexArtistPage, error) {
@@ -819,46 +914,35 @@ func (n *Node) IndexArtist(ctx context.Context, id string) (*IndexArtistPage, er
 	m.mu.Unlock()
 	page := &IndexArtistPage{Albums: []IndexAlbum{}, Songs: []IndexSong{}}
 	if stale {
-		var info mbArtist
-		var groups struct {
-			Groups []mbReleaseGroupRef `json:"release-groups"`
+		// A page waits a few seconds for MusicBrainz, not as long as MusicBrainz takes: the
+		// fetch carries on behind it, and the page asks again (Refreshing) or fills in from
+		// YouTube Music meanwhile (Dec 25: Dion's page sat for ages, then showed one song).
+		wait := 8 * time.Second
+		if a != nil {
+			wait = 2500 * time.Millisecond
 		}
-		err := n.mbGet(ctx, "/ws/2/artist/"+id, url.Values{}, &info)
-		var errGroups error
-		if err == nil {
-			errGroups = n.mbGet(ctx, "/ws/2/release-group", url.Values{"artist": {id}, "type": {"album|ep|single"}, "limit": {"100"}}, &groups)
+		if m.base != "" && indexArtistWait > 0 {
+			wait = indexArtistWait
 		}
-		if err != nil {
-			page.Error = err.Error()
-			if a == nil {
-				return nil, err
-			}
-		} else {
-			// Keep the artist even when the album list didn't come; the page shows what it has.
-			if errGroups != nil {
-				page.Error = errGroups.Error()
-			}
-			m.mu.Lock()
-			x := m.noteArtist(info)
-			if x != nil && errGroups == nil {
-				sort.SliceStable(groups.Groups, func(i, j int) bool { return groups.Groups[i].FirstDate < groups.Groups[j].FirstDate })
-				x.Albums = x.Albums[:0]
-				for _, g := range groups.Groups {
-					if !mbIDPattern.MatchString(g.ID) || len(g.Secondary) > 0 && albumKind(g) != "Soundtrack" {
-						continue // live sets, compilations and remixes crowd an artist page
-					}
-					al := m.data.Albums[g.ID]
-					if al == nil {
-						al = &IndexAlbum{ID: g.ID}
-						m.data.Albums[g.ID] = al
-					}
-					al.Title, al.Type, al.Artist, al.ArtistID, al.Year = clip(g.Title, 200), albumKind(g), x.Name, id, year(g.FirstDate)
-					x.Albums = append(x.Albums, g.ID)
+		run := n.artistRun(id)
+		select {
+		case <-run.done:
+			if run.err != nil {
+				page.Error = run.err.Error()
+				if a == nil {
+					return nil, run.err
 				}
-				x.Fetched = n.now().UTC()
+			} else if run.groups != nil {
+				page.Error = run.groups.Error()
 			}
-			_ = n.saveIndexLocked(m)
-			m.mu.Unlock()
+		case <-time.After(wait):
+			page.Refreshing = true
+			page.Error = "The music index is slow right now; this page fills in when it answers."
+			if a == nil {
+				return nil, sol.Errorf("unavailable", page.Error)
+			}
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
 	}
 	m.mu.Lock()

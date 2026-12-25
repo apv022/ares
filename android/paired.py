@@ -331,7 +331,7 @@ def device(sol, drive):
     shell("input", "keyevent", "KEYCODE_ENTER")
     trace = work / "requests"
     # Every search also asks YouTube Music, once, through the host's yt-dlp; no audio yet.
-    asked = lambda: [l for l in trace.read_text().splitlines() if l != "warm"]  # the cache warm-up downloads nothing
+    asked = lambda: [l for l in trace.read_text().splitlines() if l not in ("warm", "prepare")]  # lookups ahead download nothing
     wait("one YouTube Music query", lambda: trace.exists() and asked() == ["search"], 30)
     reveal("Play Harbor by Fixture Singer")
     capture("songs")

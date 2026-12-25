@@ -725,6 +725,22 @@
       "effect": "read"
     },
     {
+      "name": "ares.yt_artist_find",
+      "description": "Find the YouTube Music artist with a name, for an artist page the music index can't fill.",
+      "input": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "read"
+    },
+    {
       "name": "ares.home_listening",
       "description": "Home's artists and albums from your listening history, newest first, with artist pictures from YouTube Music.",
       "input": {
@@ -846,6 +862,28 @@
         "type": "object"
       },
       "effect": "read"
+    },
+    {
+      "name": "ares.song_prepare",
+      "description": "Look up a few recent Songs results ahead, so a tap plays at once; returns the ones ready.",
+      "input": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "wait_ms": {
+            "type": "integer"
+          }
+        }
+      },
+      "effect": "write"
     },
     {
       "name": "ares.song_stream",
@@ -1331,8 +1369,14 @@
           "sound_ms"
         ],
         "properties": {
+          "ahead": {
+            "type": "boolean"
+          },
           "find_ms": {
             "type": "integer"
+          },
+          "nudged": {
+            "type": "boolean"
           },
           "ready_ms": {
             "type": "integer"

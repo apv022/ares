@@ -403,6 +403,10 @@ func (n *Node) ytDownload(ctx context.Context, dir, id string, upload bool, watc
 		last = "youtube:player_client=tv_downgraded,ios_producer"
 	}
 	attempts := [][]string{nil, nil, {"--extractor-args", last}}
+	// A song looked up ahead (prepare.go) downloads from its details without a second
+	// lookup; if YouTube refuses that address, the next try looks it up as usual.
+	n.waitPrepared(ctx, id, prepareTapWait) // tapped while its lookup ran: that's further on
+	info := n.usePrepared(id, dir)
 	report := n.newDownloadReport(id)
 	var err error
 	for i, extra := range attempts {
@@ -420,7 +424,11 @@ func (n *Node) ytDownload(ctx context.Context, dir, id string, upload bool, watc
 		if fixtureMediaURL != "" {
 			link = fixtureMediaURL + id + ".m4a"
 		}
-		args = append(args, audioOutputArgs(n.Config().KeepFormat, dir, link)...)
+		out := audioOutputArgs(n.Config().KeepFormat, dir, link)
+		if i == 0 && info != "" {
+			out = append(out[:len(out)-2:len(out)-2], "--load-info-json", info)
+		}
+		args = append(args, out...)
 		var data []byte
 		stop := func() {}
 		if watch != nil {

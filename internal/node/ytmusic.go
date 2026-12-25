@@ -716,10 +716,7 @@ func (n *Node) YTSearch(ctx context.Context, q string) *YTResults {
 	if serr != nil {
 		res.Error = serr.Error()
 	} else {
-		res.Songs = songs
-		if len(songs) > 0 {
-			n.warmYTDLP(songs[0].ID) // someone who searches is about to tap a song
-		}
+		res.Songs = songs // the page asks for its first results to be looked up ahead (prepare.go)
 	}
 	return res
 }

@@ -25,6 +25,8 @@ type StartTime struct {
 	YTDLP   int64     `json:"ytdlp_ms,omitempty"` // yt-dlp started to the first audio bytes, on the host
 	Saved   bool      `json:"saved,omitempty"`    // played from a saved copy
 	Warm    bool      `json:"warm,omitempty"`     // yt-dlp's cache of YouTube's player was filled
+	Ahead   bool      `json:"ahead,omitempty"`    // looked up ahead: its opening seconds were ready (prepare.go)
+	Nudged  bool      `json:"nudged,omitempty"`   // it loaded but didn't start until the page started it
 	Through string    `json:"through,omitempty"`  // "anchor" when played through My Anchor
 }
 
@@ -97,6 +99,12 @@ func (n *Node) AddStartTime(t StartTime, video string) StartTime {
 	how := "from its download"
 	if t.Saved {
 		how = "saved"
+	}
+	if t.Ahead {
+		how += ", ready ahead"
+	}
+	if t.Nudged {
+		how += ", started by the page after it loaded"
 	}
 	n.logf("ares: %q started %.1fs after the tap (%s; found %.1fs, host ready %.1fs, yt-dlp %.1fs)", t.Title, float64(t.Sound)/1000, how,
 		float64(t.Find)/1000, float64(t.Ready)/1000, float64(t.YTDLP)/1000)

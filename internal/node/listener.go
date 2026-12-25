@@ -11,8 +11,10 @@ import (
 	"github.com/apv022/sol/sdk/go/sol"
 )
 
-// A stream carries one HTTP request. Never forward it back through Sol's
-// private router, or trust caller headers inside the stream.
+// A stream carries the HTTP requests of one connection from the phone, one after another:
+// opening a Sol stream costs a round trip to the Anchor, so the phone keeps a few open
+// (Dec 25: every request opened its own, and a tapped song waited on several). Never forward
+// it back through Sol's private router, or trust caller headers inside the stream.
 type singleStream struct {
 	net.Conn
 	accepted bool
@@ -41,15 +43,19 @@ func (n *Node) acceptListener(w http.ResponseWriter, r *http.Request) {
 	n.serveListenerStream(conn)
 }
 
+// listenerIdle is how long the Anchor keeps a phone's stream open between requests; the
+// phone lets its own go sooner (listener.idle), so it never sends on one being closed.
+const listenerIdle = 90 * time.Second
+
 func (n *Node) serveListenerStream(conn net.Conn) {
-	srv := &http.Server{Handler: n.PrivateHandler(PrivateOptions{Listener: true}), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 30 * time.Minute}
-	srv.SetKeepAlivesEnabled(false)
+	srv := &http.Server{Handler: n.PrivateHandler(PrivateOptions{Listener: true}), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 30 * time.Minute,
+		IdleTimeout: listenerIdle}
 	_ = srv.Serve(&singleStream{Conn: conn})
 }
 
 func listenerAction(name string, args []byte) bool {
 	switch strings.TrimPrefix(name, "ares.") {
-	case "home_listening", "songs", "song_radio", "song_save", "song_stream", "has_songs", "index_find", "yt_uploads", "yt_discography", "yt_follow", "yt_follows", "song_rename", "save_all", "save_runs", "save_retry", "save_stop", "sync_status", "song_report", "yt_search", "yt_album", "yt_artist", "index_search", "index_home", "index_artist", "index_album", "index_radio", "index_play", "play_log", "library", "history", "history_add", "history_set", "listening", "session_save", "session_handoff", "session_take", "start_time", "start_times", "accent_set", "private_session", "stats", "playlists", "playlist_make", "playlist_append", "playlist_edit", "playlist_remove", "playlist_save", "radio", "open", "search", "follow", "follows", "unfollow", "refresh", "like", "save", "unsave", "library_edit":
+	case "home_listening", "yt_artist_find", "songs", "song_radio", "song_save", "song_stream", "song_prepare", "has_songs", "index_find", "yt_uploads", "yt_discography", "yt_follow", "yt_follows", "song_rename", "save_all", "save_runs", "save_retry", "save_stop", "sync_status", "song_report", "yt_search", "yt_album", "yt_artist", "index_search", "index_home", "index_artist", "index_album", "index_radio", "index_play", "play_log", "library", "history", "history_add", "history_set", "listening", "session_save", "session_handoff", "session_take", "start_time", "start_times", "accent_set", "private_session", "stats", "playlists", "playlist_make", "playlist_append", "playlist_edit", "playlist_remove", "playlist_save", "radio", "open", "search", "follow", "follows", "unfollow", "refresh", "like", "save", "unsave", "library_edit":
 		return true
 	case "lyrics", "set":
 		var m map[string]json.RawMessage

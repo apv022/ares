@@ -489,6 +489,10 @@ public final class MainActivity extends Activity {
                     .put("name", prefs.getString("anchor_name", "")).toString();
             } catch (org.json.JSONException e) { return "{}"; }
         }
+        /** This app's version, for the page to say when the Anchor's Ares differs. */
+        @JavascriptInterface public String appVersion() {
+            try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; }
+        }
         /** Phone-only mode: the page offers the Sol folder setting and asks for a copy after saves. */
         @JavascriptInterface public boolean phoneMode() { return "phone".equals(prefs.getString("mode", "")); }
         @JavascriptInterface public void chooseDriveFolder() { runOnUiThread(MainActivity.this::chooseDrive); }

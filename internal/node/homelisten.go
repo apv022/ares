@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/apv022/ares/internal/store"
+	"github.com/apv022/sol/sdk/go/sol"
 )
 
 // Home led by what you play (APV, Dec 24: "i want that to be relavant"): the artists and
@@ -211,4 +212,29 @@ func tileSize(raw string) string {
 		return raw[:i] + "=w320-h320-l90-rj"
 	}
 	return raw
+}
+
+// FindYTArtist gives the YouTube Music artist with this name, from the pictures already
+// looked up (Home's) or with one YouTube Music artist search, kept like Home's. An index
+// artist page uses it to open from YouTube Music when the music index is slow or down.
+func (n *Node) FindYTArtist(ctx context.Context, name string) (map[string]string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 200 {
+		return nil, sol.Errorf("bad_request", "Name an artist.")
+	}
+	p := n.pictures()
+	key := leadArtistKey(name)
+	p.mu.Lock()
+	pic, ok := p.m[key]
+	p.mu.Unlock()
+	if !ok || pic.YTID == "" && n.now().Sub(pic.Tried) > time.Hour {
+		n.findArtistPicture(name)
+		p.mu.Lock()
+		pic = p.m[key]
+		p.mu.Unlock()
+	}
+	if pic.YTID == "" {
+		return map[string]string{}, nil
+	}
+	return map[string]string{"id": pic.YTID, "name": pic.Name, "thumb": tileSize(pic.Thumb)}, nil
 }

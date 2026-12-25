@@ -431,7 +431,6 @@ func (n *Node) FindIndexVideo(ctx context.Context, id string) (map[string]string
 	for i, y := range songs {
 		if y.ID == vid {
 			n.keepFoundVideo(id, list[i])
-			n.warmYTDLP(y.ID)
 			return map[string]string{"video": y.ID, "title": y.Title, "artist": y.Artist, "album": y.Album, "thumb": y.Thumb}, nil
 		}
 	}

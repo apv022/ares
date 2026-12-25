@@ -1,6 +1,6 @@
 # Ares tasks
 
-## Next, in order (Dec 25, 2026; APV's voice note, see `docs/HANDOFF.md` 0.1.51)
+## Next, in order (Dec 25, 2026; APV's voice notes, see `docs/HANDOFF.md` 0.1.51 and 0.1.52)
 
 1. [x] Songs start faster: yt-dlp cache, uploads looked up ahead, start times in Settings (0.1.51).
 2. [x] Play next / Add to queue songs made ready ahead like autoplay's (0.1.51).
@@ -11,9 +11,18 @@
 7. [x] Three-dot menu: Go to album, or Go to single.
 8. [x] Swipe a song row to play it next (lists and Up next); easier Up next.
 9. [x] Artist pictures on Home quicker.
-10. [ ] Measure real start times on APV's Anchor (Settings > How fast songs start) and decide
-    whether a warm yt-dlp process or fetching the opening seconds ahead is still needed.
-11. Peers over Nostr (below).
+10. [x] APV's real numbers (Dec 24, 0.1.51): 8 to 9 s from a search tap on My Anchor. Fixed in
+    0.1.52: songs looked up ahead with their opening seconds (`internal/node/prepare.go`), Sol
+    streams kept open between requests, a loaded song that didn't start is started.
+11. [x] Artist pages open from YouTube Music when the music index is slow, down or busy (0.1.52).
+12. [x] Anchor and phone on different Ares versions said plainly in Settings (0.1.52).
+13. [ ] Ask APV for Settings > How fast songs start > Copy as text after 0.1.52, and check the
+    "ready ahead" rows are under a second and cold ones near the yt-dlp time.
+14. [ ] A bigger local music index for the Anchor (APV, Dec 25: "Can I not just download music
+    brains?"): measure sizes first and report a cut to APV before it downloads by default.
+15. Later, if APV's numbers say so: a resolver that stays running (saves yt-dlp's interpreter
+    start, about half a second, on cold taps only).
+16. Peers over Nostr (below).
 
 ## Peers over Nostr (APV, Dec 23, 2026; planned, not started)
 

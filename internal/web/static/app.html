@@ -313,6 +313,7 @@
   <form method="dialog" class="sheet-head"><h2>Settings</h2><button class="plain">Done</button></form>
   <div class="sheet-body">
     <p class="hint" id="s-about"></p>
+    <p class="hint warn-line" id="s-versions" hidden></p>
     <section class="s-group" id="s-home" aria-labelledby="s-home-title">
       <h3 id="s-home-title">Where your music lives</h3>
       <div class="choices" role="group" aria-labelledby="s-home-title">
@@ -421,8 +422,9 @@
     </details>
     <details class="s-group" id="s-starts">
       <summary>How fast songs start</summary>
-      <p class="hint">The last songs you played, from the tap to the first sound. Found: the song’s upload looked up. Ready: the first audio on its way.</p>
+      <p class="hint">The last songs you played, from the tap to the first sound. Found: the song’s upload looked up. Host ready: the first audio on its way. Ready ahead: looked up before you tapped it.</p>
       <ol class="start-list" id="s-start-list"></ol>
+      <button type="button" class="plain" id="s-start-copy" hidden>Copy as text</button>
     </details>
   </div>
 </dialog>

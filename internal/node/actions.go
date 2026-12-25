@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/apv022/ares/internal/record"
 	"github.com/apv022/sol/sdk/go/sol"
@@ -496,6 +497,14 @@ var Actions = []Action{
 			}
 			return n.HasSongs(ctx, in.Hashes)
 		}),
+	act("ares.yt_artist_find", "Find the YouTube Music artist with a name, for an artist page the music index can't fill.", sol.EffectRead,
+		obj([]string{"name"}, map[string]*sol.Schema{"name": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Name string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			return n.FindYTArtist(ctx, in.Name)
+		}),
 	act("ares.home_listening", "Home's artists and albums from your listening history, newest first, with artist pictures from YouTube Music.", sol.EffectRead,
 		obj(nil, map[string]*sol.Schema{}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			return n.HomeListening(), nil
@@ -580,6 +589,21 @@ var Actions = []Action{
 	act("ares.anchor_check", "Ask your Anchor's Ares how many of this device's library songs it holds.", sol.EffectRead,
 		obj(nil, map[string]*sol.Schema{}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			return n.AnchorCheck(ctx)
+		}),
+	act("ares.song_prepare", "Look up a few recent Songs results ahead, so a tap plays at once; returns the ones ready.", sol.EffectWrite,
+		obj([]string{"ids"}, map[string]*sol.Schema{"ids": {Type: "array", Items: str()}, "wait_ms": {Type: "integer"}}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				IDs    []string
+				WaitMS int `json:"wait_ms"`
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() || c.DryRun {
+				return nil, sol.Errorf("forbidden", "Only the listener can look songs up.")
+			}
+			wait := time.Duration(min(max(in.WaitMS, 0), 20000)) * time.Millisecond
+			return map[string]any{"ready": n.PrepareSongs(ctx, in.IDs, wait)}, nil
 		}),
 	act("ares.song_stream", "Start saving a recent Songs result and get an address that plays it while it downloads.", sol.EffectWrite,
 		obj([]string{"id"}, map[string]*sol.Schema{"id": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
@@ -767,7 +791,7 @@ var Actions = []Action{
 		}),
 	act("ares.start_time", "Keep how long a tapped song took to start, as the player measured it (milliseconds from the tap).", sol.EffectWrite,
 		obj([]string{"title", "sound_ms"}, map[string]*sol.Schema{"title": str(), "video": str(), "find_ms": integer(), "ready_ms": integer(),
-			"sound_ms": integer(), "saved": boolean(), "through": str()}),
+			"sound_ms": integer(), "saved": boolean(), "ahead": boolean(), "nudged": boolean(), "through": str()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct {
 				StartTime

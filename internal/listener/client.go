@@ -19,6 +19,10 @@ import (
 
 const Path = "/listener/v1"
 
+// idle is how long the phone keeps an unused stream to the Anchor; the Anchor keeps it
+// longer (node.listenerIdle).
+const idle = 45 * time.Second
+
 // AllowedPath is checked independently at both ends. Reject operator
 // uploads before streaming a body to a host which will close the stream.
 func AllowedPath(p string) bool {
@@ -106,7 +110,10 @@ func transport(ctx context.Context, api sol.API, host string) (*http.Transport, 
 	if host == "" || host == me.Device.ID {
 		return nil, fmt.Errorf("select another device")
 	}
-	tr := &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 45 * time.Second, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	// Streams are kept open between requests (an Anchor before 0.1.52 closes each after one
+	// answer, and the next request opens another, as before): opening one is a round trip
+	// to the Anchor, and a tapped song makes several requests in a row.
+	tr := &http.Transport{MaxIdleConnsPerHost: 8, IdleConnTimeout: idle, ResponseHeaderTimeout: 45 * time.Second, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return api.Dial(ctx, sol.DialRequest{Person: me.Person.ID, Device: host, App: "ares", Path: Path})
 	}}
 	req, _ := http.NewRequestWithContext(ctx, "GET", "http://listener/api/state", nil)

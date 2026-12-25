@@ -509,6 +509,34 @@
   // to the download. A row being pressed is looked up at once.
   function prefind(entries) {
     entries.filter(e => e && e.idx && !e.yt && e.pending).slice(0, 3).forEach((e, i) => setTimeout(() => findVideo(e), 300 * i));
+    prepareAhead(entries.slice(0, 2));
+  }
+  // Songs made ready before they're tapped (prepare.go): the host looks the song up on
+  // YouTube and fetches its opening seconds, so a tap plays at once (APV, Dec 25: 8 to 9
+  // seconds from a tap). Only the likeliest few: the first two results or songs of a page,
+  // and a row being pressed. The host keeps its own limit on how many it looks up.
+  const prepared = new Set(), prepAsked = new Set();
+  function prepareAhead(entries) {
+    const list = (entries || []).filter(e => e && e.pending && !e.failed && (e.yt || e.idx));
+    if (!list.length) return;
+    Promise.all(list.map(e => e.yt ? e : findVideo(e).then(() => e))).then((found) => {
+      const ids = found.map(e => e.yt).filter(id => id && !prepAsked.has(id) && !prepared.has(id));
+      if (!ids.length) return;
+      ids.forEach(id => prepAsked.add(id));
+      act('ares.song_prepare', { ids, wait_ms: 15000 }).then((r) => {
+        for (const id of (r && r.ready) || []) prepared.add(id);
+        for (const id of ids) prepAsked.delete(id);
+      }).catch(() => ids.forEach(id => prepAsked.delete(id)));
+    });
+  }
+  let prepTimer = null;
+  function prepareResultsSoon() {
+    clearTimeout(prepTimer);
+    prepTimer = setTimeout(() => { // once the results stop changing for a moment
+      if ($('search').hidden) return;
+      const rows = [...document.querySelectorAll('#results .trow.result')].map(r => rowSong.get(r)).filter(e => e && e.pending);
+      prepareAhead(rows.slice(0, 2));
+    }, 700);
   }
   function resolveEntry(e, ahead) {
     if (!e || !e.pending) return Promise.resolve(e);
@@ -558,13 +586,14 @@
     const m = startClock; startClock = null;
     if (!m || P.restoring) return;
     act('ares.start_time', { title: m.title, video: m.video || '', find_ms: m.find || 0, ready_ms: m.ready || 0, sound_ms: Math.round(performance.now() - m.t0),
-      saved: !!m.saved, through: state && state.listener ? 'anchor' : '' }).catch(() => {});
+      saved: !!m.saved, ahead: !!m.ahead, nudged: !!m.nudged, through: state && state.listener ? 'anchor' : '' }).catch(() => {});
   }
   function load(e, autoplay, position = 0) {
     const serial = ++loadSerial;
     // A song found, then loaded again as its saved copy, keeps the clock of its tap.
     const again = startClock && startClock.title === (e && e.title) && startClock.pending;
     if (autoplay && e && !again) startClock = { t0: performance.now(), title: e.title, video: e.yt || '', saved: !e.pending, pending: !!e.pending };
+    if (autoplay) pausedByPerson = false;
     if (e && e.pending) {
       flushListen(P.current);
       P.current = e; P.started = false;
@@ -608,9 +637,16 @@
         if (startClock && e.idx) { startClock.find = sinceTap(); startClock.video = e.yt || ''; }
         const saved = resolveEntry(e);
         const stream = e.yt && !e.noStream ? act('ares.song_stream', { id: e.yt }).catch(() => null) : Promise.resolve(null);
+        // Looked up ahead: the opening seconds are on the host already. The page asks for
+        // them at the same moment as it asks the host to start (one round trip, not two);
+        // if the host can't stream after all, the player moves to the saved copy.
+        if (e.yt && !e.noStream && prepared.has(e.yt)) {
+          if (startClock) { startClock.ready = sinceTap(); startClock.ahead = true; }
+          return playStream(e, '/api/partial/' + e.yt, autoplay, saved, fail);
+        }
         return stream.then((s) => {
           if (serial !== loadSerial) return;
-          if (startClock && s && s.url) startClock.ready = sinceTap();
+          if (startClock && s && s.url) { startClock.ready = sinceTap(); startClock.ahead = !!s.ahead; }
           if (s && s.url) return playStream(e, s.url, autoplay, saved, fail);
           return saved.then((r) => { if (serial === loadSerial) return load(r, autoplay, position); });
         });
@@ -802,8 +838,10 @@
     $('np-speed-label').textContent = (v === 1 ? '1' : String(v)) + '×';
     saveSoon(); positionState();
   }
+  let pausedByPerson = false;
   function togglePlay() {
     if (!P.current) { if (P.queue.length) next(); return; }
+    pausedByPerson = !audio.paused;
     // A song still being found starts again; one already playing from its download pauses.
     if (P.current.pending && !audio.getAttribute('src')) { failStreak = 0; load(P.current, true); return; }
     if (audio.paused) audio.play().then(() => { P.started = true; }).catch(e => toast(e.message, true)); else audio.pause();
@@ -1027,7 +1065,12 @@
   window.aresNativeControl = (cmd) => {
     if (typeof cmd !== 'string') return;
     if (cmd === 'play') { if (!P.current) { if (P.queue.length) next(); return; } audio.play().then(() => { P.started = true; }).catch(() => {}); }
-    else if (cmd === 'pause') audio.pause();
+    else if (cmd === 'pause') {
+      // A pause from the lock screen while a tapped song is still starting is Android's,
+      // not the person's (it comes when the player's audio first opens): the song carries on.
+      if (startClock && P.current && !P.started) { console.warn('Ares: a pause came from the lock screen while ' + P.current.title + ' was starting; carrying on'); return; }
+      audio.pause();
+    }
     else if (cmd === 'next') next();
     else if (cmd === 'prev') prev();
     else if (cmd.startsWith('seek:')) { const ms = Number(cmd.slice(5)); if (isFinite(ms) && ms >= 0) { seekTo(ms / 1000); positionState(); } }
@@ -1045,6 +1088,21 @@
     audio.playbackRate = P.speed;
     tick();
   });
+  // A tapped song that has loaded starts by itself (APV, Dec 25: a song sat loaded, at 0:00
+  // with the play button showing, until the player bar was tapped). Unless the person paused
+  // it, a song that can play and hasn't started a moment after it could is started.
+  function nudgeSoon(why) {
+    const m = startClock, cur = P.current;
+    if (!m || !cur || !audio.paused || pausedByPerson || !audio.getAttribute('src')) return;
+    setTimeout(() => {
+      if (startClock !== m || P.current !== cur || !audio.paused || pausedByPerson || audio.readyState < 3) return;
+      console.warn('Ares: ' + cur.title + ' ' + why + ' before it started; starting it');
+      m.nudged = true;
+      audio.play().catch((err) => console.warn('Ares: starting ' + cur.title + ': ' + err.message));
+    }, 600);
+  }
+  audio.addEventListener('canplay', () => nudgeSoon('could play but hadn’t'));
+  audio.addEventListener('pause', () => nudgeSoon('was paused, not by you,'));
   audio.addEventListener('playing', () => { if (startClock && P.current && startClock.title === P.current.title) startReported(); else startClock = null;
     if (P.current) console.info('Ares: playing ' + P.current.title); failStreak = 0; lastFailure = ''; if (P.current) delete P.current.failed; P.started = true; markPlaying(); });
   audio.addEventListener('play', () => { renderPlaying(); positionState(); listenAt = performance.now(); });
@@ -2146,9 +2204,11 @@
   }));
 
   // Index songs become player entries that find their audio when they come up.
+  const idxNames = new Map(); // index artist id -> name, for an artist page opened by id
   function idxEntry(s) {
     const saved = s.local && savedTracks.find(it => it.local_file && it.track === s.local && it.available);
     if (saved) return Object.assign(entryFromLib(saved), { idx: s.id, artistId: s.artist_id, albumId: s.album_id });
+    if (s.artist_id && s.artist) idxNames.set(s.artist_id, s.artist);
     return { artist: 'idx', track: s.id, idx: s.id, pending: true, miss: s.miss || '', title: s.title, name: s.artist, artistId: s.artist_id,
       albumId: s.album_id, album: s.album, artwork: null, durationMs: s.length_ms || 0, credits: [] };
   }
@@ -2216,13 +2276,13 @@
       menu: () => [
         { label: 'Play next', icon: 'i-play', fn: () => queueAdd([e], true) },
         { label: 'Add to queue', icon: 'i-queue', fn: () => queueAdd([e], false) },
-        e.ytArtist ? { label: 'Go to artist', icon: 'i-people', fn: () => openYTArtist(e.ytArtist) } : e.artistId ? { label: 'Go to artist', icon: 'i-people', fn: () => openIndexArtist(e.artistId) } : null,
+        e.ytArtist ? { label: 'Go to artist', icon: 'i-people', fn: () => openYTArtist(e.ytArtist) } : e.artistId ? { label: 'Go to artist', icon: 'i-people', fn: () => openIndexArtist(e.artistId, false, e.name) } : null,
         albumMenuItem(e),
         videoOf(e) ? { label: 'Open in YouTube', icon: 'i-play', fn: () => openYouTube(videoOf(e)) } : null,
         ...(e.pending ? [] : trackMenuItems(e).filter(x => x && !['Play next', 'Add to queue', 'Go to artist', 'Go to album', 'Go to single'].includes(x.label))),
       ] });
     if (e.yt) row.dataset.source = 'yt';
-    if (e.idx && e.pending) row.addEventListener('pointerdown', () => findVideo(e), { passive: true });
+    if (e.pending && (e.idx || e.yt)) row.addEventListener('pointerdown', () => prepareAhead([e]), { passive: true });
     return row;
   }
   function artistTile(a) {
@@ -2232,7 +2292,7 @@
       return c;
     }
     const meta = [a.type === 'Person' ? 'Artist' : a.type || 'Artist', a.country].filter(Boolean).join(' · ');
-    const c = card({ artist: '', title: a.name, name: '' }, { round: true, art: '', sub: meta, label: 'Open ' + a.name, onClick: () => openIndexArtist(a.id) });
+    const c = card({ artist: '', title: a.name, name: '' }, { round: true, art: '', sub: meta, label: 'Open ' + a.name, onClick: () => openIndexArtist(a.id, false, a.name) });
     // The index has no pictures; Home brings YouTube Music's (initials until it arrives).
     if (a.thumb) c.querySelector('.art').replaceWith(idxArt(a.name, 'tile round', ytImg(a.thumb)));
     return c;
@@ -2251,7 +2311,7 @@
   }
   // An artist from your listening: its YouTube Music picture and page, else the index's page.
   function listenedArtistTile(a) {
-    const open = a.yt_id ? () => openYTArtist(a.yt_id) : a.index_id ? () => openIndexArtist(a.index_id) : () => { show('search'); runSearch(a.name); };
+    const open = a.yt_id ? () => openYTArtist(a.yt_id) : a.index_id ? () => openIndexArtist(a.index_id, false, a.name) : () => { show('search'); runSearch(a.name); };
     const c = card({ artist: '', title: a.name, name: '' }, { round: true, art: '', sub: 'Artist', label: 'Open ' + a.name, onClick: open });
     c.querySelector('.art').replaceWith(idxArt(a.name, 'tile round', a.thumb ? ytImg(a.thumb) : ''));
     c.dataset.artist = fold(a.name);
@@ -2314,6 +2374,7 @@
     const box = el('div');
     drawResults(box, r);
     shown.dataset.loading = r.loading ? '1' : '';
+    prepareResultsSoon();
     if (box.innerHTML === shown.innerHTML) return;
     shown.replaceChildren(...box.childNodes);
   }
@@ -2382,7 +2443,7 @@
       if (topArtist) {
         inner.append(idxArt(topArtist.name, 'lg round', ytImg(topArtist.thumb)));
         const t = el('div', 'top-txt'); t.append(el('div', 'top-title', topArtist.name), el('div', 't2', ['Artist', topArtist.country].filter(Boolean).join(' · ')));
-        const acts = el('div', 'row-actions'); acts.append(button('Open', 'primary', () => topArtist.yt ? openYTArtist(topArtist.id) : openIndexArtist(topArtist.id)));
+        const acts = el('div', 'row-actions'); acts.append(button('Open', 'primary', () => topArtist.yt ? openYTArtist(topArtist.id) : openIndexArtist(topArtist.id, false, topArtist.name)));
         t.append(acts); inner.append(t);
       } else if (songs.length) {
         const e = songs[0];
@@ -2390,7 +2451,7 @@
         const t = el('div', 'top-txt'); t.append(el('div', 'top-title', e.title), el('div', 't2', ['Song', e.name].join(' · ')));
         const acts = el('div', 'row-actions'); acts.append(button('Play', 'primary', () => playSongRadio(e)));
         if (e.ytArtist) acts.append(button('Artist', 'plain', () => openYTArtist(e.ytArtist)));
-        else if (e.artistId) acts.append(button('Artist', 'plain', () => openIndexArtist(e.artistId)));
+        else if (e.artistId) acts.append(button('Artist', 'plain', () => openIndexArtist(e.artistId, false, e.name)));
         t.append(acts); inner.append(t);
       }
       if (inner.children.length) { tc.append(inner); box.append(tc); }
@@ -2410,7 +2471,7 @@
       songs.forEach((e, i) => box.append(songRow(e, songs, i)));
     } else if (searchFilter === 'artists') {
       if (!artists.length && !peerArtists.length) box.append(el('p', 'empty-note', 'No artists match.'));
-      for (const a of artists) box.append(resultRow({ art: idxArt(a.name, 'sm round', ytImg(a.thumb)), title: a.name, sub: ['Artist', a.country, a.disambiguation].filter(Boolean).join(' · '), onTap: () => a.yt ? openYTArtist(a.id) : openIndexArtist(a.id) }));
+      for (const a of artists) box.append(resultRow({ art: idxArt(a.name, 'sm round', ytImg(a.thumb)), title: a.name, sub: ['Artist', a.country, a.disambiguation].filter(Boolean).join(' · '), onTap: () => a.yt ? openYTArtist(a.id) : openIndexArtist(a.id, false, a.name) }));
       for (const h of peerArtists) box.append(resultRow({ art: artBox(artURL(h.artist, h.artwork), 'sm round'), title: h.name, sub: 'Artist · On Ares', onTap: () => openArtist(h.artist) }));
     } else if (searchFilter === 'albums') {
       if (!albums.length) box.append(el('p', 'empty-note', 'No albums match.'));
@@ -2450,7 +2511,7 @@
   async function goArtist(e) {
     if (!e) return;
     if (e.ytArtist) return openYTArtist(e.ytArtist);
-    if (e.artistId) return openIndexArtist(e.artistId);
+    if (e.artistId) return openIndexArtist(e.artistId, false, e.name);
     if (!e.draftHash && e.artist && e.artist !== 'idx' && e.artist !== 'yt') return openArtist(e.artist);
     const y = await act('ares.yt_search', { query: e.name }).catch(() => null);
     const hit = y && (y.artists || []).find(x => nameLike(e.name, x.name));
@@ -2458,16 +2519,51 @@
     const r = await act('ares.index_search', { query: e.name, live: true });
     const name = (e.name || '').toLocaleLowerCase();
     const a = (r.artists || []).find(x => x.name.toLocaleLowerCase() === name);
-    if (a) return openIndexArtist(a.id);
+    if (a) return openIndexArtist(a.id, false, a.name);
     toast('No artist page for ' + e.name + ' yet', true);
   }
-  async function openIndexArtist(id, fromHistory) {
-    const box = $('artist');
+  // The YouTube Music artist with this name, looked up once per name.
+  const ytArtistIds = new Map();
+  function ytArtistFor(name) {
+    if (!name) return Promise.resolve(null);
+    const k = fold(name);
+    if (!ytArtistIds.has(k)) ytArtistIds.set(k, act('ares.yt_artist_find', { name }).then((y) => (y && y.id ? y : null)).catch(() => { ytArtistIds.delete(k); return null; }));
+    return ytArtistIds.get(k);
+  }
+  // An index artist's page opens from whichever answers first (Dec 25: Dion's page waited
+  // on the music index, then showed one song and a letter). The index has a few seconds;
+  // when it is slow, down or has only part of the page, the same artist's YouTube Music
+  // page opens instead, with its picture, songs and every release. YouTube Music is asked
+  // alongside, so a page the index fills still gets the artist's picture.
+  async function openIndexArtist(id, fromHistory, name) {
+    const box = $('artist'), hash = '#idx-artist/' + id;
     box.replaceChildren(el('div', 'skeleton-row'), el('div', 'skeleton-row'));
     show('artist', true);
-    if (fromHistory) history.replaceState({ depth: navDepth() }, '', '#idx-artist/' + id); else navTo('#idx-artist/' + id);
-    const v = await act('ares.index_artist', { id });
-    if (location.hash !== '#idx-artist/' + id) return;
+    if (fromHistory) history.replaceState({ depth: navDepth() }, '', hash); else navTo(hash);
+    name = name || idxNames.get(id) || '';
+    const idx = act('ares.index_artist', { id }).then((v) => ({ v }), (err) => ({ err }));
+    let yt = ytArtistFor(name);
+    const first = await Promise.race([idx, new Promise((ok) => setTimeout(() => ok(null), 2500))]);
+    if (location.hash !== hash) return;
+    const full = (r) => r && r.v && !r.v.error && (r.v.albums || []).length;
+    if (!full(first)) {
+      if (!name) { const r = await idx; name = (r.v && r.v.artist && r.v.artist.name) || ''; yt = ytArtistFor(name); }
+      const y = await yt;
+      if (location.hash !== hash) return;
+      if (y) { console.info('Ares: ' + name + ': the music index was slow or partial, opening YouTube Music\'s page'); return openYTArtist(y.id, true); }
+    }
+    const got = await idx;
+    if (location.hash !== hash) return;
+    if (got.err) {
+      box.replaceChildren(backButton(), el('p', 'empty-note', got.err.message), button('Try again', 'primary', () => openIndexArtist(id, true, name)));
+      return;
+    }
+    const v = got.v;
+    yt.then((y) => { // the index has no pictures: YouTube Music's, when it comes
+      const hero = box.querySelector('.artist-hero .art.hero');
+      if (y && y.thumb && hero && location.hash === hash) hero.replaceWith(idxArt(v.artist.name, 'hero round', ytImg(y.thumb)));
+    });
+    if (v.refreshing) setTimeout(() => { if (location.hash === hash) openIndexArtist(id, true, name); }, 8000);
     box.replaceChildren();
     const back = button('Back', 'plain back', () => { if (navDepth() > 0) history.back(); else show(tabBefore); }); back.prepend(svg('i-down', 18));
     const a = v.artist;
@@ -2482,7 +2578,11 @@
     if (songs.length) acts.append(button('Play', 'primary', () => playCollection(songs, a.name)), button('Shuffle', 'plain', () => playCollection(shuffleArray(songs.slice()), a.name)));
     info.append(acts); hero.append(info);
     box.append(back, hero);
-    if (v.error && !(v.albums || []).length) box.append(el('p', 'hint', 'The music index didn’t answer just now, so some albums may be missing.'));
+    if (v.error && !(v.albums || []).length) {
+      const note = el('p', 'hint', v.refreshing ? 'The music index is slow right now, so albums come in when it answers. ' : 'The music index didn’t answer just now, so some albums may be missing. ');
+      note.append(button('Try again', 'link-btn', () => openIndexArtist(id, true, name)));
+      box.append(note);
+    }
     if (!songs.length) {
       // Nothing saved from the index yet: fill the page from YouTube Music.
       const s = el('section', 'result-sec'); s.append(el('h2', null, 'Songs'), el('div', 'skeleton-row'));
@@ -2743,7 +2843,7 @@
     hero.append(savedArt ? artBox(artURL(savedArt.artist, savedArt.artwork), 'hero') : idxArt(al.title, 'hero', coverURL(al.id)));
     const info = el('div', 'hero-txt');
     const total = songs.reduce((t, e) => t + (e.durationMs || 0), 0);
-    const by = el('button', 'link-btn', al.artist); by.type = 'button'; by.addEventListener('click', guard(() => openIndexArtist(al.artist_id)));
+    const by = el('button', 'link-btn', al.artist); by.type = 'button'; by.addEventListener('click', guard(() => openIndexArtist(al.artist_id, false, al.artist)));
     const meta = el('p', 't2'); meta.append(by, document.createTextNode(' · ' + [al.type || 'Album', al.year, songs.length ? songs.length + ' songs' : '', total ? Math.round(total / 60000) + ' min' : ''].filter(Boolean).join(' · ')));
     info.append(el('span', 'eyebrow', al.type || 'Album'), el('h1', null, al.title), meta);
     const acts = el('div', 'row-actions');
@@ -3691,10 +3791,23 @@
       const left = el('div', 'd1', d.name + (d.this ? ' (this device)' : ''));
       const right = el('div', 'd2', d.last_change ? 'Changed ' + ago(d.last_change) : d.seen ? 'Seen ' + ago(d.seen) : 'Nothing yet');
       if (d.version && state.about?.version && d.version !== state.about.version) {
-        right.append(el('div', 'old', 'Ares ' + d.version + (vnewer(state.about.version, d.version) ? ': update it' : '')));
+        right.append(el('div', 'old', 'Ares ' + d.version + ' when it last synced'));
       }
       row.append(left, right); list.append(row);
     }
+  }
+  // The phone app and the Anchor's Ares on different versions, said plainly (APV, Dec 25: an
+  // "update Ares" note after updating, which was the phone's old version from before).
+  let versionsTold = false;
+  function checkVersions() {
+    const line = $('s-versions');
+    let app = '';
+    try { app = window.AresNative && typeof window.AresNative.appVersion === 'function' ? String(window.AresNative.appVersion() || '') : ''; } catch (_) {}
+    const host = (state && state.about && state.about.version) || '';
+    if (!app || !host || !state.listener || app === host) { line.hidden = true; return; }
+    const msg = 'Your Anchor runs Ares ' + host + ' and this phone runs ' + app + '. ' + (vnewer(app, host) ? 'Update Ares on your Anchor in Sol, and they’ll match.' : 'Update Ares on this phone, and they’ll match.');
+    line.textContent = msg; line.hidden = false;
+    if (!versionsTold) { versionsTold = true; toast(msg); }
   }
   const vnewer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
   $('s-home-device').addEventListener('click', async () => {
@@ -3735,22 +3848,49 @@
     toast('Your library is now shared through Sol Drive');
     loadSettings();
   }));
+  // The last starts, step by step, as a list and as text to copy (APV's numbers from a real
+  // phone and Anchor are the only real ones there are).
+  let startRows = [];
+  const startParts = (r) => {
+    const secs = (ms) => (ms / 1000).toFixed(1) + ' s';
+    const parts = [r.saved ? 'saved' : 'from its download'];
+    if (r.ahead) parts.push('ready ahead');
+    if (r.find_ms) parts.push('found ' + secs(r.find_ms));
+    if (r.ready_ms) parts.push('host ready ' + secs(r.ready_ms));
+    if (r.ytdlp_ms) parts.push('yt-dlp ' + secs(r.ytdlp_ms) + (r.warm ? '' : ', first of the day'));
+    if (r.nudged) parts.push('started by Ares after it loaded');
+    if (r.through) parts.push('through My Anchor');
+    return parts;
+  };
   $('s-starts').addEventListener('toggle', async () => {
     if (!$('s-starts').open) return;
     const list = $('s-start-list');
     const secs = (ms) => (ms / 1000).toFixed(1) + ' s';
     let rows = [];
     try { rows = await act('ares.start_times'); } catch (_) {}
+    startRows = rows;
+    $('s-start-copy').hidden = !rows.length;
     list.replaceChildren(...(rows.length ? rows.map(r => {
-      const parts = [r.saved ? 'saved' : 'from its download'];
-      if (r.find_ms) parts.push('found ' + secs(r.find_ms));
-      if (r.ready_ms) parts.push('ready ' + secs(r.ready_ms));
-      if (r.ytdlp_ms) parts.push('yt-dlp ' + secs(r.ytdlp_ms) + (r.warm ? '' : ', first of the day'));
-      if (r.through) parts.push('through My Anchor');
       const li = el('li');
-      li.append(el('strong', null, secs(r.sound_ms)), document.createTextNode(' ' + r.title), el('span', 'hint', parts.join(' · ')));
+      li.append(el('strong', null, secs(r.sound_ms)), document.createTextNode(' ' + r.title), el('span', 'hint', startParts(r).join(' · ')));
       return li;
     }) : [el('li', 'hint', 'Play a song, then look here.')]));
+  });
+  $('s-start-copy').addEventListener('click', async () => {
+    const about = (state && state.about) || {};
+    let app = '';
+    try { app = window.AresNative?.appVersion ? window.AresNative.appVersion() : ''; } catch (_) {}
+    const text = ['Ares ' + (about.version || '?') + (app ? ', phone app ' + app : '') + ': how fast songs started, from the tap to the first sound']
+      .concat(startRows.map(r => new Date(r.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '  ' +
+        (r.sound_ms / 1000).toFixed(1) + ' s  ' + r.title + '  (' + startParts(r).join(', ') + ')')).join('\n');
+    let done = false;
+    try { await navigator.clipboard.writeText(text); done = true; } catch (_) {}
+    if (!done) {
+      const t = el('textarea'); t.value = text; document.body.append(t); t.select();
+      try { done = document.execCommand('copy'); } catch (_) {}
+      t.remove();
+    }
+    toast(done ? 'Copied. Paste it in a message.' : 'Couldn’t copy here. Long-press the list to select it instead.');
   });
   async function loadSettings() {
     state = await api('/api/state'); applyAppearance(state.appearance);
@@ -3758,6 +3898,7 @@
     // Which Ares this page talks to: this phone's own, or the computer's it is connected to.
     const about = state.about || {};
     $('s-about').textContent = about.version ? 'Ares ' + about.version + ', running on ' + (about.where || 'this computer') + '.' : '';
+    checkVersions();
     const phoneMode = !!(window.AresNative && typeof window.AresNative.phoneMode === 'function' && window.AresNative.phoneMode());
     $('choose-host').hidden = true;
     $('phone-drive').hidden = !phoneMode;

@@ -160,6 +160,58 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.52: songs on tap for real, and artist pages that always fill in (APV, Dec 24 evening)
+
+APV's numbers on 0.1.51 (phone and homelab both on 0.1.51, through My Anchor): 8 to 9 s from a
+search tap, about 8 s from an artist page; one song sat loaded at 0:00 until the player bar was
+tapped; Dion's artist page waited a long time, then showed one song, a letter for a picture and
+"The music index didn't answer".
+
+Where the seconds went, measured with `TestTapToSoundThroughMyAnchor`
+(`internal/node/tapstart_browser_test.go`): a stand-in yt-dlp that takes real-world time
+(interpreter 0.5 s, YouTube lookup 3 s, thumbnail 0.25 s, first bytes 0.3 s; change with
+`ARES_TAP_*_MS`) and a stand-in Sol that adds delay each way and a round trip per new stream.
+
+| Link each way | 0.1.51 | streams kept open | + looked up ahead |
+|---|---|---|---|
+| 150 ms | 5.4 s | 4.8 s | 0.4 s |
+| 400 ms | 7.3 s | 5.8 s | 0.8 s |
+
+A song tapped before its lookup could start (under a second after the results show) still takes
+the lookup: 5.8 s at 400 ms. That is the floor for a cold song: yt-dlp's interpreter start and
+YouTube's lookup, plus two round trips.
+
+What changed:
+- `internal/node/prepare.go`: `ares.song_prepare` looks up the page's likeliest songs (first two
+  search results, first two songs of an artist or album page, a row being pressed) with
+  `yt-dlp --skip-download --write-info-json`, then fetches the first 192 KB from the address in the
+  info file. A tap streams those bytes at once (`servePartial` head mode) while yt-dlp downloads
+  from the same info file (`--load-info-json`, no second lookup); the file must start with the
+  same bytes or the stream stops and the saved copy plays. Limits: one at a time, 12 per 10 min,
+  queue of 3 newest, once an hour per song, kept an hour. A tap waits at most 1.5 s for its own
+  song's lookup under way, then stops it and downloads as before. The 0.1.51 warm-up after a
+  search is gone (the lookup ahead fills the cache).
+- `internal/listener/client.go` and `internal/node/listener.go`: the phone keeps up to 8 Sol
+  streams open (45 s idle; the Anchor keeps them 90 s). Before, every request opened a new
+  stream, a round trip each. Older Anchors still close after one answer; that works as before.
+- The page asks for `/api/partial/<id>` at the same moment as `ares.song_stream` for a song it
+  knows is ready; the host waits up to 4 s for the start to arrive.
+- A tapped song that loaded but didn't start is started 0.6 s later unless the person paused it;
+  a lock-screen pause while a tapped song is starting is ignored. Both are logged, and the start
+  time is marked `nudged`. Test: `TestTappedSongStartsWhenPausedBeforeItPlays`.
+- Settings > How fast songs start: "Copy as text", step by step, with both versions.
+- Settings says when the phone app and the Anchor's Ares differ (`AresNative.appVersion`), and
+  device rows say "Ares X when it last synced" (the phone's row was stale in My Anchor mode).
+- Artist pages: `mbGet` books its turn and waits outside the lock (one slow request held the
+  gate through its retries). `IndexArtist` waits 2.5 s (8 s for an artist never fetched) and
+  the fetch carries on behind it (`Refreshing`). The page opens the same artist's YouTube Music
+  page (`ares.yt_artist_find`, cached like Home's pictures) when the index is slow, down or has
+  only part of the page; with neither, it shows what's saved and Try again. Tests:
+  `TestArtistPageWhenTheIndexIsDownSlowOrBusy`, `TestArtistPageWithoutTheIndexInBrowser`.
+
+Needs APV's phone and homelab: the real start times (Copy as text), whether the lock-screen pause
+was what held songs, and whether Sol streams kept open stay healthy over a long session.
+
 ## 0.1.51: songs on tap, Play next ready, alive after a pause, full-screen player, accent (APV, Dec 25)
 
 - Start time. YouTube can't be reached from the build machines, so nothing here measures a

@@ -37,6 +37,8 @@ type songJob struct {
 	mu       sync.Mutex
 	file     *os.File // the file yt-dlp writes; kept open, so it stays readable after renames
 	mime     string
+	head     []byte // the song's opening bytes, fetched ahead (prepare.go); played before the file
+	headMime string
 	ended    time.Time
 	readyOne sync.Once
 }
@@ -199,6 +201,29 @@ func (n *Node) StreamSong(ctx context.Context, id string) (map[string]string, er
 	if !songID.MatchString(id) {
 		return nil, sol.Errorf("bad_request", "Not a Songs result.")
 	}
+	// A song looked up ahead plays its opening seconds at once, while yt-dlp downloads the
+	// rest from the same address (prepare.go). A lookup still running for it is waited for
+	// a moment: it is further on than a new one would be.
+	if e := n.waitPrepared(ctx, id, prepareTapWait); e != nil && len(e.head) > 0 {
+		j := n.songJobFor(id, false)
+		j.mu.Lock()
+		if j.head == nil && j.file == nil {
+			j.head, j.headMime = e.head, e.mime
+		}
+		ok := j.head != nil || j.file != nil
+		j.mu.Unlock()
+		select {
+		case <-j.done:
+			ok = false
+		default:
+		}
+		if ok {
+			n.songs.jm.Lock()
+			n.songs.streams[id] = j
+			n.songs.jm.Unlock()
+			return map[string]string{"url": "/api/partial/" + id, "ahead": "1"}, nil
+		}
+	}
 	j := n.songJobFor(id, false)
 	wait := time.NewTimer(25 * time.Second)
 	defer wait.Stop()
@@ -238,14 +263,35 @@ func (n *Node) servePartial(w http.ResponseWriter, r *http.Request) {
 	j := n.songs.streams[id]
 	n.songs.jm.Unlock()
 	gone := func() { writeErr(w, sol.Errorf("not_found", "This song is no longer downloading. Play it again.")) }
-	if !songID.MatchString(id) || j == nil {
+	if !songID.MatchString(id) {
+		gone()
+		return
+	}
+	// The page asks for a song looked up ahead at the same moment as it asks for the song to
+	// start (one round trip to the Anchor, not two): wait a moment for the start to arrive.
+	if j == nil && n.preparedSong(id) != nil {
+		for i := 0; i < 80 && j == nil; i++ {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+			n.songs.jm.Lock()
+			j = n.songs.streams[id]
+			n.songs.jm.Unlock()
+		}
+	}
+	if j == nil {
 		gone()
 		return
 	}
 	j.mu.Lock()
-	f, mime := j.file, j.mime
+	f, mime, head := j.file, j.mime, j.head
+	if mime == "" {
+		mime = j.headMime
+	}
 	j.mu.Unlock()
-	if f == nil {
+	if f == nil && head == nil {
 		gone()
 		return
 	}
@@ -253,7 +299,7 @@ func (n *Node) servePartial(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	select {
 	case <-j.done:
-		if j.err != nil {
+		if j.err != nil || f == nil {
 			gone()
 			return
 		}
@@ -271,8 +317,40 @@ func (n *Node) servePartial(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	flusher, _ := w.(http.Flusher)
-	buf := make([]byte, 64<<10)
+	flush := func() {
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
 	var off int64
+	checked := head == nil
+	if head != nil {
+		// The opening seconds go out at once; the rest follows from yt-dlp's file, which
+		// must start with the same bytes.
+		if _, err := w.Write(head); err != nil {
+			return
+		}
+		flush()
+		off = int64(len(head))
+		for f == nil {
+			select {
+			case <-j.done:
+				j.mu.Lock()
+				f = j.file
+				j.mu.Unlock()
+				if j.err != nil || f == nil {
+					panic(http.ErrAbortHandler)
+				}
+			case <-r.Context().Done():
+				return
+			case <-time.After(50 * time.Millisecond):
+				j.mu.Lock()
+				f = j.file
+				j.mu.Unlock()
+			}
+		}
+	}
+	buf := make([]byte, 64<<10)
 	idle := time.Now()
 	for {
 		j.mu.Lock()
@@ -285,15 +363,21 @@ func (n *Node) servePartial(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			panic(http.ErrAbortHandler)
 		}
-		if avail := st.Size(); avail > off {
+		if !checked && st.Size() >= int64(len(head)) {
+			got := make([]byte, len(head))
+			if _, err := f.ReadAt(got, 0); err != nil || string(got) != string(head) {
+				n.logf("ares: %s: the download doesn't start like the opening seconds played; stopping the stream", id)
+				panic(http.ErrAbortHandler)
+			}
+			checked = true
+		}
+		if avail := st.Size(); checked && avail > off {
 			k, err := f.ReadAt(buf[:min(int64(len(buf)), avail-off)], off)
 			if k > 0 {
 				if _, werr := w.Write(buf[:k]); werr != nil {
 					return
 				}
-				if flusher != nil {
-					flusher.Flush()
-				}
+				flush()
 				off += int64(k)
 				idle = time.Now()
 			}
@@ -307,8 +391,11 @@ func (n *Node) servePartial(w http.ResponseWriter, r *http.Request) {
 			if j.err != nil {
 				panic(http.ErrAbortHandler)
 			}
-			if st2, err := f.Stat(); err == nil && st2.Size() > off {
+			if st2, err := f.Stat(); err == nil && (st2.Size() > off || !checked && st2.Size() >= int64(len(head))) {
 				continue
+			}
+			if !checked {
+				panic(http.ErrAbortHandler) // the whole song is shorter than what was played
 			}
 			return // the whole song has been sent
 		case <-r.Context().Done():
