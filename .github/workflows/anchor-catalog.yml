@@ -56,7 +56,8 @@ jobs:
           sha256sum ares-anchor-catalog.tsv.gz > ares-anchor-catalog.sha256
           cat ares-anchor-catalog.sha256
           ls -l ares-anchor-catalog.tsv.gz
-          zcat ares-anchor-catalog.tsv.gz | head -c 400 || true; echo
+      - name: Read it as an Anchor would
+        run: ARES_CATALOG_FILE="$PWD/ares-anchor-catalog.tsv.gz" go test ./internal/node -run '^TestCatalogFile$' -count=1 -v
       - name: Attach to the music-index release
         env:
           GH_TOKEN: ${{ github.token }}
