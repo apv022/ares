@@ -160,6 +160,39 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.54: the Anchor's music catalog (APV, Dec 25: "Build the catalog")
+
+APV picked the cut measured in 0.1.52 below ("seed-or-5"): every artist in the phone's search
+index plus every artist with five or more albums, EPs or singles. About 212,000 artists and
+2.9 million release groups, about 110 MB to download and about 200 MB on disk.
+
+- **Built on GitHub:** `.github/workflows/anchor-catalog.yml`, on the 4th and 19th of each
+  month and on dispatch (or a push to `build/anchor-catalog`). It downloads MusicBrainz's
+  newest full export (CC0 core data), keeps seven tables, runs
+  `go run ./cmd/aresdisco -cut seed-or-5 -file ares-anchor-catalog.tsv.gz`, and attaches the file
+  and `ares-anchor-catalog.sha256` to the `music-index` pre-release (never "latest", so app
+  releases are untouched). Never download MusicBrainz dumps outside that workflow.
+- **Anchor only:** `internal/node/catalog.go`. `StartCatalogFetch` looks 90 s after start and
+  daily; `FetchCatalog` does nothing unless Sol says this device is the Anchor. It downloads
+  when there is no copy or the copy is two weeks old and the checksum changed, streams the gzip
+  to a temp file, checks the sha256, unpacks to `anchor-catalog.tsv` beside the node's data. A
+  bad or mismatched download changes nothing. Phones never get it.
+- **Read from disk:** one artist per line, `artist-mbid TAB name TAB rg|kind|year|title ...`,
+  newest first. Memory holds only each line's offset and a 3-letter word-prefix index of names:
+  at full size (made-up 212,000 artists, 222 MB, `ARES_CATALOG_SCALE=1 go test -run
+  TestCatalogScale ./internal/node`) it reads in about 1 s and keeps 38 MB; an artist lookup is a
+  seek, about 0.06 ms; a name search about 1 ms.
+- **Used by:** `IndexArtist` opens a stale or unknown artist from the catalog first (no
+  MusicBrainz wait), saves the discography into the normal index, and the page then fills in as
+  before (YouTube Music pictures, songs from the index). `SearchIndex` adds catalog artists when
+  the index has fewer than 10. Album pages still fetch track lists from MusicBrainz (TASKS 14b).
+- **Settings:** a line says how many artists the Anchor's catalog has, its size and date
+  (`ares.catalog_status`, also allowed through the listener so the phone on My Anchor sees it).
+- **Tests:** `internal/node/catalog_test.go` with made-up artists: opens offline while
+  MusicBrainz hangs, newest first with kinds and years, the last line by offset, search, no second
+  download, bad checksum refused, never on a non-Anchor.
+- **Not yet seen:** the first real build's size, and APV's homelab opening an artist page from it.
+
 ## 0.1.53: a tap goes first on a one-core Anchor (APV, Dec 24, 10 PM: still about 9 s)
 
 APV on 0.1.52, every device updated: about 9 s a song (Eleanor Rigby, never played), on all

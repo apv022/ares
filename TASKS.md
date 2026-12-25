@@ -21,8 +21,14 @@
 13b. [ ] Ask APV for Settings > How fast songs start > Copy as text on 0.1.53 (it now has each
     lookup's steps, cores and JS runtime) and decide: resolver that stays running, Node on the
     homelab, or both.
-14. [ ] A bigger local music index for the Anchor (APV, Dec 25: "Can I not just download music
-    brains?"): measure sizes first and report a cut to APV before it downloads by default.
+14. [x] The Anchor's music catalog (APV, Dec 25: "Build the catalog", 0.1.54): whole
+    discographies for about 212,000 artists, built on GitHub twice a month
+    (`.github/workflows/anchor-catalog.yml`), downloaded by the Anchor only, read from disk
+    (`internal/node/catalog.go`). Still to see: the first real build's size, and APV's homelab
+    opening an artist page from it.
+14b. [ ] Album pages from the catalog too: it has titles, kinds and years but no track lists
+    (those still come from MusicBrainz when an album opens). Adding tracks roughly triples the
+    file; measure before doing it.
 15. Later, if APV's numbers say so: a resolver that stays running (saves yt-dlp's interpreter
     start, about half a second, on cold taps only).
 16. Peers over Nostr (below).

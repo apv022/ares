@@ -558,6 +558,18 @@ func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResu
 	for i := 0; i < len(artists) && i < 10; i++ {
 		res.Artists = append(res.Artists, artists[i].v)
 	}
+	// The Anchor's catalog knows many more artists than the search index (catalog.go).
+	if len(res.Artists) < 10 {
+		have := map[string]bool{}
+		for _, a := range res.Artists {
+			have[a.ID] = true
+		}
+		for _, a := range n.searchCatalog(q, 10) {
+			if !have[a.ID] && len(res.Artists) < 10 {
+				res.Artists = append(res.Artists, a)
+			}
+		}
+	}
 	var albums []scored[IndexAlbum]
 	for _, a := range m.searchAlbumsLocked(q) {
 		if s := max(fuzzyContains(q, a.Title)*2, fuzzyContains(q, a.Title, a.Artist), fuzzyContains(q, a.Artist)); s > 0 {
@@ -912,6 +924,32 @@ func (n *Node) IndexArtist(ctx context.Context, id string) (*IndexArtistPage, er
 	a := m.data.Artists[id]
 	stale := a == nil || a.Fetched.IsZero() || n.now().Sub(a.Fetched) > indexRefresh
 	m.mu.Unlock()
+	// The Anchor's catalog (catalog.go) has the whole discography: the page opens from it,
+	// with no wait for MusicBrainz.
+	if stale {
+		if name, albums, ok := n.catalogArtist(id); ok {
+			m.mu.Lock()
+			x := m.data.Artists[id]
+			if x == nil {
+				x = &IndexArtist{ID: id, Name: clip(name, 200)}
+				m.data.Artists[id] = x
+			}
+			x.Albums = x.Albums[:0]
+			for i := len(albums) - 1; i >= 0; i-- { // the index keeps them oldest first
+				al := albums[i]
+				if old := m.data.Albums[al.ID]; old != nil {
+					old.Title, old.Type, old.Artist, old.ArtistID, old.Year = al.Title, al.Type, x.Name, id, al.Year
+				} else {
+					m.data.Albums[al.ID] = &al
+				}
+				x.Albums = append(x.Albums, al.ID)
+			}
+			x.Fetched = n.now().UTC()
+			_ = n.saveIndexLocked(m)
+			m.mu.Unlock()
+			stale = false
+		}
+	}
 	page := &IndexArtistPage{Albums: []IndexAlbum{}, Songs: []IndexSong{}}
 	if stale {
 		// A page waits a few seconds for MusicBrainz, not as long as MusicBrainz takes: the

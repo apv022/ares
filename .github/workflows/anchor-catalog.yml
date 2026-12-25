@@ -1,0 +1,67 @@
+name: Anchor catalog
+# Builds the Anchor's music catalog (APV, Dec 25: "Build the catalog"): whole discographies,
+# with years and kinds, for everyone in the phone's search index and everyone with five or
+# more albums, EPs or singles, from MusicBrainz's core data dump (mbdump.tar.bz2, CC0), with
+# cmd/aresdisco. It attaches ares-anchor-catalog.tsv.gz and its checksum to the
+# "music-index" pre-release, which is never "latest": app releases come only from pushes to
+# master (android-release.yml), and this workflow never pushes. Only an Anchor downloads it
+# (internal/node/catalog.go).
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 8 4,19 * *' # after MusicBrainz's full exports, and after the Music index run
+  push:
+    branches: ['build/anchor-catalog']
+permissions:
+  contents: read
+concurrency:
+  group: anchor-catalog
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Find the newest full export
+        id: dump
+        run: |
+          set -euo pipefail
+          base=https://data.metabrainz.org/pub/musicbrainz/data/fullexport/
+          latest=$(curl -fsSL --retry 3 "${base}LATEST" | tr -d '[:space:]')
+          test -n "$latest"
+          echo "url=$base$latest/mbdump.tar.bz2" >> "$GITHUB_OUTPUT"
+          echo "name=$latest" >> "$GITHUB_OUTPUT"
+      - name: Download and keep the seven tables needed
+        env:
+          URL: ${{ steps.dump.outputs.url }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -q lbzip2 >/dev/null
+          curl -fsSL --retry 3 "$URL" | lbzip2 -dc | tar -x mbdump/release_group mbdump/release_group_secondary_type_join mbdump/release mbdump/release_country mbdump/release_unknown_country mbdump/artist_credit_name mbdump/artist
+          du -sh mbdump
+      - name: The phone's search index, whose artists the catalog always covers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download music-index --repo "$GITHUB_REPOSITORY" --pattern ares-music-index.json.gz
+      - name: Build the catalog
+        run: |
+          set -euo pipefail
+          go run ./cmd/aresdisco -dump mbdump -seed ares-music-index.json.gz -out catalogs -cut seed-or-5 -file ares-anchor-catalog.tsv.gz
+          sha256sum ares-anchor-catalog.tsv.gz > ares-anchor-catalog.sha256
+          cat ares-anchor-catalog.sha256
+          ls -l ares-anchor-catalog.tsv.gz
+          zcat ares-anchor-catalog.tsv.gz | head -c 400 || true; echo
+      - name: Attach to the music-index release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DUMP: ${{ steps.dump.outputs.name }}
+        run: |
+          set -euo pipefail
+          gh release upload music-index ares-anchor-catalog.tsv.gz ares-anchor-catalog.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          echo "Anchor catalog from MusicBrainz export $DUMP attached." >> "$GITHUB_STEP_SUMMARY"

@@ -45,6 +45,8 @@ func main() {
 	dump := flag.String("dump", "mbdump", "folder with the dump's tables")
 	seed := flag.String("seed", "", "the phone's search index (ares-music-index.json.gz), to measure its artists' whole discographies")
 	out := flag.String("out", "catalogs", "folder for the candidate catalogs")
+	only := flag.String("cut", "", "write only this cut, to -file (the Anchor's catalog: seed-or-5)")
+	file := flag.String("file", "", "with -cut, the catalog file to write")
 	flag.Parse()
 	began := time.Now()
 	if err := os.MkdirAll(*out, 0o755); err != nil {
@@ -183,10 +185,13 @@ func main() {
 	}
 	var results []result
 	for _, c := range cuts {
-		if c.name == "seed-artists" && len(seeded) == 0 {
+		if c.name == "seed-artists" && len(seeded) == 0 || *only != "" && c.name != *only {
 			continue
 		}
 		path := filepath.Join(*out, "anchor-catalog-"+c.name+".tsv.gz")
+		if *only != "" && *file != "" {
+			path = *file
+		}
 		f, err := os.Create(path)
 		if err != nil {
 			log.Fatal(err)

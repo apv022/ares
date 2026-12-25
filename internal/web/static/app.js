@@ -3913,6 +3913,11 @@
     const about = state.about || {};
     $('s-about').textContent = about.version ? 'Ares ' + about.version + ', running on ' + (about.where || 'this computer') + '.' : '';
     checkVersions();
+    act('ares.catalog_status').then((c) => {
+      const line = $('s-catalog');
+      line.hidden = !(c && c.artists);
+      if (c && c.artists) line.textContent = 'Music catalog: whole discographies for ' + c.artists.toLocaleString() + ' artists on this Anchor (' + c.mb + ' MB), updated ' + new Date(c.updated).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + '.';
+    }).catch(() => { $('s-catalog').hidden = true; });
     const phoneMode = !!(window.AresNative && typeof window.AresNative.phoneMode === 'function' && window.AresNative.phoneMode());
     $('choose-host').hidden = true;
     $('phone-drive').hidden = !phoneMode;
