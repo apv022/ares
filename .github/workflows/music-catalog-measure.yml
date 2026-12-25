@@ -1,0 +1,65 @@
+name: Music catalog sizes
+# Measures a bigger local music catalog for the Anchor (APV, Dec 25: "Can I not just download
+# music brains?"): whole discographies with years and kinds, from MusicBrainz's core data dump
+# (mbdump.tar.bz2, CC0). It only reports sizes for a few cuts and keeps the candidate files as
+# a workflow artifact for a week; it publishes nothing and changes no release. Run by hand, or
+# by pushing to a branch named measure/catalog.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['measure/catalog']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Find the newest full export
+        id: dump
+        run: |
+          set -euo pipefail
+          base=https://data.metabrainz.org/pub/musicbrainz/data/fullexport/
+          latest=$(curl -fsSL --retry 3 "${base}LATEST" | tr -d '[:space:]')
+          test -n "$latest"
+          url="$base$latest/mbdump.tar.bz2"
+          size=$(curl -fsSIL --retry 3 "$url" | awk 'tolower($1)=="content-length:"{print $2}' | tr -d '\r' | tail -1)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Export $latest: mbdump.tar.bz2 is $((size / 1000000)) MB"
+          echo "Export $latest: mbdump.tar.bz2 is $((size / 1000000)) MB to download (only seven of its tables are kept)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Download and keep the seven tables needed
+        env:
+          URL: ${{ steps.dump.outputs.url }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -q lbzip2 >/dev/null
+          started=$(date +%s)
+          curl -fsSL --retry 3 "$URL" | lbzip2 -dc | tar -x mbdump/release_group mbdump/release_group_secondary_type_join mbdump/release mbdump/release_country mbdump/release_unknown_country mbdump/artist_credit_name mbdump/artist
+          echo "Downloaded and unpacked in $(( $(date +%s) - started )) s"
+          ls -l mbdump
+          du -sh mbdump
+      - name: The phone's search index, for its artists' whole discographies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download music-index --repo "$GITHUB_REPOSITORY" --pattern ares-music-index.json.gz
+      - name: Measure the cuts
+        run: |
+          set -euo pipefail
+          /usr/bin/time -v go run ./cmd/aresdisco -dump mbdump -seed ares-music-index.json.gz -out catalogs 2> >(tee measure.log >&2)
+          ls -l catalogs
+          {
+            echo '| Cut | Artists | Albums, EPs, singles | With a year | Raw MB | Gzip MB |'
+            echo '|---|---|---|---|---|---|'
+            jq -r '.[] | "| \(.cut) | \(.artists) | \(.release_groups) | \(.with_year*100|floor)% | \(.raw_mb*10|floor/10) | \(.gzip_mb*10|floor/10) |"' catalogs/sizes.json
+            echo
+            grep -E 'Maximum resident set size|Elapsed' measure.log || true
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anchor-catalog-candidates
+          path: catalogs
+          retention-days: 7
