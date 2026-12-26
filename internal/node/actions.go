@@ -807,6 +807,22 @@ var Actions = []Action{
 		}),
 	act("ares.lookups", "List the last yt-dlp lookups of songs, ahead of a tap or after one, step by step.", sol.EffectRead, obj(nil, nil),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Lookups(), nil }),
+	act("ares.lyrics_offset", "Move a saved song's timed lyrics earlier (positive ms) or later (negative), from now on; kept with the song.", sol.EffectWrite,
+		obj([]string{"track", "ms"}, map[string]*sol.Schema{"track": str(), "ms": {Type: "integer"}}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				Track string `json:"track"`
+				MS    int64  `json:"ms"`
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			ms, err := n.SetLyricsOffset(in.Track, in.MS)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"offset_ms": ms}, nil
+		}),
 	act("ares.lyrics_lrclib", "Say, or set with on, whether timed lyrics are looked up on LRCLIB (lrclib.net) for saved songs; it is sent each song's title, artist, album and length.", sol.EffectWrite, obj(nil, map[string]*sol.Schema{"on": boolean()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct {

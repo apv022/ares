@@ -160,6 +160,37 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.57: lyrics fixes from APV's Pixel (Dec 25, 10 PM PT)
+
+APV had 0.1.56's timed lyrics working from the live LRCLIB on the Pixel, then asked for three
+fixes.
+- **Empty space above the lyrics** ("Gap is abysmal"): the karaoke panel had 28vh of top padding
+  so the first line could sit in the middle. Now it starts right under the tabs (4px), and
+  `holdLine` (app.js) scrolls the panel's own scrolling box so the line being sung rests about 30%
+  down; early lines stay at the top while the highlight moves down. 62vh of bottom room lets the
+  last line reach that spot. Blur and dimming now grow with distance up to 6 lines
+  (`data-d` 1 to 6), not just 3.
+- **Timing control** ("move the lyrics up 0.3 seconds, back 0.3 seconds... from then on, it will
+  sync that way"): a small sticky pill at the top of the lyrics: Later, the fix (tap resets),
+  Earlier, in 0.3 s steps, applied at once. A saved song keeps it in its own .lrc as LRC's
+  `[offset:+300]` tag (`ares.lyrics_offset`, `SetLyricsOffset`, `lrcOffset`, `withOffset` in
+  lrclib.go), so it lasts after a reload, follows the song through Sol Drive to the person's
+  other devices, works offline, and survives the lyrics being written again (`keepLyrics` keeps
+  the tag). Positive means earlier, as in LRC. Songs that aren't saved here (an artist's own FLAC)
+  keep the fix in the browser. 0.1.56's browser-only half-second fixes move into the song's file
+  the first time its lyrics open.
+- **Line above the seek bar cut off** (Pixel screenshot): `.np-line` wraps, keeps room for two
+  rows so the player doesn't jump, and a line that needs more gets 13px (`.small`). On a phone it
+  lines up with the title and the seek bar (it started 6px left of them). The full player no
+  longer lets the page behind it scroll (`html:has(dialog.np[open])`).
+- **Tests:** `karaoke_browser_test.go` adds no gap above the first line (phone, desktop, long
+  song), the sung line held at 22 to 38% in the middle and at the end of a 34-line song, an early
+  line not pulled down, blur growing with distance, the timing pill staying in view, the fix saved
+  in the file, kept after a reload and reset; `TestFullPlayerLyricLineShowsInFull` (Pixel width,
+  a 320x640 phone, desktop: whole line, no ellipsis, aligned with the title, no scrolling, bottom
+  row on screen; fails on 0.1.56); `TestLyricsOffsetIsKeptWithTheSong`.
+- **Not seen:** on APV's Pixel, or with Android's larger text setting (tested at 320 px wide).
+
 ## 0.1.56: synced lyrics, karaoke style (APV, Dec 25, 8 PM PT)
 
 APV: synced lyrics like SimpMusic's, "as long as they don't use like a random API"; don't

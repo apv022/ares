@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +19,8 @@ import (
 	ares "github.com/apv022/ares"
 	"github.com/apv022/ares/internal/media"
 	"github.com/apv022/ares/internal/netx"
+	"github.com/apv022/ares/internal/store"
+	"github.com/apv022/sol/sdk/go/sol"
 	"gopkg.in/yaml.v3"
 )
 
@@ -447,4 +450,49 @@ func (n *Node) lyricsSource(lt LocalTrack, text string) string {
 		return "From YouTube Music, not timed"
 	}
 	return "Kept with the song, not timed"
+}
+
+// lrcOffsetTag is LRC's timing tag, "[offset:+300]": positive shows the lyrics that many
+// milliseconds earlier. Ares keeps a person's timing fix for a song in the song's own .lrc
+// (APV, Dec 25: "move the lyrics up 0.3 seconds, back 0.3 seconds... from then on, it will sync
+// that way"), so it travels with the song to their other devices and works offline.
+var lrcOffsetTag = regexp.MustCompile(`(?mi)^\[offset:\s*([+-]?\d{1,6})\s*\]\s*$`)
+
+// lrcOffset reads an LRC text's timing tag, 0 when it has none.
+func lrcOffset(text string) int64 {
+	m := lrcOffsetTag.FindStringSubmatch(text)
+	if m == nil {
+		return 0
+	}
+	v, _ := strconv.ParseInt(m[1], 10, 64)
+	return max(-maxLyricsOffset, min(maxLyricsOffset, v))
+}
+
+const maxLyricsOffset = 10000
+
+// withOffset sets an LRC text's timing tag (none for 0), keeping everything else as it is.
+func withOffset(text string, ms int64) string {
+	text = strings.TrimSpace(lrcOffsetTag.ReplaceAllString(text, ""))
+	if ms == 0 {
+		return text
+	}
+	return fmt.Sprintf("[offset:%+d]\n%s", ms, text)
+}
+
+// SetLyricsOffset saves a person's timing fix for a saved song's timed lyrics.
+func (n *Node) SetLyricsOffset(track string, ms int64) (int64, error) {
+	lt := n.localByID(track)
+	if lt == nil {
+		return 0, sol.Errorf("not_found", "This song isn't saved here.")
+	}
+	text := n.savedLyrics(*lt)
+	if len(parseLRC(text)) == 0 {
+		return 0, sol.Errorf("bad_request", "This song has no timed lyrics to move.")
+	}
+	ms = max(-maxLyricsOffset, min(maxLyricsOffset, ms/10*10))
+	p := n.lyricsPath(*lt)
+	if err := store.WriteFileAtomic(p, []byte(withOffset(text, ms)+"\n"), 0o644); err != nil {
+		return 0, err
+	}
+	return ms, nil
 }

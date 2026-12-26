@@ -279,3 +279,37 @@ func TestEnhancedLRC(t *testing.T) {
 		t.Fatalf("plain lines: %+v %+v", lines[1], lines[2])
 	}
 }
+
+// A timing fix is kept in the song's own lyrics file ("[offset:+300]"), so it lasts, travels
+// with the song to the person's other devices and works offline; lyrics written again keep it.
+func TestLyricsOffsetIsKeptWithTheSong(t *testing.T) {
+	n := openTestNode(t)
+	lt := importFixture(t, n, "Lantern.wav", toneWAV(3))
+	if _, err := n.SetLyricsOffset(lt.ID, 300); err == nil {
+		t.Fatal("no timed lyrics: nothing to move")
+	}
+	n.keepLyrics(lt, fakeLineLRC)
+	if ms, err := n.SetLyricsOffset(lt.ID, 600); err != nil || ms != 600 {
+		t.Fatal(ms, err)
+	}
+	text := n.savedLyrics(lt)
+	if lrcOffset(text) != 600 || len(parseLRC(text)) != 3 || !strings.HasPrefix(text, "[offset:+600]") {
+		t.Fatalf("kept in the file: %q", text)
+	}
+	res, err := n.Lyrics(context.Background(), n.ArtistID(), lt.ID, "")
+	if err != nil || res["offset_ms"] != int64(600) || res["offset_saved"] != true {
+		t.Fatalf("lyrics say the fix: %+v %v", res, err)
+	}
+	// Timed lyrics written again (fetched once more) keep the fix.
+	n.keepLyrics(lt, fakeLineLRC)
+	if lrcOffset(n.savedLyrics(lt)) != 600 {
+		t.Fatal("the fix was lost when the lyrics were written again")
+	}
+	if ms, _ := n.SetLyricsOffset(lt.ID, -300); ms != -300 || lrcOffset(n.savedLyrics(lt)) != -300 {
+		t.Fatal("later")
+	}
+	_, _ = n.SetLyricsOffset(lt.ID, 0)
+	if strings.Contains(n.savedLyrics(lt), "offset") {
+		t.Fatal("reset leaves no tag")
+	}
+}

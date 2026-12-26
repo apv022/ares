@@ -26,6 +26,8 @@
     (`.github/workflows/anchor-catalog.yml`), downloaded by the Anchor only, read from disk
     (`internal/node/catalog.go`). Still to see: the first real build's size, and APV's homelab
     opening an artist page from it.
+14e. [x] Lyrics fixes from APV's Pixel (0.1.57): no gap above the lyrics, Earlier and Later in
+    0.3 s steps kept with the song, the sung line above the seek bar shown in full.
 14d. [x] Synced lyrics, karaoke style (APV, Dec 25; 0.1.56, see HANDOFF): timed lyrics from LRCLIB
     with every download, word by word where LRCLIB has word times. Still to see: live LRCLIB
     answers (this build machine can't reach lrclib.net) and the look on APV's Pixel.

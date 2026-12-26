@@ -195,7 +195,7 @@ body:has(#player:not([hidden])) main { padding-bottom: calc(var(--bar-h) + 40px)
 
 /* Karaoke lyrics: the sung part of each word fills from left to right (--p, set every frame),
    the line being sung glows in the cover's colour, other lines dim and blur with distance. */
-.lyrics-panel.karaoke { --sung: var(--label); --unsung: var(--label-3); --glow: rgb(var(--cover, 120 120 140) / .55); padding-block: 28vh 32vh; }
+.lyrics-panel.karaoke { --sung: var(--label); --unsung: var(--label-3); --glow: rgb(var(--cover, 120 120 140) / .55); padding-block: 4px 62vh; }
 .np-panel .lyrics-panel.karaoke { --sung: #fff; --unsung: rgb(255 255 255 / .42); --glow: rgb(var(--cover, 255 255 255) / .9); }
 .lyrics-panel.karaoke .lyric { font-size: clamp(22px, 2.4vw, 32px); line-height: 1.24; font-weight: 800; letter-spacing: -.015em; padding: 10px 6px; color: var(--unsung);
   transform-origin: left center; transition: opacity .45s ease, filter .45s ease, transform .45s cubic-bezier(.2,.8,.2,1); will-change: transform, opacity; }
@@ -203,10 +203,12 @@ body:has(#player:not([hidden])) main { padding-bottom: calc(var(--bar-h) + 40px)
   background-image: linear-gradient(90deg, var(--sung) calc(var(--p) - 6%), var(--unsung) calc(var(--p) + 6%)); transition: text-shadow .3s; }
 .lyrics-panel.karaoke .lyric.past .w { --p: 112%; }
 .lyrics-panel.karaoke .lyric.past { color: var(--sung); }
-.lyrics-panel.karaoke .lyric[data-d="1"] { opacity: .62; filter: blur(.6px); }
-.lyrics-panel.karaoke .lyric[data-d="2"] { opacity: .45; filter: blur(1.3px); }
-.lyrics-panel.karaoke .lyric[data-d="3"] { opacity: .34; filter: blur(2px); }
-.lyrics-panel.karaoke .lyric[data-d="4"] { opacity: .26; }
+.lyrics-panel.karaoke .lyric[data-d="1"] { opacity: .66; filter: blur(.5px); }
+.lyrics-panel.karaoke .lyric[data-d="2"] { opacity: .5; filter: blur(1px); }
+.lyrics-panel.karaoke .lyric[data-d="3"] { opacity: .4; filter: blur(1.5px); }
+.lyrics-panel.karaoke .lyric[data-d="4"] { opacity: .33; filter: blur(2px); }
+.lyrics-panel.karaoke .lyric[data-d="5"] { opacity: .28; filter: blur(2.5px); }
+.lyrics-panel.karaoke .lyric[data-d="6"] { opacity: .24; filter: blur(3px); }
 .lyrics-panel.karaoke .lyric.on { opacity: 1; filter: drop-shadow(0 0 14px var(--glow)); transform: scale(1.045); }
 .lyrics-panel.karaoke .lyric.on .w.now.long { text-shadow: 0 0 18px var(--glow); }
 .lyrics-panel.karaoke.manual .lyric { filter: none !important; opacity: .8; }
@@ -219,8 +221,13 @@ body:has(#player:not([hidden])) main { padding-bottom: calc(var(--bar-h) + 40px)
   opacity: calc(.28 + .72 * var(--f)); transform: scale(calc(.72 + .38 * var(--f))); }
 .lyric-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: 18px; }
 .lyric-foot .lyric-src { margin: 0; }
-.lyric-offset { display: flex; align-items: center; gap: 4px; }
-.lyric-offset .hint { margin: 0 4px; min-width: 9ch; text-align: center; }
+/* The timing row stays at the top of the lyrics while they scroll: small, out of the way. */
+.lyric-offset { position: sticky; top: 4px; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 2px; width: fit-content; margin: 0 auto 8px;
+  padding: 2px; border-radius: 999px; background: rgb(0 0 0 / .28); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.lyric-offset button { border-radius: 999px; }
+.lyric-offset button { min-height: 30px; padding: 0 10px; font-size: 13px; gap: 4px; opacity: .8; }
+.lyric-offset .lyric-shift { min-width: 11ch; justify-content: center; font-variant-numeric: tabular-nums; opacity: .65; }
+.lyric-offset .lyric-shift.moved { opacity: 1; font-weight: 700; }
 .np-panel .lyric-offset button { color: #fff; }
 @media (prefers-reduced-motion: reduce) {
   .karaoke .lyric { transition: none; will-change: auto; }
@@ -302,7 +309,7 @@ dialog.np .trow .icon-btn, dialog.np .qrow .icon-btn { color: rgb(255 255 255 / 
   .np-main { max-width: 1100px; display: grid; grid-template-columns: minmax(0, 1fr) 420px; grid-template-rows: 1fr auto auto auto auto auto auto 1fr; column-gap: 56px; row-gap: 18px; }
   .np-stage { grid-column: 1; grid-row: 1 / -1; }
   .np-meta { grid-column: 2; grid-row: 2; }
-  .np-main .np-line { grid-column: 2; grid-row: 3; text-align: left; }
+  .np-main .np-line { grid-column: 2; grid-row: 3; text-align: left; justify-content: flex-start; }
   .np-seek { grid-column: 2; grid-row: 4; }
   .np-controls { grid-column: 2; grid-row: 5; }
   /* The volume slider sits under the controls; without a place of its own the grid put it
@@ -634,6 +641,7 @@ input[type="search"], .openlink input, .lib-controls select { border-radius: 999
   #search .result-sec > h2 { margin: 10px 0 4px; font-size: 17px; }
   .np:not(.with-panel) .np-meta { margin: 0 6px; }
   .np:not(.with-panel) .np-seek { margin: 0 6px; }
+  .np:not(.with-panel) .np-line { margin: 0 6px 6px; text-align: left; justify-content: flex-start; }
   .np-controls { margin: 4px 0; }
   .np-tool[aria-pressed=true] { background: #ffffff26; color: white; }
   .np-tools { justify-content: space-between; }
@@ -745,8 +753,14 @@ dialog.np.moving::backdrop { background: transparent; }
 @media (max-width: 760px) { .player { touch-action: none; } }
 
 /* The line being sung, above the seek bar. */
-.np-line { min-height: 1.4em; margin: 0; text-align: center; font-weight: 650; font-size: 15px; line-height: 1.4; color: rgb(255 255 255 / .88);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long line wraps onto a second row, and room for two rows is kept so the player doesn't jump
+   from line to line; a line that would need three gets a smaller size (APV, Dec 25: "the lyrics
+   slightly cut off"). */
+.np-line { min-height: 2.8em; margin: 0; text-align: center; font-weight: 650; font-size: 15px; line-height: 1.4; color: rgb(255 255 255 / .88);
+  white-space: normal; overflow-wrap: anywhere; display: flex; align-items: center; justify-content: center; }
+.np-line.small { font-size: 13px; line-height: 1.3; min-height: calc(2.8 * 15px); }
+dialog.np { overflow: hidden; overscroll-behavior: contain; }
+html:has(dialog.np[open]), body:has(dialog.np[open]) { overflow: hidden; }
 .np-line.in { animation: line-in .35s ease-out; }
 @keyframes line-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .np-sheet { display: none; }

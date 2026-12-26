@@ -1830,6 +1830,9 @@
     if (line.textContent === text) return;
     line.classList.remove('in'); void line.offsetWidth;
     line.textContent = text;
+    // Two rows fit; a line that needs more gets the smaller size.
+    line.classList.remove('small');
+    if (text && line.scrollHeight > parseFloat(getComputedStyle(line).lineHeight) * 2 + 2) line.classList.add('small');
     if (text) line.classList.add('in');
   }
   function lyricsPanel() { const p = el('div', 'lyrics-panel'); p.setAttribute('aria-live', 'polite'); return p; }
@@ -1842,8 +1845,13 @@
   // lyrics are on screen and the song plays; reduced motion keeps the words but drops the motion.
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let lyricRAF = 0, lyricManualUntil = 0, lyricRows = [], lyricGaps = [];
+  // The timing fix for the song's lyrics (positive: earlier). A saved song keeps it in its own
+  // lyrics file on the device that holds it, so it lasts and follows the song to the person's
+  // other devices; other songs keep it in this browser. 0.1.56 kept it in the browser only, in
+  // half seconds: such a fix moves into the song's file the first time its lyrics open.
+  let lyricShift = 0, lyricShiftSaved = false, lyricShiftTimer = 0;
   const offsetKey = () => 'ares.lyricOffset.' + lyricFor;
-  const lyricOffset = () => Number(localStorage.getItem(offsetKey()) || 0) || 0;
+  const lyricOffset = () => lyricShift;
   async function refreshLyrics() {
     const panels = document.querySelectorAll('.lyrics-panel');
     // The full player shows the current line above the seek bar, so it loads lyrics too.
@@ -1859,17 +1867,23 @@
     }
     if (!P.current || tkey(P.current.artist, P.current.track) !== k) return;
     lyricLines = res.synced || []; lyricIndex = -1;
+    lyricShiftSaved = !!res.offset_saved;
+    const local = Number(localStorage.getItem(offsetKey()) || 0) || 0;
+    lyricShift = lyricShiftSaved ? (res.offset_ms || 0) : (res.offset_ms || 0) + local;
+    if (lyricShiftSaved && local && !res.offset_ms) {
+      lyricShift = local; localStorage.removeItem(offsetKey());
+      act('ares.lyrics_offset', { track: e.track, ms: local }).then((r) => { res.offset_ms = r.offset_ms; }).catch(() => {});
+    }
     for (const p of document.querySelectorAll('.lyrics-panel')) {
       p.replaceChildren(); p.classList.toggle('karaoke', !!lyricLines.length);
       if (!res.available) {
         const empty = el('div', 'empty'); empty.append(svg('i-lyrics', 36), el('h3', null, 'No lyrics'), el('p', null, res.reason));
         p.append(empty); continue;
       }
-      if (lyricLines.length) buildKaraoke(p);
+      if (lyricLines.length) { p.append(offsetControls(res)); buildKaraoke(p); }
       else p.append(el('div', 'lyrics-plain', res.text));
       const foot = el('div', 'lyric-foot');
       foot.append(el('p', 'hint lyric-src', res.source));
-      if (lyricLines.length) foot.append(offsetControls());
       p.append(foot);
       if (!p.dataset.manual) {
         p.dataset.manual = '1';
@@ -1922,20 +1936,39 @@
       if (e && next - e >= 3000) gap(e, next);
     });
   }
-  function offsetControls() {
-    const box = el('div', 'lyric-offset');
-    const label = el('span', 'hint');
-    const show = () => { const o = lyricOffset(); label.textContent = o ? 'Lyrics ' + (o > 0 ? o / 1000 + ' s earlier' : -o / 1000 + ' s later') : 'Lyrics timing'; };
-    const step = (d) => () => {
-      const o = Math.max(-5000, Math.min(5000, lyricOffset() + d));
-      if (o) localStorage.setItem(offsetKey(), String(o)); else localStorage.removeItem(offsetKey());
-      for (const q of document.querySelectorAll('.lyric-offset .hint')) q.textContent = '';
-      show(); lyricIndex = -1; syncLyrics(audio.currentTime, true);
-    };
-    const later = button('−0.5 s', 'ghost small', step(-500)); later.setAttribute('aria-label', 'Show lyrics half a second later');
-    const earlier = button('+0.5 s', 'ghost small', step(500)); earlier.setAttribute('aria-label', 'Show lyrics half a second earlier');
-    box.append(later, label, earlier); show();
+  // offsetControls is the small timing row that stays at the top of the lyrics (APV, Dec 25:
+  // "move the lyrics up 0.3 seconds, back 0.3 seconds"): Later, the fix (a tap resets it), Earlier.
+  function offsetControls(res) {
+    const box = el('div', 'lyric-offset'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Lyrics timing');
+    const mid = button('', 'ghost small lyric-shift', () => setShift(0));
+    const later = button('Later', 'ghost small', () => setShift(lyricShift - 300));
+    later.prepend(svg('i-prev', 14)); later.setAttribute('aria-label', 'Lyrics 0.3 seconds later');
+    const earlier = button('Earlier', 'ghost small', () => setShift(lyricShift + 300));
+    earlier.append(svg('i-next', 14)); earlier.setAttribute('aria-label', 'Lyrics 0.3 seconds earlier');
+    box.append(later, mid, earlier);
+    function setShift(ms) {
+      lyricShift = Math.max(-10000, Math.min(10000, Math.round(ms / 10) * 10));
+      showShift(); lyricIndex = -1; syncLyrics(audio.currentTime, true);
+      clearTimeout(lyricShiftTimer);
+      const e = P.current;
+      lyricShiftTimer = setTimeout(() => {
+        if (lyricShiftSaved && e) {
+          act('ares.lyrics_offset', { track: e.track, ms: lyricShift }).then((r) => { res.offset_ms = r.offset_ms; }).catch((err) => toast(err.message, true));
+        } else {
+          const own = lyricShift - (res.offset_ms || 0);
+          if (own) localStorage.setItem(offsetKey(), String(own)); else localStorage.removeItem(offsetKey());
+        }
+      }, 500);
+    }
+    showShift(mid);
     return box;
+  }
+  function showShift(extra) {
+    const o = lyricShift, txt = o ? (Math.abs(o) / 1000).toFixed(o % 100 ? 2 : 1) + ' s ' + (o > 0 ? 'earlier' : 'later') : 'In time';
+    for (const b of new Set([...document.querySelectorAll('.lyric-shift'), ...(extra ? [extra] : [])])) {
+      b.textContent = txt; b.classList.toggle('moved', !!o);
+      b.setAttribute('aria-label', o ? 'Lyrics ' + txt + '. Reset timing' : 'Lyrics timing as found');
+    }
   }
   function lyricsOnScreen() {
     if (!lyricRows.length) return false;
@@ -1955,6 +1988,16 @@
   audio.addEventListener('play', lyricLoop);
   for (const ev of ['pause', 'seeked', 'ratechange']) audio.addEventListener(ev, () => syncLyrics(audio.currentTime, true));
   reduceMotion.addEventListener?.('change', () => syncLyrics(audio.currentTime, true));
+  // holdLine keeps the line being sung about 30% down its panel. The first lines start right
+  // under the tabs and the highlight moves down them; once it reaches that spot the lyrics scroll
+  // to hold it there (APV, Dec 25: the empty space above the lyrics was "abysmal").
+  function holdLine(p, line, still) {
+    let box = p.parentElement;
+    while (box && box !== document.body && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    if (!box || box === document.body) return;
+    const top = line ? box.scrollTop + line.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight * 0.3 : 0;
+    box.scrollTo({ top: Math.max(0, Math.round(top)), behavior: still ? 'auto' : 'smooth' });
+  }
   const pct = (t, s, e) => e > s ? Math.max(0, Math.min(1, (t - s) / (e - s))) : (t >= s ? 1 : 0);
   function syncLyrics(t, force) {
     if (!lyricLines.length) return;
@@ -1973,17 +2016,14 @@
       // With timed lyrics the line keeps its place (a note between lines), so nothing jumps.
       setLyricLine(i >= 0 ? (lyricLines[i].text || '♪') : '♪');
       for (const b of lyricRows) {
-        const j = Number(b.dataset.i), d = i < 0 ? 4 : Math.min(4, Math.abs(j - i));
+        const j = Number(b.dataset.i), d = i < 0 ? Math.min(6, j + 1) : Math.min(6, Math.abs(j - i));
         b.dataset.d = String(d);
         b.classList.toggle('on', j === i);
         b.classList.toggle('past', j < i);
         if (j !== i) for (const w of b.children) { w.style.removeProperty('--p'); w.classList.remove('now'); }
       }
       if ((changed || force) && !lyricManualUntil) {
-        for (const p of document.querySelectorAll('.lyrics-panel')) {
-          const on = p.querySelector('.lyric.on') || (i < 0 && p.querySelector('.lyric-gap'));
-          if (on) on.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
-        }
+        for (const p of document.querySelectorAll('.lyrics-panel')) holdLine(p, p.querySelector('.lyric.on'), still);
       }
     }
     // The line being sung: each word fills as it's sung (a word held a second or more glows).

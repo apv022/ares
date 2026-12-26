@@ -116,6 +116,17 @@ func TestKaraokeLyricsInBrowser(t *testing.T) {
 	if err := p.WaitFor(ctx, `document.querySelectorAll('`+panel+`.karaoke .lyric[data-i]').length === 5`, 8*time.Second); err != nil {
 		t.Fatal("karaoke lines:", err, p.Errors)
 	}
+	at(p, 1.2)
+	if shots != "" {
+		_ = p.Screenshot(ctx, filepath.Join(shots, "lyrics-phone-start.png"))
+	}
+	// The first line starts right under the tabs, with no empty space above it (APV, Dec 25).
+	gapAbove := func(p *browsertest.Page, panel string) float64 {
+		return num(p, `(() => { const p = document.querySelector('`+panel+`'); let b = p.parentElement; while (!/(auto|scroll)/.test(getComputedStyle(b).overflowY)) b = b.parentElement; return p.querySelector('.lyric[data-i="0"]').getBoundingClientRect().top - Math.max(b.getBoundingClientRect().top, p.getBoundingClientRect().top - b.scrollTop); })()`)
+	}
+	if g := gapAbove(p, panel); g > 64 {
+		t.Fatalf("%v px of empty space above the first line", g)
+	}
 	var src string
 	_ = p.Eval(ctx, `document.querySelector('`+panel+` .lyric-src').textContent`, &src)
 	if src != "Timed word by word, from LRCLIB" {
@@ -203,18 +214,55 @@ func TestKaraokeLyricsInBrowser(t *testing.T) {
 	if after := num(p, word(panel, int(wantLine), 0)); after != before {
 		t.Fatalf("paused but moving: %v then %v", before, after)
 	}
-	// Timing: half a second earlier.
-	_ = p.Eval(ctx, `[...document.querySelectorAll('`+panel+` .lyric-offset button')].pop().click()`, nil)
+	// Timing (APV, Dec 25): Earlier and Later move the lyrics 0.3 s, right away, from a row
+	// that stays at the top; the fix is kept in the song's lyrics file, so a reload, another
+	// device and offline play keep it.
+	btn := func(label string) string {
+		return `[...document.querySelectorAll('` + panel + ` .lyric-offset button')].find(b => b.textContent.trim() === '` + label + `')`
+	}
+	_ = p.Eval(ctx, btn("Earlier")+`.click(); `+btn("Earlier")+`.click()`, nil)
 	var lbl string
-	_ = p.Eval(ctx, `document.querySelector('`+panel+` .lyric-offset .hint').textContent`, &lbl)
-	if lbl != "Lyrics 0.5 s earlier" {
+	_ = p.Eval(ctx, `document.querySelector('`+panel+` .lyric-shift').textContent`, &lbl)
+	if lbl != "0.6 s earlier" {
 		t.Fatalf("offset label %q", lbl)
 	}
-	at(p, 1.3) // with the offset, 1.8 s of lyrics
+	at(p, 1.2) // with the fix, 1.8 s of lyrics: "lanterns" a third sung
 	if f := num(p, word(panel, 0, 1)); f < 20 || f > 40 {
 		t.Fatalf("offset not applied: %v", f)
 	}
-	_ = p.Eval(ctx, `[...document.querySelectorAll('`+panel+` .lyric-offset button')][0].click()`, nil)
+	// The row stays in view while the lyrics scroll.
+	at(p, 18.5)
+	if top := num(p, `document.querySelector('`+panel+` .lyric-offset').getBoundingClientRect().top - document.querySelector('#np-panel, .np-panel').getBoundingClientRect().top`); top < 0 || top > 20 {
+		t.Fatalf("the timing row scrolled away: %v", top)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for lrcOffset(n.savedLyrics(*n.localByID(lt.ID))) != 600 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := lrcOffset(n.savedLyrics(*n.localByID(lt.ID))); got != 600 {
+		t.Fatalf("kept with the song: %d", got)
+	}
+	_ = p.Eval(ctx, `location.reload()`, nil)
+	time.Sleep(time.Second)
+	if err := p.WaitFor(ctx, `document.querySelectorAll('#library .trow').length >= 1`, 15*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	_ = p.Eval(ctx, `document.querySelector('#library .trow .trow-main').click()`, nil)
+	_ = p.WaitFor(ctx, `document.querySelector('#audio').currentTime > 0.05`, 10*time.Second)
+	_ = p.Eval(ctx, `document.querySelector('#audio').pause(); document.querySelector('#now-playing').showModal(); document.querySelector('#np-lyrics').click()`, nil)
+	if err := p.WaitFor(ctx, `document.querySelector('`+panel+` .lyric-shift')?.textContent === '0.6 s earlier'`, 8*time.Second); err != nil {
+		var dbg string
+		_ = p.Eval(ctx, `JSON.stringify({np: document.querySelector('#now-playing').open, panels: document.querySelectorAll('.lyrics-panel').length, shift: [...document.querySelectorAll('.lyric-shift')].map(b => b.textContent), pressed: document.querySelector('#np-lyrics').getAttribute('aria-pressed')})`, &dbg)
+		t.Fatal("the fix after a reload:", err, dbg)
+	}
+	_ = p.Eval(ctx, `document.querySelector('`+panel+` .lyric-shift').click()`, nil) // reset
+	deadline = time.Now().Add(3 * time.Second)
+	for lrcOffset(n.savedLyrics(*n.localByID(lt.ID))) != 0 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := n.savedLyrics(*n.localByID(lt.ID)); lrcOffset(got) != 0 || strings.Contains(got, "offset") {
+		t.Fatalf("reset: %q", got)
+	}
 	if len(p.Errors) > 0 {
 		t.Fatal(p.Errors)
 	}
@@ -237,6 +285,10 @@ func TestKaraokeLyricsInBrowser(t *testing.T) {
 	if err := d.WaitFor(ctx, `document.querySelectorAll('`+side+`.karaoke .lyric[data-i]').length === 5`, 8*time.Second); err != nil {
 		t.Fatal("desktop:", err, d.Errors)
 	}
+	at(d, 1.2)
+	if g := gapAbove(d, side); g > 64 {
+		t.Fatalf("desktop: %v px of empty space above the first line", g)
+	}
 	at(d, 7.6)
 	if f := num(d, word(side, 1, 1)); f < 30 || f > 80 {
 		t.Fatalf("desktop word fill %v", f)
@@ -246,5 +298,138 @@ func TestKaraokeLyricsInBrowser(t *testing.T) {
 	}
 	if len(d.Errors) > 0 {
 		t.Fatal(d.Errors)
+	}
+
+	// A long song: early lines stay at the top while the highlight moves down; then the line
+	// being sung is held about 30% down; at the end the last line gets there too. Blur grows
+	// with distance all the way, not only over the nearest lines.
+	var long strings.Builder
+	for i := 0; i < 34; i++ {
+		ms := 300 + i*600
+		long.WriteString("[" + lrcTime(int64(ms)) + "]Invented line number " + strconv.Itoa(i+1))
+		if i%7 == 3 {
+			long.WriteString(" that runs long enough to wrap onto a second row")
+		}
+		long.WriteString("\n")
+	}
+	n.keepLyrics(lt, long.String())
+	q := open(411, 923, true, nil)
+	_ = q.Eval(ctx, `document.querySelector('#now-playing').showModal(); document.querySelector('#np-lyrics').click()`, nil)
+	if err := q.WaitFor(ctx, `document.querySelectorAll('`+panel+`.karaoke .lyric[data-i]').length === 34`, 8*time.Second); err != nil {
+		t.Fatal("long song:", err)
+	}
+	where := func() float64 { // the sung line's top, as a share of the scrolling box's height
+		time.Sleep(700 * time.Millisecond) // smooth scrolling settles
+		return num(q, `(() => { const l = document.querySelector('`+panel+` .lyric.on'); let b = l.parentElement; while (!/(auto|scroll)/.test(getComputedStyle(b).overflowY)) b = b.parentElement; const r = b.getBoundingClientRect(); return (l.getBoundingClientRect().top - r.top) / r.height; })()`)
+	}
+	at(q, 0.5)
+	if g := gapAbove(q, panel); g > 64 {
+		t.Fatalf("long song start: %v px above the first line", g)
+	}
+	at(q, 1.0) // line 2: still near the top, not pulled to the middle
+	if w := where(); w > 0.3 {
+		t.Fatalf("an early line was scrolled to %.2f of the screen", w)
+	}
+	if shots != "" {
+		_ = q.Screenshot(ctx, filepath.Join(shots, "lyrics-long-start.png"))
+	}
+	at(q, 10.5) // line 18
+	if w := where(); w < 0.22 || w > 0.38 {
+		t.Fatalf("the sung line sits at %.2f of the screen, want about 0.3", w)
+	}
+	if shots != "" {
+		_ = q.Screenshot(ctx, filepath.Join(shots, "lyrics-long-middle.png"))
+	}
+	blur := func(i int) float64 {
+		return num(q, `parseFloat((getComputedStyle(document.querySelector('`+panel+` .lyric[data-i="`+strconv.Itoa(i)+`"]')).filter.match(/blur\(([\d.]+)px/) || [0, 0])[1])`)
+	}
+	sung := int(num(q, `document.querySelector('`+panel+` .lyric.on').dataset.i`))
+	if !(blur(sung) == 0 && blur(sung+1) < blur(sung+3) && blur(sung+3) < blur(sung+6) && blur(sung+10) == blur(sung+6) && blur(sung-6) == blur(sung+6)) {
+		t.Fatalf("blur by distance: %v %v %v %v %v", blur(sung), blur(sung+1), blur(sung+3), blur(sung+6), blur(sung+10))
+	}
+	at(q, 20.3) // the last line
+	if w := where(); w < 0.22 || w > 0.38 {
+		t.Fatalf("the last line sits at %.2f of the screen, want about 0.3", w)
+	}
+	if shots != "" {
+		_ = q.Screenshot(ctx, filepath.Join(shots, "lyrics-long-end.png"))
+	}
+	if len(q.Errors) > 0 {
+		t.Fatal(q.Errors)
+	}
+}
+
+// The line being sung, above the seek bar, shows in full (APV, Dec 25: "the lyrics slightly cut
+// off"): a long line wraps onto a second row, one needing three gets a smaller size, it lines up
+// with the title on a phone, and the player itself doesn't scroll or push its bottom row off.
+func TestFullPlayerLyricLineShowsInFull(t *testing.T) {
+	exe := browsertest.Executable()
+	if exe == "" {
+		t.Skip("set ARES_CHROMIUM")
+	}
+	n := openTestNode(t)
+	lt := importFixture(t, n, "Lantern Song.wav", toneWAV(12))
+	n.keepLyrics(lt, "[00:01.00]Short invented line\n[00:04.00]She never guessed how far the paper boats would drift before the morning tide came in\n[00:08.00]An invented line so very long that it keeps going past two rows on a narrow phone screen, then a little further still, just to be sure")
+	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Token: "test"}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	b, err := browsertest.Launch(ctx, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	shots := os.Getenv("ARES_SHOTS")
+	for _, size := range []struct {
+		name   string
+		w, h   int
+		mobile bool
+	}{{"pixel", 411, 923, true}, {"small", 320, 640, true}, {"desktop", 1440, 900, false}} {
+		p, err := b.NewPage(ctx, size.w, size.h, size.mobile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = p.Go(ctx, srv.URL+"/login?token=test")
+		_ = p.Go(ctx, srv.URL+"/#library")
+		if err := p.WaitFor(ctx, `document.querySelectorAll('#library .trow').length >= 1`, 15*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		_ = p.Eval(ctx, `document.querySelector('#library .trow .trow-main').click()`, nil)
+		if err := p.WaitFor(ctx, `document.querySelector('#audio').currentTime > 0.05`, 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		_ = p.Eval(ctx, `document.querySelector('#audio').pause(); document.querySelector('#p-cover').click()`, nil)
+		for _, at := range []string{"5", "9"} {
+			_ = p.Eval(ctx, `document.querySelector('#audio').currentTime = `+at, nil)
+			if err := p.WaitFor(ctx, `document.querySelector('#np-line').textContent.length > 60`, 8*time.Second); err != nil {
+				t.Fatal(size.name, "line:", err)
+			}
+			time.Sleep(500 * time.Millisecond)
+			if shots != "" {
+				_ = p.Screenshot(ctx, filepath.Join(shots, "np-line-"+size.name+"-"+at+"s.png"))
+			}
+			var got struct {
+				Full, Ellipsis, Scrolls, Off bool
+				Left, Title                  float64
+			}
+			_ = p.Eval(ctx, `(() => { const l = document.querySelector('#np-line'), d = document.querySelector('#now-playing'), cs = getComputedStyle(l);
+				const tools = document.querySelector('.np-tools'), title = document.querySelector('#np-title');
+				const r = document.createRange(); r.selectNodeContents(l); const tr = r.getBoundingClientRect();
+				return { full: l.scrollHeight <= l.clientHeight + 1 && l.scrollWidth <= l.clientWidth + 1, ellipsis: cs.textOverflow === 'ellipsis' && cs.whiteSpace === 'nowrap',
+					scrolls: d.scrollHeight > d.clientHeight + 1, off: tools && tools.getBoundingClientRect().bottom > innerHeight + 1,
+					left: tr.left, title: title.getBoundingClientRect().left }; })()`, &got)
+			if !got.Full || got.Ellipsis {
+				t.Fatalf("%s at %ss: the line is cut off (%+v)", size.name, at, got)
+			}
+			if got.Scrolls || got.Off {
+				t.Fatalf("%s at %ss: the player scrolls or its bottom row is off screen (%+v)", size.name, at, got)
+			}
+			if size.mobile && math.Abs(got.Left-got.Title) > 3 {
+				t.Fatalf("%s: the line starts at %.0f, the title at %.0f", size.name, got.Left, got.Title)
+			}
+		}
+		if len(p.Errors) > 0 {
+			t.Fatal(p.Errors)
+		}
 	}
 }

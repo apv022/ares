@@ -548,7 +548,7 @@ func (n *Node) Lyrics(ctx context.Context, artist, track, draft string) (map[str
 				}
 				out["available"], out["text"], out["source"] = true, text, n.lyricsSource(*lt, text)
 				if lines := parseLRC(text); len(lines) > 0 {
-					out["synced"] = lines
+					out["synced"], out["offset_ms"], out["offset_saved"] = lines, lrcOffset(text), true
 				}
 				return out, nil
 			}
@@ -570,7 +570,7 @@ func (n *Node) Lyrics(ctx context.Context, artist, track, draft string) (map[str
 	out["source"] = map[bool]string{true: "Embedded in the imported file (unverified)", false: "Embedded by the artist in the signed audio file"}[local]
 	out["text"] = tags.Lyrics
 	if lines := parseLRC(tags.Lyrics); len(lines) > 0 {
-		out["synced"] = lines
+		out["synced"], out["offset_ms"] = lines, lrcOffset(tags.Lyrics)
 	}
 	return out, nil
 }

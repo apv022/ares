@@ -130,7 +130,12 @@ func (n *Node) fetchLyrics(ctx context.Context, lt LocalTrack) string {
 }
 
 // keepLyrics writes a saved song's lyrics beside it.
+//
+// A timing fix the person set ("[offset:...]") stays when lyrics are written again.
 func (n *Node) keepLyrics(lt LocalTrack, text string) {
+	if off := lrcOffset(n.savedLyrics(lt)); off != 0 && lrcOffset(text) == 0 && len(parseLRC(text)) > 0 {
+		text = withOffset(text, off)
+	}
 	if p := n.lyricsPath(lt); p != "" && strings.TrimSpace(text) != "" {
 		if err := store.WriteFileAtomic(p, []byte(strings.TrimSpace(text)+"\n"), 0o644); err != nil {
 			n.logf("ares: saving lyrics for %s: %v", lt.Title, err)
