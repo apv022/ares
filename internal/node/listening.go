@@ -513,8 +513,18 @@ func dedupe(in []string) []string {
 	return out
 }
 
-// LyricLine is one timed line of synchronized lyrics.
+// LyricLine is one timed line of synchronized lyrics. Words are there only when the source
+// timed each word (enhanced LRC, from LRCLIB's word-synced entries); the app never makes them up.
 type LyricLine struct {
+	MS    int64       `json:"ms"`
+	Text  string      `json:"text"`
+	Words []LyricWord `json:"words,omitempty"`
+	// EndMS is when the last word ends, when the source says (word-timed lines).
+	EndMS int64 `json:"end_ms,omitempty"`
+}
+
+// LyricWord is one timed word of a line ("text" keeps its trailing space).
+type LyricWord struct {
 	MS   int64  `json:"ms"`
 	Text string `json:"text"`
 }
@@ -536,7 +546,7 @@ func (n *Node) Lyrics(ctx context.Context, artist, track, draft string) (map[str
 				if tags.HasGain {
 					out["gain_db"] = tags.TrackGainDB
 				}
-				out["available"], out["text"], out["source"] = true, text, "YouTube Music, kept with the song"
+				out["available"], out["text"], out["source"] = true, text, n.lyricsSource(*lt, text)
 				if lines := parseLRC(text); len(lines) > 0 {
 					out["synced"] = lines
 				}
@@ -663,8 +673,9 @@ func parseLRC(s string) []LyricLine {
 			stamps = append(stamps, ms)
 			l = strings.TrimSpace(l[end+1:])
 		}
+		text, words, end := lrcWords(l)
 		for _, ms := range stamps {
-			out = append(out, LyricLine{MS: ms, Text: l})
+			out = append(out, LyricLine{MS: ms, Text: text, Words: words, EndMS: end})
 		}
 	}
 	if len(out) == 0 || len(out)*2 < nonEmpty {
@@ -672,6 +683,62 @@ func parseLRC(s string) []LyricLine {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].MS < out[j].MS })
 	return out
+}
+
+// lrcWords reads enhanced LRC's word stamps in a line, "<00:12.00>Some <00:12.50>words <00:13.40>",
+// where a stamp with nothing after it ends the last word. It returns the plain text, the words
+// (nil when the line has no word stamps) and when the last word ends (0 when not given).
+func lrcWords(l string) (string, []LyricWord, int64) {
+	if !strings.Contains(l, "<") {
+		return l, nil, 0
+	}
+	var words []LyricWord
+	var plain strings.Builder
+	var end int64
+	rest := l
+	for {
+		i := strings.IndexByte(rest, '<')
+		if i < 0 {
+			break
+		}
+		j := strings.IndexByte(rest[i:], '>')
+		if j < 0 {
+			break
+		}
+		ms, ok := lrcStamp(rest[i+1 : i+j])
+		if !ok {
+			return l, nil, 0 // a "<" that isn't a stamp: plain text
+		}
+		if i > 0 {
+			if len(words) == 0 {
+				return l, nil, 0 // text before the first stamp: not enhanced LRC
+			}
+			words[len(words)-1].Text += rest[:i]
+			plain.WriteString(rest[:i])
+		}
+		rest = rest[i+j+1:]
+		next := strings.IndexByte(rest, '<')
+		if next < 0 {
+			next = len(rest)
+		}
+		if strings.TrimSpace(rest[:next]) == "" {
+			end = ms // a closing stamp
+			plain.WriteString(rest[:next])
+			rest = rest[next:]
+			continue
+		}
+		words = append(words, LyricWord{MS: ms, Text: rest[:next]})
+		plain.WriteString(rest[:next])
+		rest = rest[next:]
+	}
+	if len(words) == 0 {
+		return l, nil, 0
+	}
+	if rest != "" {
+		words[len(words)-1].Text += rest
+		plain.WriteString(rest)
+	}
+	return strings.TrimSpace(plain.String()), words, end
 }
 
 func lrcStamp(s string) (int64, bool) {

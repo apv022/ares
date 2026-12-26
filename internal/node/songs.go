@@ -483,9 +483,10 @@ func (n *Node) importDownloaded(ctx context.Context, dir, source, lyrics string)
 	if len(r.Imported) == 1 {
 		if lt := n.localByID(r.Imported[0].ID); lyrics != "" && lt != nil {
 			n.keepLyrics(*lt, lyrics) // beside the song too (songlyrics.go)
-		} else {
-			n.lyricsLater(r.Imported[0].ID)
 		}
+		// Timed lyrics from LRCLIB come with every download (APV, Dec 25: "you download the
+		// whole baggage"), in the background so a slow answer never holds up the song.
+		n.lyricsLater(r.Imported[0].ID)
 		return r.Imported[0].ID, nil
 	}
 	if len(r.Imported) == 0 && len(r.Existing) == 1 {

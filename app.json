@@ -1409,6 +1409,19 @@
       "effect": "read"
     },
     {
+      "name": "ares.lyrics_lrclib",
+      "description": "Say, or set with on, whether timed lyrics are looked up on LRCLIB (lrclib.net) for saved songs; it is sent each song's title, artist, album and length.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
       "name": "ares.catalog_status",
       "description": "Say whether this Anchor has the music catalog of whole discographies, and how big it is.",
       "input": {

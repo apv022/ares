@@ -84,13 +84,27 @@ func (n *Node) savedLyrics(lt LocalTrack) string {
 func (n *Node) noLyricsMark(id string) string { return n.path(filepath.Join("lyrics-none", id)) }
 
 // fetchLyrics gets and keeps a saved YouTube song's lyrics. It returns the text, or "".
+//
+// Timed lyrics come first (0.1.56): lyrics kept beside the song that are already timed stay;
+// otherwise LRCLIB is asked once for this version's timed lyrics (lrclib.go), which replace
+// Ares's own copy of YouTube Music's untimed text but never a person's own .lrc. When LRCLIB
+// has none, or can't be reached, the untimed text stays.
 func (n *Node) fetchLyrics(ctx context.Context, lt LocalTrack) string {
+	saved := n.savedLyrics(lt)
+	if saved != "" && len(parseLRC(saved)) > 0 {
+		return saved
+	}
+	if n.mayReplaceLyrics(lt) {
+		if t := n.lrclibFor(ctx, lt); t != "" {
+			return t
+		}
+	}
 	video, ok := strings.CutPrefix(lt.Source, "youtube:")
 	if !ok || !songID.MatchString(video) {
-		return ""
+		return saved
 	}
-	if t := n.savedLyrics(lt); t != "" {
-		return t
+	if saved != "" {
+		return saved
 	}
 	if info, err := os.Stat(n.noLyricsMark(lt.ID)); err == nil && time.Since(info.ModTime()) < 30*24*time.Hour {
 		return ""
@@ -126,9 +140,9 @@ func (n *Node) keepLyrics(lt LocalTrack, text string) {
 
 // lyricsLater gets the lyrics of a song just saved, in the background.
 func (n *Node) lyricsLater(track string) {
-	n.wg.Add(1)
+	n.bg.Add(1)
 	go func() {
-		defer n.wg.Done()
+		defer n.bg.Done()
 		if lt := n.localByID(track); lt != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()

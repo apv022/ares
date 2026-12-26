@@ -26,6 +26,9 @@
     (`.github/workflows/anchor-catalog.yml`), downloaded by the Anchor only, read from disk
     (`internal/node/catalog.go`). Still to see: the first real build's size, and APV's homelab
     opening an artist page from it.
+14d. [x] Synced lyrics, karaoke style (APV, Dec 25; 0.1.56, see HANDOFF): timed lyrics from LRCLIB
+    with every download, word by word where LRCLIB has word times. Still to see: live LRCLIB
+    answers (this build machine can't reach lrclib.net) and the look on APV's Pixel.
 14c. [x] Each version of a song is its own song (APV, Dec 25: Mr. Blue Sky 2012 played for the
     original; 0.1.55, see HANDOFF). Still to see: APV's own pairs on the homelab.
 14b. [ ] Album pages from the catalog too: it has titles, kinds and years but no track lists
@@ -197,7 +200,7 @@ Device checks for APV:
 Still lacks parity:
 - Device-local offline downloads (only host cache copies).
 - Background playback service and system media notification on Android: built, needs a phone check (screen off for 10 minutes, Bluetooth buttons, lock-screen seek).
-- Lyrics beyond file tags: FLAC, Ogg and MP3 tags are read (Dec 21); no catalog lyrics field until a record version bump, no M4A tags, no third-party lyrics sources by design.
+- Lyrics beyond file tags: FLAC, Ogg and MP3 tags are read (Dec 21); no catalog lyrics field until a record version bump, no M4A tags. Third-party lyrics: YouTube Music (untimed, Dec 23) and LRCLIB (timed, 0.1.56, APV Dec 25: synced lyrics like SimpMusic, no "random API"), one song at a time, switch in Settings.
 - Signed album metadata, saving albums, charts, moods/genres and personalised "quick picks" (v1 catalogs have no such metadata).
 - Equalizer. (Crossfade, ReplayGain leveling, sleep-timer fade-out and a desktop volume slider were added Dec 21.)
 - Playlist covers. (Drag-to-reorder in Up next, search history and suggestions were added Dec 21.)

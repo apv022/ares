@@ -455,3 +455,12 @@ func (p *Page) Record(ctx context.Context, dir string, do func() error) (int, er
 	}
 	return n, doErr
 }
+
+// Media emulates CSS media features, such as prefers-color-scheme or prefers-reduced-motion.
+func (p *Page) Media(ctx context.Context, features map[string]string) error {
+	var list []map[string]string
+	for k, v := range features {
+		list = append(list, map[string]string{"name": k, "value": v})
+	}
+	return p.send(ctx, "Emulation.setEmulatedMedia", map[string]any{"features": list}, nil)
+}

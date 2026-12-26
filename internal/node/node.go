@@ -99,6 +99,9 @@ type Node struct {
 	syncOnce sync.Once
 	// ytmURL replaces YouTube Music's API address (tests point it at a fake or nowhere).
 	ytmURL string
+	// lrclibURL replaces LRCLIB's address (tests point it at a fake); lrclib spaces requests.
+	lrclibURL string
+	lrclib    lrclibGate
 	// anchorClose ends this computer's bridge to the Anchor's Ares (OpenAnchor); anchorView,
 	// while set, gets the page's requests, so the page on Ares's own address is the Anchor's.
 	anchorMu    sync.Mutex
@@ -335,7 +338,13 @@ func (n *Node) Start(ctx context.Context) {
 		}()
 	}
 	n.wg.Add(1)
-	go func() { defer n.wg.Done(); n.FillLyrics(ctx); n.RetagFiles(ctx); n.RefetchCovers(ctx) }()
+	go func() {
+		defer n.wg.Done()
+		n.FillLyrics(ctx)
+		n.RetagFiles(ctx)
+		n.RefetchCovers(ctx)
+		n.timedLyricsLoop(ctx)
+	}()
 	n.wg.Add(1)
 	go func() { defer n.wg.Done(); n.watchFollowed(ctx) }()
 	n.StartLibrarySync(ctx)

@@ -1833,6 +1833,17 @@
     if (text) line.classList.add('in');
   }
   function lyricsPanel() { const p = el('div', 'lyrics-panel'); p.setAttribute('aria-live', 'polite'); return p; }
+  // Lyrics that move with the song, karaoke style. Word-timed lyrics (from LRCLIB's word-synced
+  // entries) light up word by word as each is sung; line-timed lyrics sweep across the line from
+  // its start toward the next line, which is close but not exact, and the lyrics view says which
+  // kind it is. The line being sung is big and bright and glows in the cover's colour; the others
+  // dim and blur the further they are, without blur while the person scrolls by hand. Three dots
+  // fill a break of 3 seconds or more. It moves every frame (requestAnimationFrame), only while
+  // lyrics are on screen and the song plays; reduced motion keeps the words but drops the motion.
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let lyricRAF = 0, lyricManualUntil = 0, lyricRows = [], lyricGaps = [];
+  const offsetKey = () => 'ares.lyricOffset.' + lyricFor;
+  const lyricOffset = () => Number(localStorage.getItem(offsetKey()) || 0) || 0;
   async function refreshLyrics() {
     const panels = document.querySelectorAll('.lyrics-panel');
     // The full player shows the current line above the seek bar, so it loads lyrics too.
@@ -1843,40 +1854,156 @@
     let res = lyricsCache.get(k);
     if (!res) {
       try { res = await act('ares.lyrics', refOf(e)); } catch (err) { res = { available: false, reason: err.message }; }
-      if (res.available) lyricsCache.set(k, res);
+      // Untimed lyrics are asked for again next time: timed ones may have arrived since.
+      if (res.available && (res.synced || []).length) lyricsCache.set(k, res);
     }
     if (!P.current || tkey(P.current.artist, P.current.track) !== k) return;
     lyricLines = res.synced || []; lyricIndex = -1;
     for (const p of document.querySelectorAll('.lyrics-panel')) {
-      p.replaceChildren();
+      p.replaceChildren(); p.classList.toggle('karaoke', !!lyricLines.length);
       if (!res.available) {
         const empty = el('div', 'empty'); empty.append(svg('i-lyrics', 36), el('h3', null, 'No lyrics'), el('p', null, res.reason));
         p.append(empty); continue;
       }
-      if (lyricLines.length) {
-        lyricLines.forEach((l, i) => {
-          const b = el('button', 'lyric', l.text || '♪'); b.type = 'button'; b.dataset.i = String(i);
-          b.addEventListener('click', () => { seekTo(l.ms / 1000); });
-          p.append(b);
-        });
-      } else p.append(el('div', 'lyrics-plain', res.text));
-      p.append(el('p', 'hint lyric-src', res.source));
+      if (lyricLines.length) buildKaraoke(p);
+      else p.append(el('div', 'lyrics-plain', res.text));
+      const foot = el('div', 'lyric-foot');
+      foot.append(el('p', 'hint lyric-src', res.source));
+      if (lyricLines.length) foot.append(offsetControls());
+      p.append(foot);
+      if (!p.dataset.manual) {
+        p.dataset.manual = '1';
+        const hand = () => { lyricManualUntil = performance.now() + 3000; for (const q of document.querySelectorAll('.lyrics-panel')) q.classList.add('manual'); };
+        for (const ev of ['wheel', 'touchmove']) p.addEventListener(ev, hand, { passive: true });
+      }
     }
-    syncLyrics(audio.currentTime);
+    lyricRows = [...document.querySelectorAll('.lyrics-panel .lyric[data-i]')];
+    lyricGaps = [...document.querySelectorAll('.lyrics-panel .lyric-gap')];
+    syncLyrics(audio.currentTime, true);
+    lyricLoop();
   }
-  function syncLyrics(t) {
+  // buildKaraoke lays out the timed lines in a panel: each word (or the whole line) as a span that
+  // knows when it starts and ends, and dots where the song has a long break.
+  function buildKaraoke(p) {
+    const L = lyricLines;
+    const end = (i) => L[i].end_ms || (L[i].words && L[i].words.length ? L[i].words[L[i].words.length - 1].ms + 600 : 0);
+    const gap = (from, to) => {
+      const g = el('div', 'lyric-gap'); g.dataset.s = from; g.dataset.e = to; g.setAttribute('aria-hidden', 'true');
+      for (let d = 0; d < 3; d++) g.append(el('span', 'dot'));
+      p.append(g);
+    };
+    if (L.length && L[0].ms >= 3000) gap(0, L[0].ms);
+    L.forEach((l, i) => {
+      const next = i + 1 < L.length ? L[i + 1].ms : l.ms + 6000;
+      if (!l.text) { // an empty timed line is a break
+        if (next - l.ms >= 3000) gap(l.ms, next);
+        const b = el('span', 'lyric blank'); b.dataset.i = String(i); p.append(b);
+        return;
+      }
+      const b = el('button', 'lyric'); b.type = 'button'; b.dataset.i = String(i);
+      if (l.words && l.words.length) {
+        b.classList.add('by-word');
+        l.words.forEach((w, j) => {
+          const s = el('span', 'w', w.text); s.dataset.s = w.ms;
+          s.dataset.e = j + 1 < l.words.length ? l.words[j + 1].ms : (end(i) || Math.min(next, w.ms + 900));
+          if (s.dataset.e - w.ms >= 1000) s.classList.add('long');
+          b.append(s);
+        });
+      } else {
+        // Line times only: one sweep from the line's start, ending before the next line or when a
+        // line of this length is usually sung (about 70 ms a letter), whichever is first.
+        const s = el('span', 'w', l.text); s.dataset.s = l.ms;
+        s.dataset.e = Math.min(next - 150, l.ms + Math.max(1200, l.text.length * 70));
+        b.append(s);
+      }
+      b.addEventListener('click', () => { seekTo(Math.max(0, (l.ms - lyricOffset()) / 1000)); lyricManualUntil = 0; });
+      p.append(b);
+      const e = end(i);
+      if (e && next - e >= 3000) gap(e, next);
+    });
+  }
+  function offsetControls() {
+    const box = el('div', 'lyric-offset');
+    const label = el('span', 'hint');
+    const show = () => { const o = lyricOffset(); label.textContent = o ? 'Lyrics ' + (o > 0 ? o / 1000 + ' s earlier' : -o / 1000 + ' s later') : 'Lyrics timing'; };
+    const step = (d) => () => {
+      const o = Math.max(-5000, Math.min(5000, lyricOffset() + d));
+      if (o) localStorage.setItem(offsetKey(), String(o)); else localStorage.removeItem(offsetKey());
+      for (const q of document.querySelectorAll('.lyric-offset .hint')) q.textContent = '';
+      show(); lyricIndex = -1; syncLyrics(audio.currentTime, true);
+    };
+    const later = button('−0.5 s', 'ghost small', step(-500)); later.setAttribute('aria-label', 'Show lyrics half a second later');
+    const earlier = button('+0.5 s', 'ghost small', step(500)); earlier.setAttribute('aria-label', 'Show lyrics half a second earlier');
+    box.append(later, label, earlier); show();
+    return box;
+  }
+  function lyricsOnScreen() {
+    if (!lyricRows.length) return false;
+    const np = $('now-playing');
+    return !!document.querySelector('.lyrics-panel.karaoke') && (np.open || !!document.querySelector('#side-body .lyrics-panel'));
+  }
+  function lyricLoop() {
+    if (lyricRAF || audio.paused || !lyricsOnScreen()) return;
+    const frame = () => {
+      lyricRAF = 0;
+      if (audio.paused || !lyricsOnScreen()) return;
+      syncLyrics(audio.currentTime);
+      lyricRAF = requestAnimationFrame(frame);
+    };
+    lyricRAF = requestAnimationFrame(frame);
+  }
+  audio.addEventListener('play', lyricLoop);
+  for (const ev of ['pause', 'seeked', 'ratechange']) audio.addEventListener(ev, () => syncLyrics(audio.currentTime, true));
+  reduceMotion.addEventListener?.('change', () => syncLyrics(audio.currentTime, true));
+  const pct = (t, s, e) => e > s ? Math.max(0, Math.min(1, (t - s) / (e - s))) : (t >= s ? 1 : 0);
+  function syncLyrics(t, force) {
     if (!lyricLines.length) return;
-    const ms = t * 1000;
+    const ms = t * 1000 + lyricOffset();
     let i = -1;
-    for (let j = 0; j < lyricLines.length; j++) if (lyricLines[j].ms <= ms + 150) i = j;
-    if (i === lyricIndex) return;
-    lyricIndex = i;
-    // With timed lyrics the line keeps its place (a note between lines), so nothing jumps.
-    setLyricLine(i >= 0 ? (lyricLines[i].text || '♪') : '♪');
-    for (const p of document.querySelectorAll('.lyrics-panel')) {
-      for (const b of p.querySelectorAll('.lyric')) b.classList.toggle('on', Number(b.dataset.i) === i);
-      const on = p.querySelector('.lyric.on');
-      if (on) on.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    for (let j = 0; j < lyricLines.length; j++) if (lyricLines[j].ms <= ms + 120) i = j;
+    const still = reduceMotion.matches;
+    if (lyricManualUntil && performance.now() > lyricManualUntil) {
+      lyricManualUntil = 0;
+      for (const q of document.querySelectorAll('.lyrics-panel')) q.classList.remove('manual');
+      force = true;
+    }
+    if (i !== lyricIndex || force) {
+      const changed = i !== lyricIndex;
+      lyricIndex = i;
+      // With timed lyrics the line keeps its place (a note between lines), so nothing jumps.
+      setLyricLine(i >= 0 ? (lyricLines[i].text || '♪') : '♪');
+      for (const b of lyricRows) {
+        const j = Number(b.dataset.i), d = i < 0 ? 4 : Math.min(4, Math.abs(j - i));
+        b.dataset.d = String(d);
+        b.classList.toggle('on', j === i);
+        b.classList.toggle('past', j < i);
+        if (j !== i) for (const w of b.children) { w.style.removeProperty('--p'); w.classList.remove('now'); }
+      }
+      if ((changed || force) && !lyricManualUntil) {
+        for (const p of document.querySelectorAll('.lyrics-panel')) {
+          const on = p.querySelector('.lyric.on') || (i < 0 && p.querySelector('.lyric-gap'));
+          if (on) on.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
+        }
+      }
+    }
+    // The line being sung: each word fills as it's sung (a word held a second or more glows).
+    if (i >= 0) {
+      for (const b of lyricRows) {
+        if (Number(b.dataset.i) !== i) continue;
+        for (const w of b.children) {
+          const s = Number(w.dataset.s), e = Number(w.dataset.e);
+          let f = pct(ms, s, e);
+          if (still) f = ms >= s ? 1 : 0;
+          w.style.setProperty('--p', (f * 112 - 6).toFixed(1) + '%');
+          w.classList.toggle('now', ms >= s && ms < e);
+        }
+      }
+    }
+    for (const g of lyricGaps) {
+      const s = Number(g.dataset.s), e = Number(g.dataset.e), on = ms >= s && ms < e;
+      g.classList.toggle('on', on);
+      const f = on ? pct(ms, s, e) : 0;
+      [...g.children].forEach((d, k) => d.style.setProperty('--f', String(Math.max(0, Math.min(1, f * 3 - k)))));
     }
   }
 
@@ -3975,6 +4102,7 @@
     $('s-cf').value = c.crossfade_s || 0; $('s-cf-out').textContent = c.crossfade_s ? c.crossfade_s + ' s' : 'Off';
     $('s-gapless').checked = c.gapless; $('s-normalize').checked = c.normalize; $('s-autoplay').checked = c.autoplay; $('s-covers').checked = !c.no_covers;
     $('s-private').checked = isPrivate();
+    act('ares.lyrics_lrclib', {}).then((r) => { $('s-lrclib').checked = !!r.on; }).catch(() => {});
     $('s-private-note').textContent = isPrivate() ? 'On until ' + new Date(P.privateUntil).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + '. Nothing you play is added to history or stats.' : 'For six hours, nothing you play is added to history or stats.';
     applyVolume();
     $('s-keep').checked = c.keep_played;
@@ -4038,6 +4166,10 @@
   for (const [id, key] of [['s-gapless', 'gapless'], ['s-normalize', 'normalize'], ['s-autoplay', 'autoplay']]) {
     $(id).addEventListener('change', guard(async (e) => { await act('ares.set', { [key]: e.target.checked }); await loadSettings(); if (key === 'normalize' && P.current) loadGain(P.current); }));
   }
+  $('s-lrclib').addEventListener('change', guard(async (e) => {
+    const r = await act('ares.lyrics_lrclib', { on: e.target.checked });
+    e.target.checked = !!r.on; lyricsCache.clear(); refreshLyrics();
+  }));
   $('s-private').addEventListener('change', guard(async (e) => {
     const r = await act('ares.private_session', { on: e.target.checked });
     P.privateUntil = r.until ? Date.parse(r.until) : null;

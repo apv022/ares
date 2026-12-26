@@ -190,6 +190,7 @@ func openTestNode(t *testing.T) *Node {
 	t.Cleanup(n.WaitBackground)      // runs before the temp dir is removed
 	n.ytmURL = "http://127.0.0.1:9/" // no YouTube Music API in tests: search falls back to the yt-dlp fixture
 	n.lyricsGap = time.Millisecond
+	n.lrclibURL = "http://127.0.0.1:9/" // no LRCLIB in tests: lrclib_test.go uses a stand-in
 	return n
 }
 

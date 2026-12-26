@@ -807,6 +807,21 @@ var Actions = []Action{
 		}),
 	act("ares.lookups", "List the last yt-dlp lookups of songs, ahead of a tap or after one, step by step.", sol.EffectRead, obj(nil, nil),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Lookups(), nil }),
+	act("ares.lyrics_lrclib", "Say, or set with on, whether timed lyrics are looked up on LRCLIB (lrclib.net) for saved songs; it is sent each song's title, artist, album and length.", sol.EffectWrite, obj(nil, map[string]*sol.Schema{"on": boolean()}),
+		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct {
+				On *bool `json:"on"`
+			}
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if in.On != nil {
+				if err := n.SetLyricsFromLRCLIB(*in.On); err != nil {
+					return nil, err
+				}
+			}
+			return map[string]any{"on": n.lyricsFromLRCLIB()}, nil
+		}),
 	act("ares.catalog_status", "Say whether this Anchor has the music catalog of whole discographies, and how big it is.", sol.EffectRead, obj(nil, nil),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.CatalogStatus(), nil }),
 	act("ares.start_times", "List how long the last tapped songs took to start, newest first.", sol.EffectRead, obj(nil, nil),

@@ -160,6 +160,64 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.56: synced lyrics, karaoke style (APV, Dec 25, 8 PM PT)
+
+APV: synced lyrics like SimpMusic's, "as long as they don't use like a random API"; don't
+download a lyrics database; "every single time you download a song... you download the whole
+baggage" (audio, cover, labels, timed lyrics); "animated, like karaoke style".
+
+**Source: LRCLIB only** (lrclib.net, free and open, MIT server). SimpMusic asks its own server,
+then LRCLIB and several unofficial endpoints; Ares asks LRCLIB alone. SimpMusic is GPL-3.0 and
+Ares is Apache-2.0, so nothing of theirs was copied: same behaviour, our own code. LRCLIB's rules
+(lrclib.net/docs.txt, read Dec 25): name the client (User-Agent `Ares/<version>
+(https://github.com/apv022/ares)`), one request at a time with 200 to 500 ms between, about 90 a
+minute, honour Retry-After on 503. `internal/node/lrclib.go` does all of that (`lrclibGate`).
+
+**Matching:** `/api/get` with title, artist and length (LRCLIB allows 2 s), then `/api/search`
+if not found. An entry counts only if it's timed, within 2 s, the same artist and the same version
+(versions.go): a remaster or re-recording never takes another version's timing. The title sent
+drops upload notes ("Official Video", "feat.") and keeps version notes. Songs without a known
+length aren't looked up. Word times come from the entry's Lyricsfile (YAML, `lines[].words`,
+ms) when `hasWordSync`; they're kept as enhanced LRC (`[mm:ss.xx]<mm:ss.xx>word ...`), which
+`parseLRC` reads into `LyricLine.Words`. Line-timed entries are kept as plain LRC.
+
+**When:** with every download (`importDownloaded` always calls `lyricsLater`, in the background,
+so a slow LRCLIB never holds up the song); when lyrics are opened (`fetchLyrics`); and a daily pass
+over saved songs (`FillTimedLyrics`, 2 s apart, stops when LRCLIB is busy). A song LRCLIB didn't
+have is asked again after 30 days (`lyrics-lrclib/<id>.none`); one it couldn't be asked about
+(offline, busy) at the next pass. Kept beside the song as `name.lrc`, so it travels with the file
+through Sol Drive and offload and works offline.
+
+**Never replaced:** lyrics embedded in the file (FLAC, Ogg, MP3 tags), timed lyrics already kept,
+and an untimed `.lrc` beside a song that didn't come from YouTube (the person's own). Ares's own
+copy of YouTube Music's untimed text gives way to timed lyrics. With LRCLIB off or empty, songs
+keep YouTube Music's text.
+
+**Settings:** "Timed lyrics from LRCLIB" switch (on by default; `ares.lyrics_lrclib`, file
+`lyrics-lrclib-off`), with a line saying what is sent. The lyrics view says "Timed word by word,
+from LRCLIB", "Timed line by line, from LRCLIB" or "From YouTube Music, not timed".
+
+**The view** (app.js `refreshLyrics`, `buildKaraoke`, `syncLyrics`; app.css "Karaoke lyrics"):
+each word is a span whose sung part fills left to right (`--p`, a gradient clipped to the text),
+updated every frame from `audio.currentTime` while lyrics are on screen and playing (so playback
+speed and seeks just work). Line-timed lines sweep from the line's start toward the next line
+(capped at about 70 ms a letter): an estimate, never presented as word times. The line being
+sung is lit, slightly larger and glows in the cover colour; others dim and blur by distance
+(no blur while scrolling by hand, 3 s); three dots fill breaks of 3 s or more (an empty timed
+line, or the gap after a word-timed line); tap a line to play from it; "−0.5 s / +0.5 s"
+moves the timing per song (localStorage `ares.lyricOffset.<song>`). Reduced motion: words light
+at once, no blur, scale or smooth scrolling. Ares has one theme (dark), so there's no light check.
+
+**Tests:** `lrclib_test.go` (right version, length, instrumental, word times, User-Agent,
+Retry-After and spacing, every download brings timed lyrics and they work offline, the person's
+own lyrics stay, the switch sends nothing when off), `TestEnhancedLRC`, and
+`karaoke_browser_test.go` (phone and desktop, paused at set times, the break's dots, a wrapped
+line, tap to seek, playing frames, double speed, pause, offset, reduced motion).
+`ARES_SHOTS=dir` saves screenshots and the frames.
+
+**Not seen:** live LRCLIB answers (lrclib.net is closed to this build machine; the client follows
+its docs and is tested against a stand-in), and the view on APV's Pixel.
+
 ## 0.1.55: each version of a song is its own song (APV, Dec 25, 6:46 PM PT)
 
 APV: playing "Mr. Blue Sky" after its 2012 version played the 2012 version and never
