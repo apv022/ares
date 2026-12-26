@@ -98,7 +98,39 @@
       if (it.recording) libAlias.set('idx:' + it.recording, it);
     }
   }
-  const libItem = (e) => e && (lib.get(tkey(e.artist, e.track)) || (e.yt && libAlias.get('yt:' + e.yt)) || (e.idx && libAlias.get('idx:' + e.idx)) || undefined);
+  // Another version is another song (versions.go has the same rule): "Mr. Blue Sky (2012
+  // Version)", "Love Story (Taylor's Version)", "Song - Remastered 2009". A YouTube song
+  // linked to a saved copy of another version (before 0.1.55) is not that copy.
+  const versionMarker = new Set('version versions remaster remastered remix remixed mix edit live acoustic demo mono stereo instrumental rerecorded recorded rerecording unplugged extended acapella cappella sped slowed reverb session sessions take rehearsal orchestral reprise stripped rework reworked redux anniversary'.split(' '));
+  const versionFiller = new Set(['version', 'versions', 'original', 'album', 'the', 'a', 're']);
+  const versionAlias = { remastered: 'remaster', remixed: 'remix', recorded: 'rerecorded', rerecording: 'rerecorded', acapella: 'cappella' };
+  const foldWords = (t) => String(t || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const isYear = (w) => /^(19|20)\d\d$/.test(w);
+  function noteVersion(note) {
+    const words = foldWords(note);
+    if (!words.some((w) => versionMarker.has(w) || isYear(w))) return null;
+    return words.map((w) => versionAlias[w] || w).filter((w) => !versionFiller.has(w));
+  }
+  function songVersion(title) {
+    let words = [];
+    let base = String(title || '').replace(/[([]([^)\]]*)[)\]]/g, (m, inner) => { const v = noteVersion(inner); if (v) { words.push(...v); return ' '; } return m; });
+    for (const d of [' - ', ' – ', ' — ']) {
+      const i = base.lastIndexOf(d);
+      if (i > 0) { const v = noteVersion(base.slice(i + d.length)); if (v) { words.push(...v); base = base.slice(0, i); } }
+    }
+    return [...new Set(words)].sort().join(' ');
+  }
+  const aliasFits = (e, it) => !e.title || !it || songVersion(e.title) === songVersion(it.title);
+  const libItem = (e) => {
+    if (!e) return undefined;
+    const own = lib.get(tkey(e.artist, e.track));
+    if (own) return own;
+    const y = e.yt && libAlias.get('yt:' + e.yt);
+    if (y && (y.source === 'youtube:' + e.yt || aliasFits(e, y))) return y;
+    const x = e.idx && libAlias.get('idx:' + e.idx);
+    if (x && aliasFits(e, x)) return x;
+    return undefined;
+  };
   // sameSong: two entries are one song (by saved copy, YouTube song or index song).
   function sameSong(a, b) {
     if (!a || !b) return false;
@@ -2225,7 +2257,15 @@
       thumb: song.thumb || '', ytArtist: song.artist_id || '', ytAlbum: song.album_id || '' };
   }
   const ytImg = (u) => u ? '/api/ytimg?v=2&u=' + encodeURIComponent(u) : ''; // v=2: pictures without video bars
-  const songKey = (title, artist) => fold((title || '').replace(/\s*[([][^)\]]*[)\]]/g, '')) + '\0' + fold(artist);
+  // One song across sources: notes such as "(Official Video)" don't count, but a version
+  // does ("(2012 Version)", "(Ana's Version)", "- Remastered 2009"): a search result for one
+  // version never stands in for a saved copy or index song of another.
+  const songKey = (title, artist) => {
+    const v = songVersion(title);
+    let base = (title || '').replace(/\s*[([][^)\]]*[)\]]/g, '');
+    if (v) for (const d of [' - ', ' – ', ' — ']) { const i = base.lastIndexOf(d); if (i > 0 && noteVersion(base.slice(i + d.length))) base = base.slice(0, i); }
+    return fold(base) + (v ? '\u0001' + v : '') + '\0' + fold(artist);
+  };
   const hue = (name) => { let h = 0; for (const c of name || '') h = (h * 31 + c.codePointAt(0)) % 360; return h; };
   // Index entries have no cover until saved: a coloured tile with the initials stands in.
   function idxArt(name, cls, url) {

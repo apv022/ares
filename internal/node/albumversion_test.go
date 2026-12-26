@@ -96,10 +96,10 @@ func TestLocalSongKeepsVersionsApart(t *testing.T) {
 	lf.mu.Lock()
 	lf.local = append(lf.local, LocalTrack{ID: "tvideo", Title: "Song", Artist: "Singer", DurationMS: 162000, Path: "x.m4a", Size: 1})
 	lf.mu.Unlock()
-	if _, ok := n.localSong("Song", "Singer", 151000); ok {
+	if _, ok := n.localSong("Song", "Singer", "", 151000); ok {
 		t.Fatal("a 2:31 album track matched the saved 2:42 video")
 	}
-	if _, ok := n.localSong("Song", "Singer", 163000); !ok {
+	if _, ok := n.localSong("Song", "Singer", "", 163000); !ok {
 		t.Fatal("same length should match")
 	}
 }

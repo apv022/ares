@@ -26,6 +26,8 @@
     (`.github/workflows/anchor-catalog.yml`), downloaded by the Anchor only, read from disk
     (`internal/node/catalog.go`). Still to see: the first real build's size, and APV's homelab
     opening an artist page from it.
+14c. [x] Each version of a song is its own song (APV, Dec 25: Mr. Blue Sky 2012 played for the
+    original; 0.1.55, see HANDOFF). Still to see: APV's own pairs on the homelab.
 14b. [ ] Album pages from the catalog too: it has titles, kinds and years but no track lists
     (those still come from MusicBrainz when an album opens). Adding tracks roughly triples the
     file; measure before doing it.

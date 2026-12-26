@@ -97,7 +97,7 @@ func TestYouTubeUploads(t *testing.T) {
 		t.Fatalf("labels in the file: %+v", l)
 	}
 	// A song with the same name from YouTube Music isn't matched to the upload.
-	if _, ok := n.localSong("Fixture Opera", "The Fixture Project", 0); ok {
+	if _, ok := n.localSong("Fixture Opera", "The Fixture Project", "", 0); ok {
 		t.Fatal("an upload was matched to another song")
 	}
 	link, err := n.YouTubeUploads(ctx, "https://youtu.be/uploadDDDDD")

@@ -58,6 +58,9 @@ func matchScore(s *IndexSong, c ytCandidate) (int, string) {
 			return 0, "a " + w + " version"
 		}
 	}
+	if v := songVersion(c.Title); v != "" && v != songVersion(s.Title) && !onlyRemaster(v) {
+		return 0, "another version (" + v + ")" // "Song (2012 Version)" for "Song"
+	}
 	t := fuzzyContains(s.Title, title)
 	if t == 0 {
 		return 0, "a different title"
@@ -143,12 +146,10 @@ func (n *Node) PlayIndexSong(ctx context.Context, id string) (map[string]string,
 		return nil, sol.Errorf("not_found", "search for the song again")
 	}
 	result := func(track string) map[string]string { return map[string]string{"artist": n.ArtistID(), "track": track} }
-	for _, l := range n.Locals() {
-		if l.Recording == id || s.Local != "" && l.ID == s.Local {
-			return result(l.ID), nil
-		}
+	if l, ok := n.indexSongLocal(s); ok {
+		return result(l), nil
 	}
-	if l, ok := n.localSong(s.Title, s.Artist, 0); ok {
+	if l, ok := n.localSong(s.Title, s.Artist, s.Album, 0); ok {
 		n.linkLocalRecording(l, id)
 		return result(l), nil
 	}
@@ -387,12 +388,10 @@ func (n *Node) FindIndexVideo(ctx context.Context, id string) (map[string]string
 	if s == nil {
 		return nil, sol.Errorf("not_found", "search for the song again")
 	}
-	for _, l := range n.Locals() {
-		if l.Recording == id || s.Local != "" && l.ID == s.Local {
-			return map[string]string{"artist": n.ArtistID(), "track": l.ID}, nil
-		}
+	if l, ok := n.indexSongLocal(s); ok {
+		return map[string]string{"artist": n.ArtistID(), "track": l}, nil
 	}
-	if l, ok := n.localSong(s.Title, s.Artist, 0); ok {
+	if l, ok := n.localSong(s.Title, s.Artist, s.Album, 0); ok {
 		n.linkLocalRecording(l, id)
 		return map[string]string{"artist": n.ArtistID(), "track": l}, nil
 	}

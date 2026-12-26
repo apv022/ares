@@ -40,6 +40,7 @@ type songSession struct {
 type offer struct {
 	until         time.Time
 	title, artist string
+	album         string // the album YouTube Music listed, when it did
 	durationMS    int64  // the length YouTube Music listed, when it did
 	cover         string // the album cover, for a song offered from an album page
 	upload        bool   // from the YouTube pill: saved under the upload's own name (uploads.go)
@@ -73,7 +74,7 @@ func (n *Node) offerSongs(list []song) {
 		n.songs.offered = make(map[string]offer)
 	}
 	for _, s := range list {
-		n.songs.offered[s.ID] = offer{until: now.Add(24 * time.Hour), title: s.Title, artist: s.Artist, durationMS: s.DurationMS, cover: s.cover}
+		n.songs.offered[s.ID] = offer{until: now.Add(24 * time.Hour), title: s.Title, artist: s.Artist, album: s.Album, durationMS: s.DurationMS, cover: s.cover}
 	}
 }
 
@@ -287,7 +288,8 @@ func (n *Node) downloadSong(ctx context.Context, id string, ahead func() bool, w
 	// A different length is a different version (a music video against the album track),
 	// and stays a song of its own. The copy found remembers this YouTube song, so its heart
 	// and the playing mark follow it (see LocalTrack.Aliases).
-	if l, ok := n.localSong(offered.title, offered.artist, offered.durationMS); ok && !offered.upload {
+	n.dropWrongAliases(source, offered.title, offered.album)
+	if l, ok := n.localSong(offered.title, offered.artist, offered.album, offered.durationMS); ok && !offered.upload {
 		n.addAlias(l, source)
 		return result(l), nil
 	}
@@ -572,7 +574,10 @@ func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]so
 // localSong finds a saved, available song with this title and artist, ignoring case,
 // accents, punctuation and notes in brackets such as "(Official Video)".
 // A length, when given, must be within 4 seconds of the saved copy's.
-func (n *Node) localSong(title, artist string, durationMS int64) (string, bool) {
+//
+// Versions are songs of their own (versions.go): the title's version notes must agree, and
+// so must the album's when both are known ("Fearless" against "Fearless (Taylor's Version)").
+func (n *Node) localSong(title, artist, album string, durationMS int64) (string, bool) {
 	t, a := songTitleKey(cleanVideoTitle(title, artist)), leadArtistKey(artist)
 	if t == "" || a == "" {
 		return "", false
@@ -583,6 +588,9 @@ func (n *Node) localSong(title, artist string, durationMS int64) (string, bool) 
 		}
 		if songTitleKey(l.Title) == t && leadArtistKey(l.Artist) == a {
 			if durationMS > 0 && l.DurationMS > 0 && absMS(durationMS-l.DurationMS) > 4000 {
+				continue
+			}
+			if album != "" && l.Album != "" && songVersion(album) != songVersion(l.Album) {
 				continue
 			}
 			if info, err := os.Stat(filepath.Join(n.LibraryDir(), l.Path)); err == nil && info.Size() == l.Size {
@@ -598,11 +606,18 @@ var featuring = regexp.MustCompile(`(?i)\s+(feat\.?|ft\.?|featuring)\s+.*$`)
 
 // songTitleKey compares song titles: no case, accents, punctuation, notes in brackets such
 // as "(Official Video)" or "(feat. Someone)", or a featured artist after the title.
+// Notes that name a version ("2012 Version", "Taylor's Version", "Remastered 2009", "Live")
+// stay part of the key: another version is another song (versions.go).
 func songTitleKey(title string) string {
-	if k := searchKey(featuring.ReplaceAllString(title, "")); k != "" {
-		return k
+	base, version := splitVersion(title)
+	k := searchKey(featuring.ReplaceAllString(base, ""))
+	if k == "" {
+		k = searchKey(base)
 	}
-	return searchKey(title)
+	if version != "" {
+		k += " \x00" + version
+	}
+	return k
 }
 
 // leadArtistKey compares artists by the first one credited: "A, B", "A & B", "A feat. B"

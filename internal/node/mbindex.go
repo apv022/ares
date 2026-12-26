@@ -532,7 +532,7 @@ func (n *Node) SearchIndex(ctx context.Context, q string, live bool) (*IndexResu
 		if s.Local != "" {
 			score += 50
 		}
-		key := searchKey(s.Title) + "\x00" + strings.ToLower(s.Artist)
+		key := songTitleKey(s.Title) + "\x00" + strings.ToLower(s.Artist)
 		if i, ok := seen[key]; ok {
 			if songs[i].s >= score {
 				continue
@@ -1011,7 +1011,7 @@ func (n *Node) IndexArtist(ctx context.Context, id string) (*IndexArtistPage, er
 	})
 	seen := map[string]bool{}
 	for _, s := range songs {
-		k := searchKey(s.Title)
+		k := songTitleKey(s.Title) // a song and its re-recording both show
 		if seen[k] || len(page.Songs) >= 20 {
 			continue
 		}

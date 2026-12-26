@@ -160,6 +160,55 @@ prefetch, the old position is cleared, a song still downloading can be switched 
 `internal/node/switch_browser_test.go` covers case 1 and 3 in a headless browser (tap to sound about
 0.5 s with a slowed stream). Not yet covered: error and retry, synced session, lock screen, My Anchor.
 
+## 0.1.55: each version of a song is its own song (APV, Dec 25, 6:46 PM PT)
+
+APV: playing "Mr. Blue Sky" after its 2012 version played the 2012 version and never
+downloaded the original; the same with re-recordings and remasters; "it doesn't happen every
+single time. It happens often enough for me to notice."
+
+**Cause.** Ares took two titles for one song after removing everything in brackets, so
+"Song (2012 Version)", "Song (Taylor's Version)", "Song (Remastered 2009)" and "Song (Live)"
+all matched a saved "Song". Four places did this:
+1. `localSong` (songs.go), the check before a download: the second version found the first
+   saved copy and played it. Its 4 s length check was the only guard.
+2. The app's search (`songKey` in app.js): a YouTube Music row for one version was replaced by
+   the saved copy or index song of another, so the tap played the saved one.
+3. Links made by 1: the second version's YouTube id was kept as an alias of the first copy
+   (`LocalTrack.Aliases`), and an index song's recording link (`LocalTrack.Recording`), so the
+   app played the wrong copy every time after that, without asking the Anchor.
+4. Index search and artist pages dropped one version as a duplicate (`searchKey`).
+
+**Why it came and went.** It went wrong only when the version was in brackets and the two
+lengths were within 4 s (most re-recordings and year versions); a version after a dash
+("Song - Remastered 2011") or 4 s or more apart was already kept apart; songs from an artist
+page or album (index songs) had no length check at all; and once it had gone wrong for a song,
+the link in 3 made it go wrong every time for that song.
+
+**Fix.** `internal/node/versions.go`: `splitVersion` reads a title's version notes (in
+brackets or after a dash) when they hold a version word (version, remaster, remix, live,
+acoustic, demo, mono, edit, re-recorded and others, see `versionMarker`) or a year; filler words
+(version, original, album) are dropped and the rest sorted, so "Remastered 2009" and
+"2009 Remaster" agree and "(Original Version)" is the plain song. Upload notes ("Official
+Video", "feat.", "Lyrics") still don't count. `songTitleKey` keeps the version, `localSong`
+also compares the album's version when both are known, index search and artist pages
+dedupe by version, and YouTube's "(2012 Version)" upload is never picked for the plain index
+song (a remaster still may be). The app has the same rule (`songVersion`, `songKey`,
+`libItem` in app.js; `TestAppSongVersionMatches` keeps them in step).
+
+**Old wrong links.** Undone when they're met: tapping the version that was linked to the wrong
+copy drops the alias and saves it as itself (`dropWrongAliases`), an index song linked to another
+version is unlinked (`indexSongLocal`), and the app ignores an alias whose version differs. Saved
+files are untouched; nothing to do on APV's side. A copy saved from the wrong version's tap
+doesn't exist: the second version was never downloaded.
+
+**Tests** (`internal/node/versions_test.go`, made-up songs): 6 pairs in both orders through the
+real save path. On 0.1.54, 8 of 12 failed (brackets, lengths within 4 s) and 4 passed (dash form,
+lengths apart), matching APV's "not every time". Plus: the same version from a Topic upload, an
+official video and a lyric upload saves once; an old wrong alias is undone and the saved copy
+still plays; index songs and YouTube picks keep versions apart; the app's rule matches Go's.
+
+Not seen: APV's own pairs on the homelab or Pixel.
+
 ## 0.1.54: the Anchor's music catalog (APV, Dec 25: "Build the catalog")
 
 APV picked the cut measured in 0.1.52 below ("seed-or-5"): every artist in the phone's search
