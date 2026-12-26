@@ -1,4 +1,10 @@
 {
+  "updates": {
+    "repository": "apv022/ares",
+    "method": "github-channel",
+    "format": "sol-app",
+    "publisher": "xh3kpowx4fkjkpq7uji4i4veedtopexmkx6vv5yqukp6f2bpkksa"
+  },
   "id": "ares",
   "name": "Ares",
   "version": "0.1.0",

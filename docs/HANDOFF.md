@@ -1,5 +1,9 @@
 # Handoff: where Ares stands
 
+## Sol 0.3.39 update integration
+
+Desktop and official Android Connect declare the established Ares publisher. The release must include the signed six-target offer, including CLI checksums. Keep the legacy verifier pinned for this layout. Test the installation boundary with `sh scripts/test-install.sh` and follow README for enrollment. Recheck Android package confirmation on a disposable phone after release.
+
 Read this first if you are picking Ares up. Keep it current: update it in the same commit as
 each finished step. Commit as `apv022 <200345005+apv022@users.noreply.github.com>`, with no AI
 co-author or credit line.

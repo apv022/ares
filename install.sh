@@ -44,6 +44,8 @@ get --output "$tmp/SHA256SUMS" "https://github.com/$repo/releases/download/$tag/
 want=$(awk -v n="$name" '$2 == n || $2 == "*" n {print $1}' "$tmp/SHA256SUMS")
 printf '%s\n' "$want" | grep -Eq '^[0-9a-f]{64}$' || fail "SHA256SUMS has no checksum for $name"
 [ "$(hash "$asset")" = "$want" ] || fail 'the download does not match the release checksum; try again'
+# Sol authenticates the publisher and the exact archive before extraction or execution.
+"$sol" app bootstrap ares apv022/ares xh3kpowx4fkjkpq7uji4i4veedtopexmkx6vv5yqukp6f2bpkksa "$want" || fail 'signed bootstrap failed. For an existing installation check sol update --app ares --check and the publisher instructions in README.md'
 [ "$(tar -tzf "$asset" | sort)" = "$(printf 'app.json\nares\nicon.svg\n')" ] || fail 'unexpected files in the release archive'
 mkdir "$tmp/bundle"
 tar -xzf "$asset" -C "$tmp/bundle"
@@ -52,7 +54,7 @@ for item in ares app.json icon.svg; do
 done
 [ -x "$tmp/bundle/ares" ] || fail 'missing executable'
 test "$("$tmp/bundle/ares" version --json)" = "{\"version\":\"${tag#v}\"}" || fail 'binary version does not match its release tag'
-"$sol" app install "$tmp/bundle"
+
 # Sol's tabular listing is compatible with older releases; require active UI and version.
 attempt=0
 while ! "$sol" apps | awk -v v="${tag#v}" '$1=="ares" && $2==v && $3=="true" && $4 ~ /^https?:\/\// {ok=1} END{exit !ok}'; do

@@ -11,7 +11,7 @@ base="https://github.com/apv022/ares/releases/download/v$version"
 # Every bundle holds app.json at its root, saying id ares and this version: Sol refuses
 # an offer whose bundle says otherwise.
 for t in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
-  tar xOzf "$dir/ares-$t.tar.gz" app.json | python3 -c 'import sys, json; m = json.load(sys.stdin); assert m["id"] == "ares" and m["version"] == sys.argv[1], m' "$version"
+  tar xOzf "$dir/ares-$t.tar.gz" app.json | python3 -c 'import sys, json; m = json.load(sys.stdin); assert m["id"] == "ares" and m["version"] == sys.argv[1] and m["updates"] == dict(method="github-channel", repository="apv022/ares", format="sol-app", publisher="xh3kpowx4fkjkpq7uji4i4veedtopexmkx6vv5yqukp6f2bpkksa"), m' "$version"
 done
 args=(--artifact "android-arm64=$dir/ares.apk" --mirror "android-arm64=$base/ares.apk"
       --artifact "checksums=$dir/SHA256SUMS" --mirror "checksums=$base/SHA256SUMS")

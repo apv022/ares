@@ -27,28 +27,23 @@ or explicitly save permitted audio to the private library.
 
 ## Install
 
-Ares runs as a Sol app, so install and start [Sol](https://github.com/apv022/sol) first. Then, on Linux or macOS:
+Start Sol 0.3.39 or newer. Confirm the publisher fingerprint independently against an earlier trusted Ares release. With the first release declaring its source, use the reviewed installer for a new installation and the optional personal CLI.
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/apv022/ares/master/install.sh && sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/apv022/ares/master/install.sh
+# Review install.sh and the pinned fingerprint before running it.
+sh install.sh
 ```
 
-The installer needs no GitHub account, no GitHub CLI and no `sudo`. It downloads the newest stable release into a temporary folder, checks it against the release's `SHA256SUMS`, registers it with `sol app install`, and puts the `ares` command in `~/.local/bin`. The temporary folder is deleted afterwards; Sol keeps its own copy of the app.
-
-To do the same by hand (Linux x86-64 shown; the other archives are `ares-linux-arm64`, `ares-darwin-amd64` and `ares-darwin-arm64`):
+Sol verifies the signed offer and exact archive digest before registration or CLI extraction. For an existing direct installation, check the installed version with `sol apps`. Only if unbound, approve its original publisher once (replace 0.1.57 with the exact installed version).
 
 ```sh
-cd "$(mktemp -d)"
-curl -fLO https://github.com/apv022/ares/releases/latest/download/ares-linux-amd64.tar.gz
-curl -fLO https://github.com/apv022/ares/releases/latest/download/SHA256SUMS
-sha256sum --ignore-missing -c SHA256SUMS      # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
-mkdir ares && tar -xzf ares-linux-amd64.tar.gz -C ares
-sol app install ./ares                         # Sol must be running
-install -D -m 0755 ares/ares ~/.local/bin/ares
+sol app trust-updates ares 0.1.57 apv022/ares xh3kpowx4fkjkpq7uji4i4veedtopexmkx6vv5yqukp6f2bpkksa
+sol update --app ares --check
+sol update --apps
 ```
 
-The checksum catches a damaged or swapped download, but it is not a signature: it trusts the GitHub release it came from. The Android app is `ares.apk` on the same [releases page](https://github.com/apv022/ares/releases/latest).
-
+On Android, connect the official signed Ares APK to Sol Mobile. Review the app and publisher and confirm upgrades in Android. The APK keeps its existing package and signing lineage. Debug builds omit the production update source. No paired web UI access is added.
 
 Ares downloads with yt-dlp on your behalf. You are responsible for complying with copyright law and with the terms of the sites you download from.
 

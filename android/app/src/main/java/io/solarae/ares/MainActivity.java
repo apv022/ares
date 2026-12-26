@@ -550,6 +550,20 @@ public final class MainActivity extends Activity {
                     .putExtra("description", "Play the music stored on your Anchor.")
                     .putExtra("scopes", new String[]{"people", "dial"});
                 try {
+                    // Only the official signed build declares a managed APK.
+                    // Sol independently checks the calling package and signer.
+                    android.content.pm.Signature[] signers = getPackageManager()
+                        .getPackageInfo(getPackageName(), android.content.pm.PackageManager.GET_SIGNATURES).signatures;
+                    if (signers != null && signers.length == 1 &&
+                            java.security.MessageDigest.isEqual(
+                                java.security.MessageDigest.getInstance("SHA-256").digest(signers[0].toByteArray()),
+                                android.util.Base64.decode("ofDT9/CjlGtXKzTz+9elrfwUKQoshLBPREJ6f9ay4+M=", android.util.Base64.DEFAULT))) {
+                        intent.putExtra("manifest", "{\"id\":\"ares\",\"name\":\"Ares\",\"description\":\"Play the music stored on your Anchor.\",\"scopes\":[\"people\",\"dial\"],\"updates\":{\"method\":\"github-channel\",\"format\":\"apk\",\"repository\":\"apv022/ares\",\"publisher\":\"xh3kpowx4fkjkpq7uji4i4veedtopexmkx6vv5yqukp6f2bpkksa\",\"package\":\"io.solarae.ares\",\"cert\":\"a1f0d3f7f0a3946b572b34f3fbd7a5adfc14290a2c84b04f44427a7fd6b2e3e3\"}}");
+                    }
+                } catch (android.content.pm.PackageManager.NameNotFoundException | java.security.NoSuchAlgorithmException e) {
+                    // Keep legacy Connect available without an APK source.
+                }
+                try {
                     startActivityForResult(intent, CONNECT);
                 } catch (ActivityNotFoundException error) {
                     Toast.makeText(this, "Install and set up Sol to connect.", Toast.LENGTH_LONG).show();

@@ -31,8 +31,8 @@ cat > "$t/bin/sol" <<'MOCK'
 case "$*" in
   'apps --json') printf '[]\n';;
   'apps') printf 'ID VERSION RUNNING UI\nares 0.1.0 true http://ares.localhost/\n';;
-  'app install '*)
-    [ -x "$3/ares" ] && [ -f "$3/app.json" ] && [ -f "$3/icon.svg" ] || exit 1
+  'app bootstrap ares apv022/ares xh3kpowx4fkjkpq7uji4i4veedtopexmkx6vv5yqukp6f2bpkksa '*)
+    [ ! -e "$MOCK/refuse" ] && [ "$6" = "$(cat "$MOCK/digest")" ] || exit 1
     printf '%s\n' registered >> "$MOCK/registrations";;
   *) exit 1;;
 esac
@@ -66,6 +66,11 @@ fi
 test ! -e "$t/registrations"
 test ! -e "$HOME/.local/bin/ares"
 printf '%s  %s\n' "$digest" ares.apk "$digest" "$name" > "$t/SHA256SUMS"
+echo "$digest" > "$MOCK/digest"
+touch "$MOCK/refuse"
+if sh "$repo/install.sh" 2>/dev/null; then exit 1; fi
+test ! -e "$HOME/.local/bin/ares"
+rm "$MOCK/refuse"
 sh "$repo/install.sh"
 sh "$repo/install.sh"
 test -x "$HOME/.local/bin/ares"

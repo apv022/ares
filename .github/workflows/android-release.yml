@@ -127,17 +127,15 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Sign the Sol update offer (sol-channel.bin) when the channel key is set
-        # Sol's updater ("sol update --apps" and Check for updates) installs only releases
-        # signed by the publisher key it trusts for Ares. Without the secret, releases
-        # still publish as before, just without an offer.
+      - name: Sign and verify the Sol update offer
+        # Keep the pinned legacy checker for the six-target CLI and APK record.
         env:
           CHANNEL_B64: ${{ secrets.ARES_CHANNEL_KEY_B64 }}
           VERSION: ${{ needs.build.outputs.version }}
           SOL_REF: 473e25844132c180b82b6e8003e64e902f91345c
         run: |
           set -euo pipefail
-          if [[ -z ${CHANNEL_B64:-} ]]; then echo "No ARES_CHANNEL_KEY_B64 secret: skipping the Sol update offer."; exit 0; fi
+          if [[ -z ${CHANNEL_B64:-} ]]; then echo "No ARES_CHANNEL_KEY_B64 secret: release refused."; exit 1; fi
           umask 077
           git clone -q https://github.com/apv022/sol "$RUNNER_TEMP/sol"
           git -C "$RUNNER_TEMP/sol" checkout -q "$SOL_REF"
@@ -147,14 +145,9 @@ jobs:
           printf %s "$CHANNEL_B64" | base64 -d > "$key"
           unset CHANNEL_B64
           scripts/sol-offer.sh "$RUNNER_TEMP/solbin" "$key" "$VERSION" build
-          # Sol's own release check, once the pinned Sol trusts an Ares publisher.
-          if awk '/^var publisher = map/,/^}/' "$RUNNER_TEMP/sol/internal/daemon/latest.go" | grep -q '"ares":'; then
-            stage=$(mktemp -d)
-            cp build/ares.apk build/ares-*.tar.gz build/SHA256SUMS build/sol-channel.bin "$stage/"
-            scripts/check-sol-offer.sh "$RUNNER_TEMP/sol" "$VERSION" "$stage"
-          else
-            echo "The pinned Sol doesn't trust an Ares publisher yet: offer signed, not checked against Sol's pin."
-          fi
+          stage=$(mktemp -d)
+          cp build/ares.apk build/ares-*.tar.gz build/SHA256SUMS build/sol-channel.bin "$stage/"
+          scripts/check-sol-offer.sh "$RUNNER_TEMP/sol" "$VERSION" "$stage"
       - name: Publish checked assets from a draft
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1226,6 +1226,7 @@ func (n *Node) Call(ctx context.Context, name string, args json.RawMessage, dryR
 // Manifest builds the Sol app manifest from the action table.
 func Manifest(version string) *sol.Manifest {
 	m := &sol.Manifest{ID: "ares", Name: "Ares", Version: version,
+		Updates:     &sol.UpdateSource{Method: "github-channel", Format: "sol-app", Repository: "apv022/ares", Publisher: "xh3kpowx4fkjkpq7uji4i4veedtopexmkx6vv5yqukp6f2bpkksa"},
 		Description: "Music you host yourself: publish signed catalogs, play and follow artists, and Discover through independent indexes.",
 		Folders:     []sol.FolderAccess{{Path: "Ares", Mode: "write"}}, Exec: "ares", UI: "/", Icon: "icon.svg", Scopes: []string{"feeds", "blobs", "actions", "people", "dial"}, RunsOn: []string{"any"}}
 	for _, a := range Actions {

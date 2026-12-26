@@ -1,5 +1,9 @@
 # Ares tasks
 
+## Sol 0.3.39 update integration
+
+Desktop and official Android Connect declare the established Ares publisher. The release must include the signed six-target offer, including CLI checksums. Keep the legacy verifier pinned for this layout. Test the installation boundary with `sh scripts/test-install.sh` and follow README for enrollment. Recheck Android package confirmation on a disposable phone after release.
+
 ## Next, in order (Dec 25, 2026; APV's voice notes, see `docs/HANDOFF.md` 0.1.51 and 0.1.52)
 
 1. [x] Songs start faster: yt-dlp cache, uploads looked up ahead, start times in Settings (0.1.51).
