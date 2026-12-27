@@ -560,6 +560,17 @@ func (n *Node) rehashChanged(root string) {
 	}
 }
 
+// legacySplit recognizes the exact pair an old scan inferred from an
+// unnumbered filename. Never relabel a partial match or a saved upload.
+func legacySplit(lt LocalTrack) bool {
+	if lt.Upload || lt.TrackNumber != 0 || lt.Artist == "" || lt.Title == "" {
+		return false
+	}
+	name := strings.TrimPrefix(sidecarStem(filepath.Base(lt.Path)), "NA ")
+	a, t, ok := strings.Cut(strings.TrimSpace(name), " - ")
+	return ok && strings.TrimSpace(a) == lt.Artist && strings.TrimSpace(t) == lt.Title
+}
+
 // AdoptLibraryFolder indexes audio files in the library folder that this device has not
 // seen yet, where they are: files another device saved and Sol Drive copied here, or files
 // someone dropped in by hand. Nothing is moved, copied or deleted.
@@ -573,9 +584,13 @@ func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
 	lf := n.folder()
 	lf.mu.Lock()
 	known := make(map[string]bool, len(lf.local))
+	candidates := map[string]LocalTrack{}
 	hashes := make(map[string]bool, len(lf.local))
 	for _, lt := range lf.local {
 		known[filepath.ToSlash(lt.Path)] = true
+		if legacySplit(lt) {
+			candidates[filepath.ToSlash(lt.Path)] = lt
+		}
 		hashes[lt.Hash] = true
 	}
 	lf.mu.Unlock()
@@ -592,6 +607,7 @@ func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
 			have[a] = true
 		}
 	}
+	repairs := map[string]fileLabels{}
 	var files []string
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -608,11 +624,39 @@ func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, p)
+		if lt, ok := candidates[filepath.ToSlash(rel)]; ok && ctx.Err() == nil {
+			title, artist, _, _ := guessLabels(root, p, lt.Type)
+			if artist != lt.Artist && artist != "Unknown artist" && title != lt.Title {
+				l := readFileLabels(root, p, lt.Type)
+				if l.title != lt.Title || l.artist != lt.Artist {
+					repairs[lt.ID] = l
+				}
+			}
+		}
 		if !known[filepath.ToSlash(rel)] && len(files) < 2000 {
 			files = append(files, p)
 		}
 		return nil
 	})
+	if len(repairs) > 0 {
+		lf.mu.Lock()
+		updated := slices.Clone(lf.local)
+		for i := range updated {
+			lt := &updated[i]
+			old := candidates[filepath.ToSlash(lt.Path)]
+			if l, ok := repairs[lt.ID]; ok && old.ID == lt.ID && old.Hash == lt.Hash && legacySplit(*lt) {
+				lt.Title, lt.Artist = l.title, l.artist
+			}
+		}
+		err := store.SaveJSON(n.path("local.json"), updated)
+		if err == nil {
+			lf.local = updated
+		}
+		lf.mu.Unlock()
+		if err != nil {
+			return 0, err
+		}
+	}
 	sort.Strings(files)
 	c := n.Config()
 	added := 0

@@ -1,5 +1,13 @@
 # Ares tasks
 
+## Album filenames with subtitles
+
+Reproduced the v0.1.58 split with a generated AAC tone. Verified shared scans,
+repeat repair, likes, playlists, manual edits and incoming lyrics. Passed make check,
+scripts/test-install.sh, Android ARM64 Go cross-build, headless Chromium album,
+karaoke and listener flows, and a Linux phone.Start browser smoke test.
+Physical Android and real Sol Drive replication were not tested.
+
 ## Sol 0.3.39 update integration
 
 Desktop and official Android Connect declare the established Ares publisher. The release must include the signed six-target offer, including CLI checksums. Keep the legacy verifier pinned for this layout. Test the installation boundary with `sh scripts/test-install.sh` and follow README for enrollment. Recheck Android package confirmation on a disposable phone after release.

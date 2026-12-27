@@ -171,6 +171,13 @@ into an occupied tree or erase the original automatically.
 Keep what you play can be disabled. It is distinct from the bounded playback
 cache, private imports and public catalogs.
 
+For untagged files in `Artist/Album`, Ares keeps subtitles like `Song - Part Two`
+together. Flat `Artist - Title` files and individual credits in `Various Artists`
+folders still work. Embedded tags take precedence. Keep timed lyrics beside the
+audio with the same filename stem and a `.lrc` extension. The next shared library
+scan corrects exact matches for the old split in place. Reopen Library and play
+the song again to refresh Now Playing.
+
 ### One library on every device
 
 Under Sol the library is `Sol Drive/Ares/Music`, which Sol keeps the same on all your

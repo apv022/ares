@@ -660,6 +660,9 @@ func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportRes
 			skip(err.Error())
 			continue
 		}
+		if source == "incoming folder" {
+			copyIncomingLyrics(root, p, placed)
+		}
 		lt := LocalTrack{Artwork: cover, ID: record.NewTrackID(), Title: title, Artist: artist, Album: album, TrackNumber: number, AlbumArtist: lb.albumArtist, Year: lb.year,
 			Path: placed, Hash: hash, Type: typ, Size: size, Quality: quality, DurationMS: quality.Duration, Source: source, Added: n.now().UTC()}
 		lf := n.folder()
@@ -687,6 +690,18 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
+var discFolder = regexp.MustCompile(`(?i)^(cd|disc|disk)[ _-]*[0-9]+$`)
+var creditSeparator = regexp.MustCompile(` [-–—] `)
+
+func splitCredit(name string) (string, string, bool) {
+	loc := creditSeparator.FindStringIndex(name)
+	if loc == nil {
+		return "", "", false
+	}
+	a, t := strings.TrimSpace(name[:loc[0]]), strings.TrimSpace(name[loc[1]:])
+	return a, t, a != "" && t != ""
+}
+
 // guessLabels reads "Artist - Album/NN Title.ext" style names. Unverified, like tags.
 func guessLabels(root, p, typ string) (title, artist, album string, number int) {
 	name := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
@@ -698,34 +713,80 @@ func guessLabels(root, p, typ string) (title, artist, album string, number int) 
 		}
 	}
 	title = strings.TrimSpace(name)
-	if a, t, ok := strings.Cut(title, " - "); ok && number == 0 {
-		artist, title = strings.TrimSpace(a), strings.TrimSpace(t)
-	}
-	parent := filepath.Base(filepath.Dir(p))
-	if filepath.Clean(filepath.Dir(p)) == filepath.Clean(root) {
-		parent = ""
-	}
-	if a, al, ok := strings.Cut(parent, " - "); ok {
-		if a = strings.TrimSpace(a); artist == "" && a != "NA" {
-			artist = a
+	// Ares itself writes Artist/Album/Title. Only infer a credit from
+	// the basename when there is no specific artist, or it repeats that credit.
+	if rel, err := filepath.Rel(root, p); err == nil && filepath.IsLocal(rel) {
+		dirs := strings.Split(filepath.ToSlash(filepath.Dir(rel)), "/")
+		if len(dirs) >= 3 && discFolder.MatchString(dirs[len(dirs)-1]) {
+			dirs = dirs[:len(dirs)-1]
 		}
-		if al = strings.TrimSpace(al); al != "NA" {
-			album = al
+		switch {
+		case len(dirs) >= 2:
+			artist, album = dirs[len(dirs)-2], dirs[len(dirs)-1]
+		case dirs[0] != ".":
+			album = dirs[0]
+			if a, al, ok := splitCredit(album); ok {
+				artist, album = a, al
+			}
 		}
-	} else if parent != "" {
-		album = parent
-		if gp := filepath.Base(filepath.Dir(filepath.Dir(p))); artist == "" && filepath.Clean(filepath.Dir(filepath.Dir(p))) != filepath.Clean(root) && gp != "." {
-			artist = gp
-		}
-	}
-	if artist == "" || artist == "NA" {
-		artist = "Unknown artist"
 	}
 	if album == "NA" {
 		album = ""
 	}
+	compilation := false
+	switch strings.ToLower(artist) {
+	case "various artists", "various", "va", "compilations":
+		compilation = true
+		artist = ""
+	case "na", "unknown artist", "music":
+		artist = ""
+	}
+	if a, t, ok := splitCredit(title); ok {
+		switch {
+		case artist == "" && (number == 0 || compilation):
+			artist, title = a, t
+		case strings.EqualFold(a, artist):
+			title = t
+		}
+	}
+	if artist == "" {
+		artist = "Unknown artist"
+	}
 	_ = typ
 	return
+}
+
+// Keep a matching lyric file beside the actual destination (possibly
+// shortened or numbered for a collision). Leave the original and any
+// existing destination alone.
+func copyIncomingLyrics(root, src, placed string) {
+	p := sidecarStem(src) + ".lrc"
+	info, err := os.Lstat(p)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 256<<10 {
+		return
+	}
+	in, err := os.Open(p)
+	if err != nil {
+		return
+	}
+	defer in.Close()
+	if st, err := in.Stat(); err != nil || !os.SameFile(info, st) {
+		return
+	}
+	dir, err := openLibraryRoot(root)
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	dst := sidecarStem(placed) + ".lrc"
+	out, err := dir.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return
+	}
+	_, err = io.CopyN(out, in, info.Size())
+	if out.Close() != nil || err != nil {
+		_ = dir.Remove(dst)
+	}
 }
 
 // ImportIncoming imports everything in the library's incoming folder.

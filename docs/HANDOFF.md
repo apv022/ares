@@ -1,5 +1,12 @@
 # Handoff: where Ares stands
 
+## Album filenames with subtitles
+
+Shared scans repair an exact old filename split when a specific artist folder
+resolves it. Edited pairs and uploads are left alone. Test with
+`ARES_CHROMIUM=/path/to/chromium go test ./internal/node -run TestAlbum`.
+Use the original synthetic M4A fixture and a matching test LRC.
+
 ## Sol 0.3.39 update integration
 
 Desktop and official Android Connect declare the established Ares publisher. The release must include the signed six-target offer, including CLI checksums. Keep the legacy verifier pinned for this layout. Test the installation boundary with `sh scripts/test-install.sh` and follow README for enrollment. Recheck Android package confirmation on a disposable phone after release.
