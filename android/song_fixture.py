@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 port, song, log = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 SONGS = "EgWKAQIIAWoMEA4QChADEAQQCRAF"
-VIDEO, TITLE, ARTIST = "fixtureAAAA", "Fixture Song", "Fixture Artist"
+VIDEO, TITLE, ARTIST = "fixtureAAAA", "Fixture Song - Part Two", "Fixture Artist"
 
 
 def search(params):

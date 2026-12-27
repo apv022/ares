@@ -358,7 +358,9 @@ func (n *Node) useAlbumCover(ctx context.Context, dir, cover string) {
 }
 
 // fillLabels gives a download whose info names no artist (a plain video rather than a
-// music track) the title and artist YouTube Music showed for it.
+// music track) the title and artist YouTube Music showed for it. Some
+// metadata parsers split the display title into artist and track. Only
+// undo that split when the listing and album credit independently agree.
 func fillLabels(dir, title, artist string) {
 	if title == "" || artist == "" {
 		return
@@ -376,8 +378,10 @@ func fillLabels(dir, title, artist string) {
 		if json.Unmarshal(raw, &info) != nil || json.Unmarshal(raw, &all) != nil {
 			return nil
 		}
-		if _, a, _, _ := info.labels(); a != "" {
-			return nil
+		if track, a, _, _ := info.labels(); a != "" {
+			if !strings.EqualFold(info.albumArtist(), artist) || info.Title != title || !splitPair(title, a, track) {
+				return nil
+			}
 		}
 		all["track"], all["artist"] = title, artist
 		if b, err := json.Marshal(all); err == nil {

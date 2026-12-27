@@ -1,5 +1,15 @@
 # Ares tasks
 
+## Split credits and paired playback
+
+With synthetic tones and local yt-dlp inputs, reproduced split credits in
+both v0.1.58 and v0.1.59. Tested a 12-track upgrade with FFmpeg-tagged files,
+timestamp changes, paired playback and a restored queue. Verified unchanged
+IDs, hashes, audio, likes and unrelated labels. Passed make check and focused
+Chromium tests including TestPairedLabelReviewInBrowser. Android arm64 Go
+packages built locally. Android emulator verification runs in CI. No physical
+Pixel or original file metadata available.
+
 ## Album filenames with subtitles
 
 Reproduced the v0.1.58 split with a generated AAC tone. Verified shared scans,

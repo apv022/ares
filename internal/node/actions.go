@@ -328,6 +328,20 @@ var Actions = []Action{
 			}
 			return n.YouTubeUploads(ctx, in.Query)
 		}),
+	act("ares.song_labels", "Check one saved song's labels. Supply the suggested artist and title together to use them in this library without rewriting the audio.", sol.EffectWrite,
+		obj([]string{"track"}, map[string]*sol.Schema{"track": str(), "artist": str(), "title": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
+			var in struct{ Track, Title, Artist string }
+			if err := decode(c, &in); err != nil {
+				return nil, err
+			}
+			if !c.Caller.Self || c.Caller.IsAgent() {
+				return nil, sol.Errorf("forbidden", "Only the listener can review song labels.")
+			}
+			if c.DryRun {
+				in.Artist, in.Title = "", ""
+			}
+			return n.reviewLabels(in.Track, in.Artist, in.Title)
+		}),
 	act("ares.song_rename", "Change a saved song's title and artist, in the library and inside its file.", sol.EffectWrite,
 		obj([]string{"track", "title"}, map[string]*sol.Schema{"track": str(), "title": str(), "artist": str()}), func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in struct{ Track, Title, Artist string }

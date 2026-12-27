@@ -528,7 +528,10 @@ func (n *Node) rehashChanged(root string) {
 		if st.i < len(lf.local) && lf.local[st.i].Hash == st.old {
 			lt := &lf.local[st.i]
 			lt.Hash, lt.Size, lt.Type, lt.Mod = hash, size, typ, info.ModTime().UnixNano()
-			if strings.TrimSpace(tags.Title) != "" {
+			// A timestamp-only sync must not undo library edits. A changed
+			// file whose tags just split our existing title is ambiguous,
+			// so retain the complete title until the listener decides.
+			if hash != st.old && strings.TrimSpace(tags.Title) != "" && !splitPair(lt.Title, tags.Artist, tags.Title) && !lt.LabelsEdited {
 				lt.Title = clip(strings.TrimSpace(tags.Title), 200)
 				lt.Artist = firstNonEmpty(clip(tags.Artist, 120), lt.Artist)
 			}
@@ -560,15 +563,21 @@ func (n *Node) rehashChanged(root string) {
 	}
 }
 
-// legacySplit recognizes the exact pair an old scan inferred from an
-// unnumbered filename. Never relabel a partial match or a saved upload.
-func legacySplit(lt LocalTrack) bool {
-	if lt.Upload || lt.TrackNumber != 0 || lt.Artist == "" || lt.Title == "" {
+// Recognize only the exact pairs inferred by old scans, never partial
+// matches, explicit edits or uploads. A tagged number need not occur in
+// the filename. Version 0.1.59 also took Artist - Album/CD 1 literally.
+func legacyLabels(lt LocalTrack) bool {
+	if lt.Upload || lt.LabelsEdited || lt.Artist == "" || lt.Title == "" {
 		return false
 	}
 	name := strings.TrimPrefix(sidecarStem(filepath.Base(lt.Path)), "NA ")
-	a, t, ok := strings.Cut(strings.TrimSpace(name), " - ")
-	return ok && strings.TrimSpace(a) == lt.Artist && strings.TrimSpace(t) == lt.Title
+	return splitPair(name, lt.Artist, lt.Title) || legacyDisc(lt)
+}
+
+func legacyDisc(lt LocalTrack) bool {
+	d := filepath.Dir(lt.Path)
+	return discFolder.MatchString(lt.Album) && filepath.Base(d) == lt.Album &&
+		filepath.Dir(d) == lt.Artist && creditSeparator.MatchString(lt.Artist)
 }
 
 // AdoptLibraryFolder indexes audio files in the library folder that this device has not
@@ -588,7 +597,7 @@ func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
 	hashes := make(map[string]bool, len(lf.local))
 	for _, lt := range lf.local {
 		known[filepath.ToSlash(lt.Path)] = true
-		if legacySplit(lt) {
+		if legacyLabels(lt) {
 			candidates[filepath.ToSlash(lt.Path)] = lt
 		}
 		hashes[lt.Hash] = true
@@ -626,9 +635,12 @@ func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
 		rel, _ := filepath.Rel(root, p)
 		if lt, ok := candidates[filepath.ToSlash(rel)]; ok && ctx.Err() == nil {
 			title, artist, _, _ := guessLabels(root, p, lt.Type)
-			if artist != lt.Artist && artist != "Unknown artist" && title != lt.Title {
+			if artist != lt.Artist && artist != "Unknown artist" && (title != lt.Title || legacyDisc(lt)) {
 				l := readFileLabels(root, p, lt.Type)
 				if l.title != lt.Title || l.artist != lt.Artist {
+					if legacyDisc(lt) && l.title != lt.Title {
+						return nil
+					}
 					repairs[lt.ID] = l
 				}
 			}
@@ -644,8 +656,11 @@ func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
 		for i := range updated {
 			lt := &updated[i]
 			old := candidates[filepath.ToSlash(lt.Path)]
-			if l, ok := repairs[lt.ID]; ok && old.ID == lt.ID && old.Hash == lt.Hash && legacySplit(*lt) {
+			if l, ok := repairs[lt.ID]; ok && old.ID == lt.ID && old.Hash == lt.Hash && legacyLabels(*lt) {
 				lt.Title, lt.Artist = l.title, l.artist
+				if discFolder.MatchString(lt.Album) && lt.Album == filepath.Base(filepath.Dir(lt.Path)) {
+					lt.Album = l.album
+				}
 			}
 		}
 		err := store.SaveJSON(n.path("local.json"), updated)

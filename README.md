@@ -175,8 +175,12 @@ For untagged files in `Artist/Album`, Ares keeps subtitles like `Song - Part Two
 together. Flat `Artist - Title` files and individual credits in `Various Artists`
 folders still work. Embedded tags take precedence. Keep timed lyrics beside the
 audio with the same filename stem and a `.lrc` extension. The next shared library
-scan corrects exact matches for the old split in place. Reopen Library and play
-the song again to refresh Now Playing.
+scan corrects unambiguous old filename splits in place.
+
+If a subtitle still appears as the whole title, open **Now Playing → ⋯ → Check
+track labels**. Check the artist and full title before choosing **Use file name**.
+This saves a correction for just that track without rewriting the file or lyrics.
+For My Anchor, update Ares on the host too. The host supplies the library and player.
 
 ### One library on every device
 

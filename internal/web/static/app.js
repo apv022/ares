@@ -192,9 +192,27 @@
   const srcOf = (e) => e.draftHash ? (state?.listener ? '/api/owned/' : '/api/draft/') + encodeURIComponent(e.draftHash.replace(/^sha256:/, '')) :
     '/api/play/' + encodeURIComponent(e.artist) + '/' + encodeURIComponent(e.track);
 
+  // A sync or a correction can change labels while an entry is playing.
+  // Match the saved ID only. Aliases may represent another recording.
+  function refreshEntryLabels(e) {
+    if (!e || e.pending || !e.draftHash) return false;
+    const it = lib.get(tkey(e.artist, e.track));
+    if (!it?.local_file || (it.title === e.title && it.name === e.name)) return false;
+    e.title = it.title; e.name = it.name;
+    return true;
+  }
+  function refreshPlayerLabels() {
+    let changed = refreshEntryLabels(P.current);
+    if (changed) { renderNow(); mediaMeta(); nativeUpdate(); }
+    for (const e of [...P.queue, ...P.played, ...(P.unshuffled || [])]) if (refreshEntryLabels(e)) changed = true;
+    if (changed) renderQueues();
+  }
   async function loadLibraryData() {
-    savedTracks = await act('ares.library');
+    // This read takes no arguments. Sending an empty JSON object can
+    // race the Anchor's response as the proxy finishes reading the body.
+    savedTracks = await api('/api/action/ares.library', { method: 'POST' });
     indexLibrary();
+    refreshPlayerLabels();
     if (P.suggest) P.candidates = savedTracks;
     refreshLikes();
   }
@@ -294,6 +312,7 @@
     if (!e.draftHash && !it) items.push({ label: 'Save to Library', icon: 'i-plus', fn: async () => { await act('ares.save', { artist: e.artist, track: e.track }); await loadLibraryData(); toast('Saved'); rerenderLibraryIfOpen(); } });
     if (likable(e)) items.push({ label: it && it.liked ? 'Remove from Liked' : 'Add to Liked', icon: 'i-heart', fn: () => toggleLike(e) });
     if (it) {
+      if (it.local_file) items.push({ label: 'Check track labels', fn: () => reviewLabels(it) });
       items.push({label: 'Audio details',icon:'i-note',fn:() => {
         $('quality-text').textContent=qualityLabel(it.quality);
         $('quality-dialog').showModal();
@@ -627,6 +646,7 @@
       saved: !!m.saved, ahead: !!m.ahead, nudged: !!m.nudged, through: state && state.listener ? 'anchor' : '' }).catch(() => {});
   }
   function load(e, autoplay, position = 0) {
+    if (!P.restoring) refreshEntryLabels(e);
     const serial = ++loadSerial;
     // A song found, then loaded again as its saved copy, keeps the clock of its tap.
     const again = startClock && startClock.title === (e && e.title) && startClock.pending;
@@ -3180,6 +3200,40 @@
   }));
   $('refresh-all').addEventListener('click', guard(async () => { await act('ares.refresh', {}); await loadFollows(); toast('Up to date'); }));
 
+
+  async function reviewLabels(it) {
+    const { artist, track } = it;
+    // The host's one-track reply suffices even if a full library fetch fails.
+    function showLabels(row) {
+      const saved = lib.get(tkey(artist, track));
+      if (!saved?.local_file) return;
+      saved.name = row.artist; saved.title = row.title;
+      if (saved.track_record) saved.track_record.title = row.title;
+      refreshPlayerLabels();
+      rerenderLibraryIfOpen();
+    }
+    const r = await act('ares.song_labels', { track });
+    showLabels(r);
+    $('label-current').textContent = r.artist + ' · ' + r.title;
+    $('label-source').textContent = (state.listener ? 'Anchor' : 'This device') + ' · File tags ' + r.tags +
+      (r.edited ? ' · Edited' : r.upload ? ' · Upload' : '');
+    $('label-choice').textContent = r.file_title
+      ? 'Use ' + r.file_artist + ' · ' + r.file_title + ' in this library? The audio file and lyrics stay unchanged.'
+      : 'No clear filename correction found.';
+    const apply = $('label-apply');
+    apply.hidden = !r.file_title;
+    apply.onclick = guard(async () => {
+      apply.disabled = true;
+      try {
+        const updated = await act('ares.song_labels', { track, artist: r.file_artist, title: r.file_title });
+        $('label-review').close();
+        showLabels(updated);
+        await loadLibraryData().catch(() => {});
+        toast('Track labels updated');
+      } finally { apply.disabled = false; }
+    });
+    $('label-review').showModal();
+  }
 
   // Library labels.
   let editingLabel = null;

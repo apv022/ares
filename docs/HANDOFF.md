@@ -1,5 +1,17 @@
 # Handoff: where Ares stands
 
+## Split credits and paired playback
+
+Ares writes its own M4A tags. Only replace an extractor split when the
+listing, display title and album artist corroborate it. Existing embedded
+credits can be genuine. For conflicts use Now Playing → ⋯ → Check track labels
+on the device serving the library. The private ares.song_labels action
+previews one track and saves only a confirmed suggestion. Keep the edited
+flag across scans. A timestamp change used to reapply conflicting tags even
+when the hash was unchanged. That path predates v0.1.59. The collection heading
+can be correct while an individual track or restored queue has stale labels.
+Run TestPairedLabelReviewInBrowser with ARES_CHROMIUM set to Chromium.
+
 ## Album filenames with subtitles
 
 Shared scans repair an exact old filename split when a specific artist folder

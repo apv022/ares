@@ -458,6 +458,28 @@
       "effect": "read"
     },
     {
+      "name": "ares.song_labels",
+      "description": "Check one saved song's labels. Supply the suggested artist and title together to use them in this library without rewriting the audio.",
+      "input": {
+        "type": "object",
+        "required": [
+          "track"
+        ],
+        "properties": {
+          "artist": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          }
+        }
+      },
+      "effect": "write"
+    },
+    {
       "name": "ares.song_rename",
       "description": "Change a saved song's title and artist, in the library and inside its file.",
       "input": {

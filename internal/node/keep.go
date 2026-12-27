@@ -65,6 +65,8 @@ type LocalTrack struct {
 	// AlbumArtist files a compilation together ("Various Artists"); Year is its release year.
 	AlbumArtist string `json:"album_artist,omitempty"`
 	Year        int    `json:"year,omitempty"`
+	// LabelsEdited protects a deliberate library choice from filename inference.
+	LabelsEdited bool `json:"labels_edited,omitempty"`
 	// Upload marks a song saved from the YouTube pill under the upload's own name.
 	Upload     bool      `json:"upload,omitempty"`
 	Path       string    `json:"path"`
@@ -717,7 +719,7 @@ func guessLabels(root, p, typ string) (title, artist, album string, number int) 
 	// the basename when there is no specific artist, or it repeats that credit.
 	if rel, err := filepath.Rel(root, p); err == nil && filepath.IsLocal(rel) {
 		dirs := strings.Split(filepath.ToSlash(filepath.Dir(rel)), "/")
-		if len(dirs) >= 3 && discFolder.MatchString(dirs[len(dirs)-1]) {
+		if len(dirs) >= 2 && discFolder.MatchString(dirs[len(dirs)-1]) && (len(dirs) >= 3 || creditSeparator.MatchString(dirs[0])) {
 			dirs = dirs[:len(dirs)-1]
 		}
 		switch {

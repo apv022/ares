@@ -167,7 +167,7 @@ def search_and_play():
     shell("input", "text", "Fixture")
     shell("input", "keyevent", "KEYCODE_ENTER")
     time.sleep(2)  # the keyboard closes and the page takes the whole screen
-    label = "Play Fixture Song by Fixture Artist"
+    label = "Play Fixture Song - Part Two by Fixture Artist"
     try:
         tap(label)
     except RuntimeError:
@@ -180,7 +180,7 @@ def search_and_play():
         shell("uiautomator", "dump", "/data/local/tmp/phone.xml")
         tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/phone.xml"))
         texts = [(n.get("text") or "").strip() for n in tree.iter("node")]
-        return any(t.startswith("Finding Fixture Song") for t in texts) or "Ares: playing" in adb("logcat", "-d", "-s", "chromium:I")
+        return any(t.startswith("Finding Fixture Song - Part Two") for t in texts) or "Ares: playing" in adb("logcat", "-d", "-s", "chromium:I")
     try:
         wait("tap started the song", landed, 12)
     except RuntimeError:
@@ -196,9 +196,9 @@ def song_end_to_end():
     log = Path(os.environ["ARES_SONG_FIXTURE_LOG"])
     adb("reverse", "tcp:8971", "tcp:8971")
     search_and_play()
-    playing("Fixture Song")
+    playing("Fixture Song - Part Two")
     # It started from the download in progress, not after it.
-    if "Ares: streaming Fixture Song" not in adb("logcat", "-d", "-s", "chromium:I"):
+    if "Ares: streaming Fixture Song - Part Two" not in adb("logcat", "-d", "-s", "chromium:I"):
         raise RuntimeError("the song did not start while it was downloading")
     print("PASS started playing while downloading", flush=True)
     (out / "phone-song.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
@@ -208,13 +208,13 @@ def song_end_to_end():
     # The download finishes and the song is saved while it plays: wait for the Library to
     # list it before stopping the app.
     tap("Library")
-    wait("saved in the Library", find_label("Play Fixture Song by .*"), 60)
+    wait("saved in the Library", find_label("Play Fixture Song - Part Two by Fixture Artist"), 60)
     print("PASS downloaded, saved and played one song", flush=True)
     shell("am", "force-stop", "io.solarae.ares")
     shell("am", "start", "-n", "io.solarae.ares/.MainActivity")
     wait("Ares page after restart", find_label("Home|Search|Library"), 90)
     search_and_play()
-    playing("Fixture Song")
+    playing("Fixture Song - Part Two")
     again = log.read_text().count("media")
     if again != downloads:
         raise RuntimeError("replay downloaded the song again (%d requests, was %d)" % (again, downloads))

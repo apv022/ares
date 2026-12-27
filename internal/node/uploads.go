@@ -211,7 +211,7 @@ func (n *Node) RenameSong(ctx context.Context, id, title, artist string) (*Local
 	if lt == nil {
 		return nil, sol.Errorf("not_found", "That song isn't saved here.")
 	}
-	n.editLocal(id, func(l *LocalTrack) bool { l.Title, l.Artist = title, artist; return true })
+	n.editLocal(id, func(l *LocalTrack) bool { l.Title, l.Artist, l.LabelsEdited = title, artist, true; return true })
 	n.rewriteFileTags(id)
 	return n.localByID(id), nil
 }
