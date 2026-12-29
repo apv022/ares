@@ -161,7 +161,8 @@ func TestPairedLabelReviewInBrowser(t *testing.T) {
 	wait(`document.querySelector('#np-artist').textContent==='Rain' && document.querySelector('#queue-count').textContent==='1'`)
 	wait(`!!document.querySelector('[aria-label="Play playlist North Wind"]')`)
 	js(`document.querySelector('[aria-label="Play playlist North Wind"]').click()`)
-	wait(`document.querySelector('#np-from').textContent==='North Wind' && document.querySelector('#np-title').textContent==='Part One' && document.querySelector('#np-artist').textContent==='Rain' && document.querySelector('#audio').currentTime>0.05`)
+	// Check actual progress on either the streaming or the gapless clock.
+	wait(`document.querySelector('#np-from').textContent==='North Wind' && document.querySelector('#np-title').textContent==='Part One' && document.querySelector('#np-artist').textContent==='Rain' && document.body.classList.contains('is-playing') && document.querySelector('#np-cur').textContent==='0:01'`)
 	// Another device fixes the queued track while the phone has its old entry.
 	if _, err = n.reviewLabels(refs[1].Track, "North Wind", "Sun - Part One"); err != nil {
 		t.Fatal(err)
@@ -171,7 +172,7 @@ func TestPairedLabelReviewInBrowser(t *testing.T) {
 	js(`document.querySelector('#label-apply').click()`)
 	wait(`document.querySelector('#np-artist').textContent==='North Wind' && document.querySelector('#np-title').textContent==='Rain - Part One' && document.querySelector('#np-like').getAttribute('aria-pressed')==='true'`)
 	js(`document.querySelector('#np-next').click()`)
-	wait(`document.querySelector('#np-title').textContent==='Sun - Part One' && document.querySelector('#np-artist').textContent==='North Wind' && document.querySelector('#audio').currentTime>0.05`)
+	wait(`document.querySelector('#np-title').textContent==='Sun - Part One' && document.querySelector('#np-artist').textContent==='North Wind' && document.body.classList.contains('is-playing') && document.querySelector('#np-cur').textContent==='0:01'`)
 	js(`document.querySelector('#np-lyrics').click()`)
 	wait(`document.querySelector('#now-playing .lyrics-panel')?.textContent.includes('My test line')`)
 }

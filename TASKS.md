@@ -1,5 +1,19 @@
 # Ares tasks
 
+## Player and radio review, Dec 29, 2026
+
+- Reproduced four gaps on 0.1.60 with generated audio. A healthy progressive
+  download was continuous. Separate tests exposed stalls and lost seeks.
+- Verified scheduled PCM joins, late saves, interrupted and slow transfers,
+  radio replacement, playlist controls, phone gestures, responsive layouts
+  and label review with isolated hosts and Chromium. The installed desktop
+  Ares also switched between a private Sol peer and This device mid-song.
+- Linux `make check`, installer checks and Android arm64 Go builds ran locally.
+  [Reproduction, screenshots and limits](docs/player-review.md). See Android
+  APK checks for native emulator results on the review branch. Physical
+  speaker output, Bluetooth, TalkBack and OEM lifecycle checks remain open.
+  No release or library migration.
+
 ## Split credits and paired playback
 
 With synthetic tones and local yt-dlp inputs, reproduced split credits in

@@ -305,7 +305,7 @@
     const items = [
       { label: 'Play next', icon: 'i-play', fn: () => queueAdd([e], true) },
       { label: 'Add to queue', icon: 'i-queue', fn: () => queueAdd([e], false) },
-      e.draftHash ? null : { label: 'Start radio', icon: 'i-radio', fn: () => startRadio(e) },
+      { label: 'Start radio', icon: 'i-radio', fn: () => startRadio(e) },
       { label: 'Go to artist', icon: 'i-people', fn: () => goArtist(e) },
       albumMenuItem(e),
     ];
@@ -481,8 +481,12 @@
     const txt = el('span', 'txt');
     txt.append(el('span', 't1', e.title));
     const sub = [opts.hideName ? '' : e.name, opts.sub || ''].filter(Boolean).join(' · ');
-    txt.append(el('span', 't2', sub));
-    main.append(txt);
+    const detail = el('span', 't2', sub);
+    if (opts.album) {
+      detail.append(el('span', 'inline-album', ' · ' + opts.album));
+      main.append(txt, el('span', 'album-column', opts.album));
+    } else main.append(txt);
+    txt.append(detail);
     if (e.durationMs) main.append(el('span', 'trow-dur', fmt(e.durationMs / 1000)));
     main.addEventListener('click', guard(async () => {
       if (e.available === false) { toast(opts.goneText || 'This track is no longer published', true); return; }
@@ -524,12 +528,79 @@
     const h = el('div', 'shelf-head'); h.append(el('h2', null, title));
     if (action) h.append(action);
     const row = el('div', 'shelf-row'); row.append(...items);
+    // Horizontal scrolling still works with a wheel, touch or Tab. On
+    // desktop give mouse users an obvious way to reach the hidden cards.
+    if (items.length > 1 && window.ResizeObserver) {
+      const arrows = el('div', 'shelf-arrows');
+      const move = dir => row.scrollBy({ left: dir * row.clientWidth * .85, behavior: stillMotion() ? 'auto' : 'smooth' });
+      const back = iconButton('i-down', 'Previous in ' + title, () => move(-1));
+      const forward = iconButton('i-down', 'Next in ' + title, () => move(1));
+      arrows.append(back, forward);
+      h.append(arrows);
+      const update = () => {
+        arrows.hidden = row.scrollWidth <= row.clientWidth + 1;
+        back.disabled = row.scrollLeft <= 1;
+        forward.disabled = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
+      };
+      row.addEventListener('scroll', update, { passive: true });
+      new ResizeObserver(update).observe(row);
+    }
     s.append(h, row);
     return s;
   }
 
   // ---------- Player ----------
-  const audio = $('audio');
+  const media = $('audio'), sequence = new AresSequence();
+  let audio = media;
+  function onAudio(event, listener) {
+    for (const source of [media, sequence]) source.addEventListener(event, e => {
+      if (audio === source) listener(e);
+    });
+  }
+  function useMedia(src, position = 0) {
+    if (audio === sequence) {
+      sequence.reset();
+      audio = media;
+    }
+    pendingSeek = position;
+    if (src) media.src = src;
+    else { media.pause(); media.removeAttribute('src'); media.load(); }
+    media.loop = P.repeat === 'one' && P.sleep?.mode !== 'track';
+    media.defaultPlaybackRate = media.playbackRate = P.speed;
+    if ('preservesPitch' in media) media.preservesPitch = true;
+    applyVolume();
+  }
+  function canJoin() {
+    return cfg().gapless && !cfg().crossfade_s && P.auto && P.speed === 1 &&
+      P.repeat !== 'one' && P.sleep?.mode !== 'track';
+  }
+  function selectSaved(e, autoplay, position) {
+    const url = srcOf(e);
+    const fallback = () => {
+      if (audio !== sequence || P.current !== e) return;
+      const resume = !sequence.paused;
+      useMedia(url, sequence.currentTime);
+      if (resume) media.play().catch(playError);
+    };
+    if (autoplay && canJoin() && (P.queue.length || sequence.ahead?.entry === e) &&
+        sequence.accepts(e, lib.get(tkey(e.artist, e.track)))) {
+      try {
+        sequence.select(e, url, fallback);
+        audio = sequence;
+        if (media.hasAttribute('src')) { media.pause(); media.removeAttribute('src'); media.load(); }
+        pendingSeek = 0;
+        sequence.loop = false;
+        if (position) sequence.currentTime = position;
+        return;
+      } catch (_) { sequence.reset(); }
+    }
+    useMedia(url, position);
+  }
+  function playError(err) {
+    // Media errors have their own retry/status path. A rejected play()
+    // must not announce failure while a retry is already in progress.
+    if (err.name !== 'AbortError' && !media.error && err.name !== 'NotSupportedError') toast('Could not play: ' + err.message, true);
+  }
   const P = { current: null, queue: [], played: [], shuffle: false, unshuffled: null, repeat: 'off', speed: 1,
     started: false, logged: false, from: '', auto: true, suggest: false, candidates: [], recent: [],
     sleep: null, historyEnabled: true, restoring: false, privateUntil: null };
@@ -630,10 +701,21 @@
   let prefetchTimer = null;
   function prefetchSoon() { clearTimeout(prefetchTimer); prefetchTimer = setTimeout(prefetchNext, 400); }
   function prefetchNext() {
+    const epoch = queueEpoch;
     const n = P.queue[0];
     if (!n || !n.pending || n.resolving) return;
     if (!P.current || P.current.pending) return;
-    resolveEntry(n, true).then((r) => { const i = P.queue.indexOf(n); if (i >= 0) { P.queue[i] = r; if (P.unshuffled) { const j = P.unshuffled.indexOf(n); if (j >= 0) P.unshuffled[j] = r; } renderQueues(); } }).catch(() => {});
+    resolveEntry(n, true).then((r) => {
+      if (queueEpoch !== epoch) return;
+      const i = P.queue.indexOf(n);
+      if (i < 0) return;
+      P.queue[i] = r;
+      if (P.unshuffled) {
+        const j = P.unshuffled.indexOf(n);
+        if (j >= 0) P.unshuffled[j] = r;
+      }
+      renderQueues(); saveSoon();
+    }).catch(() => {});
   }
   // How long a song takes to start, from the tap to the first sound (starttime.go): kept on
   // the host and shown in Settings, since only a real connection to YouTube can measure it.
@@ -646,20 +728,25 @@
       saved: !!m.saved, ahead: !!m.ahead, nudged: !!m.nudged, through: state && state.listener ? 'anchor' : '' }).catch(() => {});
   }
   function load(e, autoplay, position = 0) {
+    if (startingMix && !sameSong(e, mixSeed)) { ++mixRequest; startingMix = false; autoplayNote = ''; }
     if (!P.restoring) refreshEntryLabels(e);
     const serial = ++loadSerial;
+    if (fadeTimer) stopFade();
+    delayedSeek = null; retryCount = 0; clearTimeout(retryTimer); clearTimeout(stallTimer);
+    setBuffering('');
     // A song found, then loaded again as its saved copy, keeps the clock of its tap.
     const again = startClock && startClock.title === (e && e.title) && startClock.pending;
     if (autoplay && e && !again) startClock = { t0: performance.now(), title: e.title, video: e.yt || '', saved: !e.pending, pending: !!e.pending };
-    if (autoplay) pausedByPerson = false;
+    pausedByPerson = !autoplay;
     if (e && e.pending) {
       flushListen(P.current);
       P.current = e; P.started = false;
       // Stop the song before: nothing of it plays (Play while finding would resume it) and
       // its position isn't shown, saved or sent to the lock screen as this song's.
-      audio.pause(); audio.removeAttribute('src'); audio.load(); pendingSeek = 0;
+      useMedia('');
       $('player').hidden = false;
       renderNow(); renderQueues(); markPlaying(); tick(); mediaMeta(); nativeLoadArt(e); nativeUpdate();
+      setBuffering('Finding song…'); renderPlaying();
       $('now-sub').textContent = 'Finding ' + e.title + '…';
       const fail = (err) => {
           if (serial !== loadSerial) return;
@@ -677,7 +764,7 @@
           console.warn('Ares: could not play ' + e.title + ': ' + reason);
           failStreak++;
           const same = reason === lastFailure; lastFailure = reason;
-          e.failed = reason; markPlaying();
+          e.failed = reason; startClock = null; setBuffering(''); renderPlaying(); markPlaying();
           if (!P.queue.length || failStreak >= 3 || (failStreak >= 2 && same)) {
             renderNow(); renderQueues();
             $('now-sub').textContent = 'Couldn’t play: ' + reason + (e.yt ? ' Tap for details.' : '');
@@ -706,17 +793,14 @@
           if (serial !== loadSerial) return;
           if (startClock && s && s.url) { startClock.ready = sinceTap(); startClock.ahead = !!s.ahead; }
           if (s && s.url) return playStream(e, s.url, autoplay, saved, fail);
-          return saved.then((r) => { if (serial === loadSerial) return load(r, autoplay, position); });
+          return saved.then((r) => { if (serial === loadSerial) return load(r, autoplay && !pausedByPerson, position); });
         });
       }).catch(fail);
     }
     flushListen(P.current);
     P.current = e; P.started = false; P.logged = false;
-    pendingSeek = position;
-    audio.loop = P.repeat === 'one';
-    audio.src = srcOf(e);
-    audio.defaultPlaybackRate = P.speed; audio.playbackRate = P.speed;
-    if ('preservesPitch' in audio) audio.preservesPitch = true;
+    selectSaved(e, autoplay, position);
+    if (autoplay) setBuffering('Loading…');
     $('player').hidden = false;
     renderNow(); renderQueues(); markPlaying(); mediaMeta(); refreshLyrics(); saveSoon();
     loadGain(e);
@@ -726,69 +810,107 @@
     if (P.suggest) { P.recent.push(tkey(e.artist, e.track)); if (P.recent.length > 50) P.recent.shift(); }
     if (!autoplay) return Promise.resolve();
     const selected = e;
-    return audio.play().then(() => { if (P.current === selected) P.started = true; })
-      .catch((err) => { if (P.current === selected && err.name !== 'AbortError') toast('Could not play: ' + err.message, true); });
+    return audio.play().then(() => { if (P.current === selected && audio === media) P.started = true; })
+      .catch((err) => { if (P.current === selected) playError(err); });
   }
   // playStream plays a song from its download in progress. The saved copy takes over the
   // entry (likes, history, Up next) once the download is imported; the sound carries on
   // from the same file. If the stream breaks, the saved copy plays from the same point.
   function playStream(e, url, autoplay, saved, fail) {
     P.logged = false; pendingSeek = 0;
+    const serial = loadSerial;
     e.stream = url;
     console.info('Ares: streaming ' + e.title);
-    audio.loop = P.repeat === 'one';
-    audio.src = url;
-    audio.defaultPlaybackRate = P.speed; audio.playbackRate = P.speed;
+    useMedia(url);
     renderNow(); renderQueues(); markPlaying(); mediaMeta(); saveSoon();
     nativeLoadArt(e); nativeUpdate();
     saved.then((r) => {
-      if (P.current !== e) return;
+      if (serial !== loadSerial || P.current !== e) return;
       r.stream = url;
       P.current = r;
-      if (e.streamBroken || e.seekTo != null) {
-        const at = e.seekTo != null ? e.seekTo : audio.currentTime;
-        audio.src = srcOf(r); pendingSeek = at;
-        audio.play().then(() => { if (P.current === r) P.started = true; }).catch(() => {});
-      }
+      // The same partial response normally plays to the end. Switch only
+      // for a failed connection or a seek beyond the downloaded range.
+      if (delayedSeek != null) resumeSaved(r, delayedSeek);
+      else checkStreamStall();
       renderNow(); renderQueues(); markPlaying(); mediaMeta(); refreshLyrics(); saveSoon();
       loadGain(r);
       if (!P.restoring) maybeAutoplay();
       prefetchNext();
       nativeLoadArt(r); nativeUpdate();
     }, (err) => {
-      if (P.current !== e) return;
-      audio.pause(); audio.removeAttribute('src'); audio.load();
+      if (serial !== loadSerial || P.current !== e) return;
+      useMedia(''); delayedSeek = null;
       fail(err);
     });
-    if (!autoplay) return Promise.resolve();
+    if (!autoplay || pausedByPerson) return Promise.resolve();
     return audio.play().then(() => { if (P.current === e) P.started = true; })
-      .catch((err) => { if (P.current === e && err.name !== 'AbortError') toast('Could not play: ' + err.message, true); });
+      .catch((err) => { if (P.current === e) playError(err); });
   }
   // Length of the song playing: the stream of a song still downloading may not know it.
   const songLength = () => isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (P.current && P.current.durationMs / 1000) || 0;
-  // seekTo jumps within the song. A song playing from its download can jump within what has
-  // arrived; further on, it plays the saved copy from there, now or once it's saved.
+  // The target belongs to this playback attempt, never to the entry
+  // (which may be reused by Previous, repeat or another tap).
+  let delayedSeek = null, retryCount = 0, retryTimer = 0, stallTimer = 0;
+  // An interrupted progressive response can wait indefinitely without an
+  // error. Give a healthy stream time to drain the final bytes after import.
+  function checkStreamStall() {
+    const cur = P.current, serial = loadSerial;
+    const stalled = () => audio === media && !media.paused && !media.seeking &&
+      media.readyState < HTMLMediaElement.HAVE_FUTURE_DATA && media.getAttribute('src') === cur.stream;
+    if (!cur?.stream || cur.pending || !stalled()) return;
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      if (serial === loadSerial && cur === P.current && stalled()) resumeSaved(cur, playhead());
+    }, 700);
+  }
+  const wantsPlayback = () => delayedSeek != null || (P.current?.pending && !P.current.failed && !media.getAttribute('src')) ?
+    !pausedByPerson : !audio.paused;
+  const playhead = () => delayedSeek ?? (pendingSeek || audio.currentTime || 0);
+  function setBuffering(message) {
+    $('player').setAttribute('aria-busy', String(!!message));
+    $('np-state').textContent = message || 'Playing from';
+    $('np-pp').setAttribute('aria-busy', String(!!message));
+  }
+  function resumeSaved(entry, at) {
+    delayedSeek = null;
+    clearTimeout(retryTimer);
+    useMedia(srcOf(entry), at);
+    setBuffering(pausedByPerson ? '' : 'Buffering…');
+    if (!pausedByPerson) media.play().catch(playError);
+    renderPlaying(); nativeUpdate();
+  }
+  function waitForSaved(at) {
+    delayedSeek = at;
+    media.pause();
+    setBuffering('Waiting for download…');
+    renderPlaying(); nativeUpdate(); tick();
+  }
   function seekTo(t) {
+    if (!Number.isFinite(t)) return;
     t = Math.max(0, t);
     const cur = P.current;
-    if (cur && cur.stream && audio.getAttribute('src') === cur.stream) {
-      for (let i = 0; i < audio.buffered.length; i++) {
-        if (t >= audio.buffered.start(i) && t <= audio.buffered.end(i)) { audio.currentTime = t; return; }
+    if (audio === media && cur?.stream && media.getAttribute('src') === cur.stream) {
+      for (let i = 0; !media.error && i < media.buffered.length; i++) {
+        if (t < media.buffered.start(i) || t > media.buffered.end(i)) continue;
+        const waiting = delayedSeek != null;
+        delayedSeek = null;
+        media.currentTime = t;
+        if (waiting && !pausedByPerson) media.play().catch(playError);
+        return;
       }
-      if (!cur.pending) {
-        audio.src = srcOf(cur); pendingSeek = t;
-        audio.play().then(() => { if (P.current === cur) P.started = true; }).catch(() => {});
-      } else {
-        cur.seekTo = t;
+      if (!cur.pending) resumeSaved(cur, t);
+      else {
+        waitForSaved(t);
         toast('Jumping there as soon as the song has downloaded');
       }
       return;
     }
+    if (audio === media && !media.readyState) { pendingSeek = t; return; }
     audio.currentTime = isFinite(audio.duration) ? Math.min(t, audio.duration) : t;
   }
   function playNow(e, from) {
     if (P.current && (P.started || !audio.paused)) pushPlayed(P.current);
-    if (from) P.from = from;
+    if (from) { P.from = from; P.radio = !!e.songRadio && from.startsWith('Radio · '); }
     return load(e, true);
   }
   function suggestedTrack() {
@@ -823,8 +945,8 @@
     return true;
   }
   function prev() {
-    if (audio.currentTime > 3 || !P.played.length) { audio.currentTime = 0; return; }
-    if (P.queue.length >= 100) { audio.currentTime = 0; return; }
+    if (playhead() > 3 || !P.played.length) { seekTo(0); return; }
+    if (P.queue.length >= 100) { seekTo(0); return; }
     const p = P.played.pop();
     if (P.current) { P.queue.unshift(P.current); if (P.unshuffled) P.unshuffled.unshift(P.current); }
     load(p, true);
@@ -836,8 +958,11 @@
     // A song you add replaces radio's or autoplay's copy of it, and goes ahead of their
     // picks, the way a music app keeps what you queued before what it suggested.
     const picked = (x) => x.auto && entries.some(e => sameSong(x, e));
-    P.queue = P.queue.filter(x => !picked(x)); if (P.unshuffled) P.unshuffled = P.unshuffled.filter(x => !picked(x));
-    if (P.queue.length + entries.length > 100) { toast('Up next holds 100 tracks', true); return false; }
+    const keep = P.queue.filter(x => !picked(x));
+    if (keep.length + entries.length > 100) { toast('Up next holds 100 tracks', true); return false; }
+    P.queue = keep;
+    if (P.unshuffled) P.unshuffled = P.unshuffled.filter(x => !picked(x));
+    entries = entries.map(e => e.auto ? { ...e, auto: undefined } : e);
     const add = (list) => {
       if (nextUp) { list.unshift(...entries); return; }
       const at = list.findIndex(x => x.auto);
@@ -862,15 +987,41 @@
     P.queue.unshift(...rest); if (P.unshuffled) P.unshuffled.unshift(...rest);
     playNow(first, from);
   }
-  // Plays one song now and starts its radio: YouTube Music's similar songs follow it, and
-  // refill as they run low. Songs you queued yourself stay ahead of the radio.
+  // A radio start is a replacement, including the shuffle backup and
+  // any prepared audio. Explicit additions made afterwards still go first.
+  let queueEpoch = 1, mixRequest = 0;
+  function replaceQueue() {
+    stopFade();
+    // Two clients may both start from the same session. Use a clock
+    // value for replacements only, never for a periodic position save.
+    queueEpoch = Math.max(queueEpoch + 1, Date.now());
+    ++mixRequest; startingMix = false; mixSeed = null;
+    clearTimeout(prefetchTimer);
+    P.queue = []; P.unshuffled = P.shuffle ? [] : null;
+    autoplayFor = autoplayNote = '';
+    gaplessCheck();
+  }
+  function beginMix(e) {
+    replaceQueue();
+    P.repeat = 'off'; audio.loop = false;
+    P.auto = true; P.suggest = false; syncQueueOpts();
+    P.from = 'Radio · ' + e.title;
+    P.radio = true;
+    e.songRadio = true;
+  }
+  // A tap in Search starts the selected song and its station without
+  // covering Search. An explicit Start radio also opens Up next.
   function playSongRadio(e) {
     if (!e || e.available === false) return;
-    e.songRadio = true;
-    const keep = (x) => !x.auto && !sameSong(x, e);
-    P.queue = P.queue.filter(keep); if (P.unshuffled) P.unshuffled = P.unshuffled.filter(keep);
-    autoplayFor = '';
-    return playNow(e, 'Radio · ' + e.title);
+    beginMix(e);
+    const started = playNow(e, P.from);
+    saveNow();
+    return started;
+  }
+  function radioEntry(song, radio) {
+    const e = ytEntry(song), saved = libItem(e);
+    const item = saved?.available ? Object.assign(entryFromLib(saved), { yt: e.yt }) : e;
+    return Object.assign(item, radio ? { auto: 'radio' } : { reason: 'Autoplay', auto: 'autoplay' });
   }
   function setShuffle(on) {
     if (on === P.shuffle) return;
@@ -887,22 +1038,46 @@
   }
   function cycleRepeat() {
     P.repeat = { off: 'all', all: 'one', one: 'off' }[P.repeat] || 'off';
-    audio.loop = P.repeat === 'one';
+    audio.loop = P.repeat === 'one' && P.sleep?.mode !== 'track';
+    gaplessCheck();
     renderControls(); saveSoon();
     toast({ off: 'Repeat off', all: 'Repeat all', one: 'Repeat this track' }[P.repeat]);
   }
   function setSpeed(v) {
-    P.speed = v; audio.defaultPlaybackRate = v; audio.playbackRate = v;
+    P.speed = v;
+    if (audio === sequence && v !== 1) sequence.fallback();
+    media.defaultPlaybackRate = media.playbackRate = v;
     $('np-speed-label').textContent = (v === 1 ? '1' : String(v)) + '×';
     saveSoon(); positionState();
   }
   let pausedByPerson = false;
-  function togglePlay() {
+  function pausePlayer() {
+    pausedByPerson = true;
+    stopFade();
+    audio.pause();
+    setBuffering(''); renderPlaying(); nativeUpdate(); saveSoon();
+  }
+  function resumePlayer() {
     if (!P.current) { if (P.queue.length) next(); return; }
-    pausedByPerson = !audio.paused;
-    // A song still being found starts again; one already playing from its download pauses.
-    if (P.current.pending && !audio.getAttribute('src')) { failStreak = 0; load(P.current, true); return; }
-    if (audio.paused) audio.play().then(() => { P.started = true; }).catch(e => toast(e.message, true)); else audio.pause();
+    pausedByPerson = false;
+    if (delayedSeek != null) {
+      if (!P.current.pending) resumeSaved(P.current, delayedSeek);
+      else { setBuffering('Waiting for download…'); renderPlaying(); nativeUpdate(); }
+      return;
+    }
+    if (P.current.pending && !media.getAttribute('src')) {
+      if (!P.current.failed) { setBuffering('Finding song…'); renderPlaying(); nativeUpdate(); return; }
+      failStreak = 0; delete P.current.failed; load(P.current, true); return;
+    }
+    if (audio === media && media.error) { retryCount = 0; renderNow(); resumeSaved(P.current, playhead()); return; }
+    // A restored session is deliberately cheap until the first real Play.
+    if (audio === media && !P.started && !P.current.pending && P.queue.length && canJoin() &&
+        sequence.accepts(P.current, libItem(P.current))) selectSaved(P.current, true, playhead());
+    if (P.radio && !P.queue.length && !P.current.pending) maybeAutoplay();
+    audio.play().catch(playError);
+  }
+  function togglePlay() {
+    if (wantsPlayback()) pausePlayer(); else resumePlayer();
   }
 
   // Sleep timer: a number of minutes, or the end of the current track.
@@ -915,10 +1090,12 @@
     if (mode === 'track') P.sleep = { mode };
     else if (mode > 0) {
       const until = Date.now() + mode * 60000;
-      P.sleep = { mode: 'min', until, timer: setTimeout(() => { audio.pause(); setSleep(0); toast('Sleep timer: paused'); }, mode * 60000) };
+      P.sleep = { mode: 'min', until, timer: setTimeout(() => { pausePlayer(); setSleep(0); toast('Sleep timer: paused'); }, mode * 60000) };
       P.sleep.fadeTimer = setTimeout(() => { const iv = setInterval(() => { if (!P.sleep || P.sleep.until !== until) { clearInterval(iv); return; } sleepFade(); }, 250); }, Math.max(0, mode * 60000 - 11000));
       sleepTick = setInterval(renderSleep, 15000);
     }
+    audio.loop = P.repeat === 'one' && mode !== 'track';
+    gaplessCheck();
     renderSleep();
     toast(mode === 'track' ? 'Pausing at the end of this track' : mode > 0 ? 'Pausing in ' + mode + ' minutes' : 'Sleep timer off');
   }
@@ -960,42 +1137,47 @@
   let autoplayFor = '', autoplayNote = '';
   async function maybeAutoplay() {
     const e = P.current;
+    if (startingMix) return;
     if (!e || P.suggest || P.repeat !== 'off' || !P.auto || P.queue.length > 2) return;
     // Radio refills itself as it runs low; autoplay adds related tracks when Up next ends
     // (and keeps topping up its own picks), but never mixes into a queue you built.
-    const radio = (P.from || '').startsWith('Radio');
+    const radio = !!P.radio;
     const onlyAuto = P.queue.every(x => !!x.auto);
     if (!radio && !(cfg().autoplay && onlyAuto)) return;
     if (!radio && P.queue.length && !onlyAuto) return;
     const k = tkey(e.artist, e.track);
     if (autoplayFor === k) return;
     autoplayFor = k; autoplayNote = '';
+    const request = ++mixRequest;
+    const stale = () => request !== mixRequest || P.repeat !== 'off' || !P.auto || P.suggest || P.queue.length > 2 || !sameSong(P.current, e);
     if (e.idx && !e.songRadio) {
       // Only songs in the music index, never the same song twice.
       try {
         const seen = [e, ...P.played.slice(-50), ...P.queue].map(x => x.idx).filter(Boolean);
         const songs = await act('ares.index_radio', { id: e.idx, exclude: seen, limit: 10 });
-        if (P.current !== e || P.queue.length > 2) return;
+        if (stale()) return;
         const add = songs.slice(0, Math.min(10, 100 - P.queue.length)).map(s => Object.assign(idxEntry(s), radio ? { auto: 'radio' } : { reason: 'Autoplay', auto: 'autoplay' }));
         if (add.length) { P.queue.push(...add); if (P.unshuffled) P.unshuffled.push(...add); renderQueues(); saveSoon(); prefetchNext(); return; }
       } catch (_) { /* fall back to catalog radio */ }
     }
     // YouTube Music's own radio for the song works for anything: a search result, a saved
     // song or an index song. Saved files without a known video are looked up by name.
+    if (stale()) return;
     if (e.yt || videoOf(e) || e.idx || e.draftHash || e.title) {
       try {
         const seen = new Set([e, ...P.played.slice(-80), ...P.queue].flatMap(x => [x.yt || videoOf(x), songKey(x.title, x.name)]).filter(Boolean));
         const list = await act('ares.song_radio', { video: e.yt || videoOf(e) || '', title: e.title || '', artist: e.name || '' });
         // The song may have become its saved copy while radio loaded: still the same song.
-        if (!(P.current === e || sameSong(P.current, e)) || P.queue.length > 2) return;
+        if (stale()) return;
         const add = (list || []).filter(y => !seen.has(y.id) && !seen.has(songKey(y.title, y.artist))).slice(0, Math.min(10, 100 - P.queue.length))
-          .map(y => Object.assign(ytEntry(y), radio ? { auto: 'radio' } : { reason: 'Autoplay', auto: 'autoplay' }));
+          .map(y => radioEntry(y, radio)).filter(y => !P.queue.some(x => sameSong(x, y)));
         if (add.length) { P.queue.push(...add); if (P.unshuffled) P.unshuffled.push(...add); renderQueues(); saveSoon(); prefetchNext(); return; }
-      } catch (err) { autoplayNote = 'Autoplay couldn’t find songs: ' + (err.message || 'no answer'); renderQueues(); }
+      } catch (err) { if (stale()) return; autoplayNote = 'Autoplay couldn’t find songs: ' + (err.message || 'no answer'); renderQueues(); }
     }
+    if (stale()) return;
     try {
       const r = await act('ares.radio', { artist: e.artist, track: e.track, limit: 15 });
-      if (P.current !== e || P.queue.length > 2) return;
+      if (stale()) return;
       const recent = new Set([k, ...P.played.slice(-30).map(x => tkey(x.artist, x.track)), ...P.queue.map(x => tkey(x.artist, x.track))]);
       const add = (r.tracks || []).filter(v => v.available && !recent.has(tkey(v.artist, v.track))).slice(0, Math.min(10, 100 - P.queue.length))
         .map(v => Object.assign(entryFromView(v), radio ? { auto: 'radio' } : { reason: 'Autoplay', auto: 'autoplay' }));
@@ -1009,14 +1191,18 @@
   let curGain = null, fadeMul = 1, sleepMul = 1;
   let userVol = 1;
   try { const v = parseFloat(localStorage.getItem('ares-volume')); if (v >= 0 && v <= 1) userVol = v; } catch (_) {}
+  function volumeFor(gain) {
+    const g = cfg().normalize && gain != null ? Math.min(1, Math.max(0.05, Math.pow(10, gain / 20))) : 1;
+    return Math.max(0, Math.min(1, g * fadeMul * sleepMul * userVol));
+  }
   function applyVolume() {
-    const g = cfg().normalize && curGain != null ? Math.min(1, Math.max(0.05, Math.pow(10, curGain / 20))) : 1;
-    audio.volume = Math.max(0, Math.min(1, g * fadeMul * sleepMul * userVol));
+    audio.volume = volumeFor(curGain);
+    if (sequence.ahead) sequence.setLevel(sequence.ahead, volumeFor(sequence.ahead.db));
   }
   // Volume lives in this browser (like a device's own volume), not on the host.
   function setVolume(v, store) {
     userVol = Math.max(0, Math.min(1, v));
-    for (const id of ['vol', 'np-vol']) { const r = $(id); if (r) { r.value = String(Math.round(userVol * 100)); r.setAttribute('aria-valuetext', Math.round(userVol * 100) + '%'); } }
+    for (const id of ['vol', 'np-vol']) { const r = $(id); if (r) { r.value = String(Math.round(userVol * 100)); paintRange(r); r.setAttribute('aria-valuetext', Math.round(userVol * 100) + '%'); } }
     if (store) try { localStorage.setItem('ares-volume', String(userVol)); } catch (_) {}
     applyVolume();
   }
@@ -1031,24 +1217,35 @@
     const m = left < 10 ? Math.max(0, left / 10) : 1;
     if (m !== sleepMul) { sleepMul = m; applyVolume(); }
   }
-  async function loadGain(e) {
-    curGain = null; applyVolume();
-    if (!cfg().normalize || !e) return;
+  async function gainFor(e) {
+    if (!cfg().normalize || !e) return null;
     const k = tkey(e.artist, e.track);
     if (!gainCache.has(k)) {
       let g = null;
       try { const r = await act('ares.lyrics', refOf(e)); if (typeof r.gain_db === 'number') g = r.gain_db; } catch (_) {}
       gainCache.set(k, g);
     }
-    if (P.current === e) { curGain = gainCache.get(k); applyVolume(); }
+    return gainCache.get(k);
+  }
+  async function loadGain(e) {
+    curGain = gainCache.get(tkey(e.artist, e.track)) ?? null;
+    applyVolume();
+    const db = await gainFor(e);
+    if (P.current === e) { curGain = db; applyVolume(); }
   }
 
   // Crossfade: the outgoing track keeps playing on a second element while it fades out.
   const fadeEl = new Audio(); fadeEl.preload = 'auto';
-  let fading = false;
+  let fading = false, fadeTimer = 0;
+  function stopFade() {
+    if (!fading) return;
+    clearInterval(fadeTimer); fadeTimer = 0;
+    fadeEl.pause(); fadeEl.removeAttribute('src'); fadeEl.load();
+    fading = false; fadeMul = 1; applyVolume();
+  }
   function crossfadeCheck() {
     const cf = Number(cfg().crossfade_s) || 0;
-    if (!cf || fading || audio.paused || !P.auto || P.repeat === 'one' || (P.sleep && P.sleep.mode === 'track')) return;
+    if (!cf || audio !== media || fading || audio.paused || !P.auto || P.repeat === 'one' || (P.sleep && P.sleep.mode === 'track')) return;
     const d = audio.duration, c = audio.currentTime;
     if (!isFinite(d) || d < cf * 2 + 2 || d - c > cf) return;
     if (!P.queue.length && P.repeat !== 'all' && !suggestedTrack()) return;
@@ -1058,26 +1255,39 @@
     fadeEl.playbackRate = audio.playbackRate; fadeEl.volume = startVol;
     fadeEl.play().catch(() => {});
     fadeMul = 0;
-    if (!next()) { fadeEl.pause(); fadeEl.removeAttribute('src'); fadeMul = 1; applyVolume(); fading = false; return; }
+    if (!next()) { stopFade(); return; }
     const t0 = performance.now(), dur = cf * 1000;
-    const iv = setInterval(() => {
+    fadeTimer = setInterval(() => {
       const k = Math.min(1, (performance.now() - t0) / dur);
       fadeEl.volume = Math.max(0, startVol * (1 - k)); fadeMul = k; applyVolume();
-      if (k >= 1) { clearInterval(iv); fadeEl.pause(); fadeEl.removeAttribute('src'); fadeEl.load(); fading = false; }
+      if (k >= 1) stopFade();
     }, 100);
   }
-  // Gapless: ask the host to get the next track ready ~20 s before this one ends. The preload
-  // request is marked so the host doesn't treat it as a play (nothing is kept for it).
+  // Schedule only the first resolved entry, cancelling immediately on a
+  // reorder, clear, sleep timer or radio replacement. A partial source
+  // continues on its media element, even when it becomes a saved entry.
   const preloadEl = new Audio(); preloadEl.preload = 'auto'; preloadEl.muted = true;
   let preloadedFor = '';
   function gaplessCheck() {
-    if (!cfg().gapless || !P.queue.length) return;
-    const d = audio.duration, c = audio.currentTime;
-    if (!isFinite(d) || d - c > 20) return;
-    const src = srcOf(P.queue[0]);
-    if (preloadedFor === src) return;
+    const next = canJoin() && !P.queue[0]?.pending ? P.queue[0] : null;
+    const near = next && isFinite(audio.duration) && audio.duration - audio.currentTime <= 20;
+    const scheduled = near && audio === sequence && sequence.accepts(next, lib.get(tkey(next.artist, next.track)));
+    if (audio === sequence) {
+      const old = sequence.ahead;
+      sequence.preload(scheduled ? next : null, scheduled ? srcOf(next) : '');
+      const slot = sequence.ahead;
+      if (slot && slot !== old) {
+        slot.level = volumeFor(null);
+        gainFor(next).then(db => {
+          if (sequence.ahead === slot) { slot.db = db; sequence.setLevel(slot, volumeFor(db)); }
+        });
+      }
+    }
+    const src = near && !scheduled ? srcOf(next) : '';
+    if (src === preloadedFor) return;
     preloadedFor = src;
-    preloadEl.src = src + (src.includes('?') ? '&' : '?') + 'preload=1';
+    if (src) preloadEl.src = src + '?preload=1';
+    else preloadEl.removeAttribute('src');
     preloadEl.load();
   }
 
@@ -1096,8 +1306,8 @@
       if (!e) { if (nativeHad) nativeBridge.stop(); nativeHad = false; return; }
       const d = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (e.durationMs || 0) / 1000;
       const k = tkey(e.artist, e.track);
-      nativeBridge.update(JSON.stringify({ title: e.title || '', artist: e.name || '', album: P.from || '', playing: !audio.paused,
-        position_ms: Math.round((audio.currentTime || 0) * 1000), duration_ms: Math.round(d * 1000), rate: audio.playbackRate || 1,
+      nativeBridge.update(JSON.stringify({ title: e.title || '', artist: e.name || '', album: P.from || '', playing: wantsPlayback(),
+        position_ms: Math.round(playhead() * 1000), duration_ms: Math.round(d * 1000), rate: audio.playbackRate || 1,
         art: nativeArt.key === k ? nativeArt.data : '', can_prev: true, can_next: P.queue.length > 0 || P.repeat === 'all' || !!suggestedTrack() }));
       nativeHad = true;
     } catch (_) { /* the bridge is gone (app closing) */ }
@@ -1122,27 +1332,28 @@
   }
   window.aresNativeControl = (cmd) => {
     if (typeof cmd !== 'string') return;
-    if (cmd === 'play') { if (!P.current) { if (P.queue.length) next(); return; } audio.play().then(() => { P.started = true; }).catch(() => {}); }
+    if (cmd === 'play') resumePlayer();
     else if (cmd === 'pause') {
       // A pause from the lock screen while a tapped song is still starting is Android's,
       // not the person's (it comes when the player's audio first opens): the song carries on.
       if (startClock && P.current && !P.started) { console.warn('Ares: a pause came from the lock screen while ' + P.current.title + ' was starting; carrying on'); return; }
-      audio.pause();
+      pausePlayer();
     }
     else if (cmd === 'next') next();
     else if (cmd === 'prev') prev();
     else if (cmd.startsWith('seek:')) { const ms = Number(cmd.slice(5)); if (isFinite(ms) && ms >= 0) { seekTo(ms / 1000); positionState(); } }
     nativeUpdate();
   };
-  if (nativeBridge) for (const ev of ['play', 'pause', 'loadedmetadata', 'ratechange', 'seeked', 'emptied']) audio.addEventListener(ev, nativeUpdate);
+  if (nativeBridge) for (const ev of ['play', 'pause', 'loadedmetadata', 'ratechange', 'seeked', 'emptied']) onAudio(ev, nativeUpdate);
 
-  audio.addEventListener('ended', () => {
+  onAudio('ended', () => {
     if (P.sleep && P.sleep.mode === 'track') { setSleep(0); toast('Sleep timer: stopped at the end of the track'); return; }
+    if (delayedSeek != null) return;
     if (P.current && P.auto) { if (!next()) { audio.currentTime = 0; saveSoon(); } } else saveSoon();
   });
-  audio.addEventListener('loadedmetadata', () => {
-    if (pendingSeek > 0 && isFinite(audio.duration)) audio.currentTime = Math.min(pendingSeek, Math.max(0, audio.duration - 0.5));
-    pendingSeek = 0;
+  onAudio('loadedmetadata', () => {
+    const to = pendingSeek; pendingSeek = 0;
+    if (to > 0 && isFinite(audio.duration)) audio.currentTime = Math.min(to, Math.max(0, audio.duration - 0.01));
     audio.playbackRate = P.speed;
     tick();
   });
@@ -1151,7 +1362,7 @@
   // it, a song that can play and hasn't started a moment after it could is started.
   function nudgeSoon(why) {
     const m = startClock, cur = P.current;
-    if (!m || !cur || !audio.paused || pausedByPerson || !audio.getAttribute('src')) return;
+    if (delayedSeek != null || audio !== media || !m || !cur || !audio.paused || pausedByPerson || !audio.getAttribute('src')) return;
     setTimeout(() => {
       if (startClock !== m || P.current !== cur || !audio.paused || pausedByPerson || audio.readyState < 3) return;
       console.warn('Ares: ' + cur.title + ' ' + why + ' before it started; starting it');
@@ -1159,43 +1370,55 @@
       audio.play().catch((err) => console.warn('Ares: starting ' + cur.title + ': ' + err.message));
     }, 600);
   }
-  audio.addEventListener('canplay', () => nudgeSoon('could play but hadn’t'));
-  audio.addEventListener('pause', () => nudgeSoon('was paused, not by you,'));
-  audio.addEventListener('playing', () => { if (startClock && P.current && startClock.title === P.current.title) startReported(); else startClock = null;
+  onAudio('canplay', () => nudgeSoon('could play but hadn’t'));
+  onAudio('pause', () => nudgeSoon('was paused, not by you,'));
+  onAudio('waiting', () => {
+    if (P.current && wantsPlayback()) setBuffering('Buffering…');
+    checkStreamStall();
+  });
+  onAudio('seeked', () => { if (delayedSeek == null && audio.paused) setBuffering(''); });
+  onAudio('playing', () => { setBuffering(''); if (startClock && P.current && startClock.title === P.current.title) startReported(); else startClock = null;
     if (P.current) console.info('Ares: playing ' + P.current.title); failStreak = 0; lastFailure = ''; if (P.current) delete P.current.failed; P.started = true; markPlaying(); });
-  audio.addEventListener('play', () => { renderPlaying(); positionState(); listenAt = performance.now(); });
-  audio.addEventListener('pause', () => { renderPlaying(); saveSoon(); countListen(); listenAt = 0; });
-  audio.addEventListener('ratechange', positionState);
-  audio.addEventListener('error', async () => {
-    if (!P.current || !audio.getAttribute('src')) return;
-    // A stream of a song still downloading broke: play the saved copy from the same point,
-    // now if it is saved, or as soon as it is.
-    const cur = P.current;
-    if (cur.stream && audio.getAttribute('src') === cur.stream) {
-      if (!cur.pending) {
-        const at = audio.currentTime;
-        audio.src = srcOf(cur); pendingSeek = at;
-        audio.play().then(() => { if (P.current === cur) P.started = true; }).catch(() => {});
-      } else {
-        cur.streamBroken = true;
-        $('now-sub').textContent = 'Finding ' + cur.title + '…';
-      }
+  onAudio('play', () => { renderPlaying(); positionState(); listenAt = performance.now(); tick(); });
+  onAudio('pause', () => { renderPlaying(); saveSoon(); countListen(); listenAt = 0; });
+  onAudio('ratechange', positionState);
+  onAudio('error', () => {
+    const cur = P.current, serial = loadSerial;
+    if (!cur || !media.error || !media.getAttribute('src')) return;
+    const at = playhead();
+    if (cur.stream && media.getAttribute('src') === cur.stream) {
+      if (cur.pending) waitForSaved(at);
+      else resumeSaved(cur, at);
       return;
     }
-    try {
-      const r = await fetch(audio.src, { headers: { Range: 'bytes=0-0' } });
-      if (!r.ok) { const b = await r.json(); throw new Error(b.error.message); }
-    } catch (e) { toast(e.message, true); }
+    // A transient network failure may surface as an unsupported source
+    // before the first frame. Retry at most twice, never after a skip.
+    if (!pausedByPerson && retryCount < 2 && media.error.code !== MediaError.MEDIA_ERR_DECODE) {
+      delayedSeek = at;
+      setBuffering('Reconnecting…');
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        if (serial === loadSerial && cur === P.current && !pausedByPerson) resumeSaved(cur, delayedSeek ?? at);
+      }, ++retryCount * 800);
+      return;
+    }
+    setBuffering('');
+    delayedSeek = null;
+    startClock = null;
+    pausedByPerson = true;
+    $('now-sub').textContent = 'Playback stopped. Press Play to retry.';
+    renderPlaying(); nativeUpdate();
+    toast('Couldn’t play ' + cur.title + '. Press Play to retry.', true);
   });
   let seeking = false, lastSave = 0, npOpenedAt = 0;
   function tick() {
-    const d = songLength(), c = audio.currentTime;
+    const d = songLength(), c = playhead();
     for (const id of ['t-cur', 'np-cur']) $(id).textContent = fmt(c);
     for (const id of ['t-dur', 'np-dur']) $(id).textContent = fmt(d || (P.current && P.current.durationMs / 1000) || 0);
     const v = d ? String(Math.round(1000 * c / d)) : '0';
-    if (!seeking) for (const id of ['seek', 'np-seek']) { $(id).value = v; $(id).setAttribute('aria-valuetext', fmt(c) + ' of ' + fmt(d)); }
+    if (!seeking) for (const id of ['seek', 'np-seek']) { $(id).value = v; paintRange($(id)); $(id).setAttribute('aria-valuetext', fmt(c) + ' of ' + fmt(d)); }
     $('mini-bar').style.width = d ? (100 * c / d) + '%' : '0';
-    if (!P.logged && P.started && P.current && !P.current.pending && c >= Math.min(30, (d || 60) / 2)) {
+    if (delayedSeek == null && !P.logged && P.started && P.current && !P.current.pending && c >= Math.min(30, (d || 60) / 2)) {
       P.logged = true;
       if (P.historyEnabled && !isPrivate()) act('ares.history_add', refOf(P.current)).catch(() => {});
     }
@@ -1203,22 +1426,38 @@
     if (!audio.paused && Date.now() - lastSave > 10000) saveSoon();
     syncLyrics(c);
   }
-  audio.addEventListener('timeupdate', tick);
+  onAudio('timeupdate', tick);
+  function paintRange(input) {
+    input.style.setProperty('--fill', 100 * Number(input.value) / Number(input.max) + '%');
+  }
   for (const id of ['seek', 'np-seek']) {
-    $(id).addEventListener('input', () => { seeking = true; const d = audio.duration; if (d) for (const t of ['t-cur', 'np-cur']) $(t).textContent = fmt(d * Number($(id).value) / 1000); });
+    $(id).addEventListener('input', () => { paintRange($(id)); seeking = true; const d = songLength(); if (d) for (const t of ['t-cur', 'np-cur']) $(t).textContent = fmt(d * Number($(id).value) / 1000); });
     $(id).addEventListener('change', () => { if (id === 'np-seek' && Date.now() - npOpenedAt < 400) { seeking = false; tick(); return; } if (songLength()) seekTo(songLength() * Number($(id).value) / 1000); seeking = false; positionState(); saveSoon(); });
   }
 
   // The session resumes on this host after a reload, paused where it was.
   let saveTimer = null;
   function sessionBody() {
-    return { current: refOf(P.current), queue: P.queue.map(refOf).filter(Boolean), played: P.played.slice(-100).map(refOf).filter(Boolean),
-      position_ms: Math.round((audio.currentTime || 0) * 1000), shuffle: P.shuffle, repeat: P.repeat, speed: P.speed };
+    const queued = P.queue.filter(e => !e.pending);
+    return { current: refOf(P.current), queue: queued.map(refOf), queue_epoch: queueEpoch, radio: !!P.radio,
+      automatic: queued.map(e => !!e.auto), played: P.played.slice(-100).map(refOf).filter(Boolean),
+      position_ms: Math.round(playhead() * 1000), shuffle: P.shuffle, repeat: P.repeat, speed: P.speed };
+  }
+  let saving = Promise.resolve();
+  function saveNow() {
+    clearTimeout(saveTimer);
+    if (P.restoring || switching) return;
+    lastSave = Date.now();
+    const epoch = queueEpoch;
+    saving = saving.catch(() => {}).then(() => {
+      if (!switching && epoch === queueEpoch) return act('ares.session_save', sessionBody());
+    });
+    saving.catch(() => {});
   }
   function saveSoon() {
     if (P.restoring) return;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { lastSave = Date.now(); act('ares.session_save', sessionBody()).catch(() => {}); }, 500);
+    saveTimer = setTimeout(saveNow, 500);
   }
   let switching = false;
   addEventListener('pagehide', () => {
@@ -1236,9 +1475,9 @@
     switching = true;
     setTimeout(() => { switching = false; }, 60 * 1000); // the switch failed and this page stayed
     try {
-      if (P.current) { clearTimeout(saveTimer); await act('ares.session_save', sessionBody()); }
+      if (P.current) { clearTimeout(saveTimer); await saving.catch(() => {}); await act('ares.session_save', sessionBody()); }
       const h = await act('ares.session_handoff');
-      const keep = JSON.stringify({ at: Date.now(), playing: !audio.paused && !!P.current, h });
+      const keep = JSON.stringify({ at: Date.now(), playing: wantsPlayback() && !!P.current, h });
       if (window.AresNative?.keepHandoff) window.AresNative.keepHandoff(keep);
       else localStorage.setItem('ares-handoff', keep);
     } catch (_) {}
@@ -1253,6 +1492,7 @@
     } catch (_) { return null; }
   }
   async function restoreSession() {
+    const before = loadSerial, epoch = queueEpoch;
     const hand = takenHandoff();
     let resume = false;
     if (hand) {
@@ -1265,25 +1505,34 @@
     const l = await act('ares.listening');
     P.historyEnabled = !!l.history_enabled;
     P.privateUntil = l.private_until ? Date.parse(l.private_until) : null;
+    if (loadSerial !== before || queueEpoch !== epoch) return;
     const s = l.session || {};
     P.restoring = true;
     try {
       P.repeat = s.repeat || 'off'; P.speed = s.speed || 1; P.shuffle = !!s.shuffle;
       setSpeed(P.speed);
-      P.queue = (s.queue || []).filter(v => v.available).map(entryFromView);
+      queueEpoch = Number(s.queue_epoch) || 1;
+      P.radio = !!s.radio;
+      if (P.radio && s.current) P.from = 'Radio · ' + s.current.title;
+      P.queue = (s.queue || []).flatMap((v, i) => {
+        if (!v.available) return [];
+        const e = entryFromView(v);
+        if (s.automatic?.[i]) e.auto = P.radio ? 'radio' : 'autoplay';
+        return [e];
+      });
       P.unshuffled = P.shuffle ? P.queue.slice() : null;
       P.played = (s.played || []).filter(v => v.available).map(entryFromView);
       if (s.current && s.current.available) await load(entryFromView(s.current), false, (s.position_ms || 0) / 1000);
       else if (P.queue.length) $('player').hidden = false;
       renderControls(); renderQueues();
     } finally { P.restoring = false; }
-    if (resume && P.current && audio.paused) audio.play().then(() => { P.started = true; }).catch((e) => console.info('ares handoff: could not play on, ' + (e && e.message || e)));
+    if (resume && P.current && audio.paused) resumePlayer();
   }
 
   // Rendering the player surfaces (bar, mini player and full player).
   function renderPlaying() {
-    const playing = !audio.paused;
-    for (const id of ['pp', 'np-pp']) {
+    const playing = wantsPlayback();
+    for (const id of ['pp', 'np-pp', 'np-panel-play']) {
       const b = $(id);
       b.querySelector('.pp-play').toggleAttribute('hidden', playing);
       b.querySelector('.pp-pause').toggleAttribute('hidden', !playing);
@@ -1299,7 +1548,7 @@
       b.setAttribute('aria-label', 'Repeat: ' + { off: 'off', all: 'all', one: 'this track' }[P.repeat]);
     }
     const hasNext = P.queue.length > 0 || !!suggestedTrack() || (P.repeat === 'all' && (P.played.length > 0));
-    for (const id of ['p-next', 'np-next', 'mini-next']) $(id).disabled = !hasNext;
+    for (const id of ['p-next', 'np-next', 'mini-next', 'np-panel-next']) $(id).disabled = !hasNext;
     $('queue-count').textContent = P.queue.length ? String(P.queue.length) : '';
     $('open-queue').setAttribute('aria-label', P.queue.length ? 'Up next, ' + P.queue.length + ' tracks' : 'Up next');
   }
@@ -1308,8 +1557,10 @@
     const e = P.current;
     if (!e) return;
     $('now-title').textContent = e.title;
+    $('now-sub').classList.toggle('failure', !!e.failed && !!e.yt);
     $('now-sub').textContent = e.reason ? e.name + ' · ' + e.reason : e.name;
     $('np-title').textContent = e.title;
+    $('np-song').textContent = [e.title, e.name].filter(Boolean).join(' · ');
     $('np-artist').textContent = e.name;
     $('np-from').textContent = P.from || 'Ares';
     for (const b of [$('p-like'), $('np-like')]) { b.dataset.like = tkey(e.artist, e.track); b.dataset.title = e.title; b.disabled = !likable(e); }
@@ -1381,7 +1632,7 @@
   }
   if ('mediaSession' in navigator) {
     for (const [action, handler] of Object.entries({
-      play: () => audio.play(), pause: () => audio.pause(), stop: () => audio.pause(),
+      play: resumePlayer, pause: pausePlayer, stop: pausePlayer,
       previoustrack: prev, nexttrack: next,
       seekto: d => { seekTo(d.seekTime); positionState(); },
       seekbackward: d => { seekTo(audio.currentTime - (d.seekOffset || 10)); positionState(); },
@@ -1514,7 +1765,7 @@
     el.addEventListener('click', (e) => { if (Math.abs(dy) > 10 && e.isTrusted) { e.stopPropagation(); e.preventDefault(); dy = 0; } }, true);
   }
   verticalDrag(npSheet, {
-    ok: (e) => !e.target.closest('input, .np-panel, .np-sheet, .np-controls, .np-tools, .np-meta button, #np-more'),
+    ok: (e) => (e.pointerType === 'mouse' || e.target.closest('.np-head')) && !e.target.closest('input, .np-sheet, button'),
     onStart: (ddy) => ddy > 0,
     onMove: (dy) => sheetAt(Math.max(0, dy), 0),
     onEnd: (dy, v) => { if (dy > innerHeight * 0.22 || v > 0.6) closePlayer(); else { sheetAt(0, 320); setTimeout(() => npSheet.classList.remove('moving'), 320); } },
@@ -1543,76 +1794,69 @@
     if (!np.open) { npOpenedAt = Date.now(); np.showModal(); }
     showNpPanel(panel || '');
   }
-  // On a phone, Up next and Lyrics open in a sheet over the player that follows a finger
-  // and settles at half or full height (or closes); on a wider screen they take the cover's
-  // place as before. The same #np-panel holds them either way.
-  const npSheetBox = el('section', 'np-sheet'); npSheetBox.hidden = true;
-  const npGrab = el('div', 'np-grab'); npGrab.append(el('span', 'np-handle'));
-  const npSheetTabs = el('div', 'np-sheet-tabs');
-  for (const [name, label] of [['queue', 'Up next'], ['lyrics', 'Lyrics']]) {
-    const b = el('button', 'np-sheet-tab', label); b.type = 'button'; b.dataset.panel = name;
-    b.addEventListener('click', () => showNpPanel(name));
-    npSheetTabs.append(b);
-  }
-  npGrab.append(npSheetTabs); npSheetBox.append(npGrab);
-  np.querySelector('.np-inner').append(npSheetBox);
-  let sheetY = 0;
-  const sheetH = () => npSheetBox.getBoundingClientRect().height || innerHeight * 0.9;
-  function sheetTo(y, ms) {
-    sheetY = y;
-    npSheetBox.style.transition = ms && !stillMotion() ? 'transform ' + ms + 'ms ' + SPRING : 'none';
-    npSheetBox.style.transform = 'translateY(' + y + 'px)';
-  }
-  verticalDrag(npGrab, {
-    ok: () => true,
-    onStart: () => { npSheetBox.dataset.from = String(sheetY); },
-    onMove: (dy) => sheetTo(Math.max(0, Number(npSheetBox.dataset.from) + dy), 0),
-    onEnd: (dy, v) => {
-      const h = sheetH(), aim = sheetY + v * 140;
-      const snaps = [0, h * 0.45, h];
-      const to = snaps.reduce((a, b) => Math.abs(b - aim) < Math.abs(a - aim) ? b : a);
-      if (to === h) showNpPanel(''); else sheetTo(to, 320);
-    },
-  });
-  function showNpPanel(name) {
-    const was = npPanel;
+  // Native scrolling works for fingers, wheels and keyboards alike. The
+  // second page defaults to lyrics on every descent from the cover. Only
+  // mount its list when visible, so a closed panel never animates lyrics.
+  const npScroll = $('np-scroll'), npBox = $('np-panel');
+  const panelButtons = np.querySelectorAll('.np-sheet-tabs button');
+  function mountPanel(name) {
+    if (npPanel === name) return;
     npPanel = name;
-    const box = $('np-panel');
-    $('np-queue').setAttribute('aria-pressed', String(name === 'queue'));
-    $('np-lyrics').setAttribute('aria-pressed', String(name === 'lyrics'));
-    for (const t of npSheetTabs.children) t.setAttribute('aria-pressed', String(t.dataset.panel === name));
-    const phone = mobile();
-    if (phone && box.parentElement !== npSheetBox) npSheetBox.append(box);
-    if (!phone && box.parentElement === npSheetBox) $('np-stage').append(box);
-    if (phone) {
-      $('np-art').hidden = false; np.classList.remove('with-panel');
-      if (name) {
-        box.hidden = false;
-        if (npSheetBox.hidden) {
-          npSheetBox.hidden = false;
-          const h = sheetH();
-          sheetTo(h, 0); void npSheetBox.offsetWidth;
-          sheetTo(name === 'lyrics' ? 0 : h * 0.45, 340);
-        }
-      } else if (!npSheetBox.hidden) {
-        const h = sheetH();
-        if (was && np.open && !stillMotion()) { sheetTo(h, 240); setTimeout(() => { if (!npPanel) { npSheetBox.hidden = true; box.hidden = true; box.replaceChildren(); } }, 240); }
-        else { npSheetBox.hidden = true; box.hidden = true; }
-      }
-    } else {
-      box.hidden = !name;
-      $('np-art').hidden = !!name;
-      np.classList.toggle('with-panel', !!name);
-    }
-    if (name || !phone) box.replaceChildren();
-    if (name === 'queue') box.append(queuePanel());
-    if (name === 'lyrics') box.append(lyricsPanel());
-    renderQueues(); refreshLyrics();
+    for (const id of ['queue', 'lyrics']) $('np-' + id).setAttribute('aria-pressed', String(name === id));
+    for (const b of panelButtons) b.setAttribute('aria-pressed', String(b.dataset.panel === (name || 'lyrics')));
+    npBox.replaceChildren();
+    npBox.scrollTop = 0;
+    if (!name) return;
+    npBox.setAttribute('aria-label', name === 'queue' ? 'Up next' : 'Lyrics');
+    if (name === 'queue') { npBox.append(queuePanel()); renderQueues(); }
+    else { npBox.append(lyricsPanel()); refreshLyrics(); }
   }
-  $('np-close').addEventListener('click', () => closePlayer());
-  np.addEventListener('close', () => { showNpPanel(''); np.classList.remove('drag', 'moving'); np.style.transform = np.style.transition = ''; });
-  $('np-queue').addEventListener('click', () => showNpPanel(npPanel === 'queue' ? '' : 'queue'));
-  $('np-lyrics').addEventListener('click', () => showNpPanel(npPanel === 'lyrics' ? '' : 'lyrics'));
+  function showNpPanel(name) {
+    const from = npPanel;
+    mountPanel(name);
+    npScroll.scrollTo({ top: name ? npScroll.clientHeight : 0, behavior: 'instant' });
+    if (name) np.querySelector('[data-panel="' + name + '"]').focus({ preventScroll: true });
+    else {
+      if (from) $('np-' + from).focus({ preventScroll: true });
+      refreshLyrics();
+    }
+  }
+  npScroll.addEventListener('scroll', () => {
+    if (!np.open) return;
+    if (npScroll.scrollTop < 1) mountPanel('');
+    else if (!npPanel) mountPanel('lyrics');
+  }, { passive: true });
+  // A downward pull from the very top minimizes the player. Leave
+  // vertical scrolling within the lyrics and queue to the browser.
+  let pull = null;
+  npScroll.addEventListener('touchstart', e => {
+    pull = !npScroll.scrollTop && e.touches.length === 1 && !e.target.closest('button,input,.np-sheet') ? e.touches[0] : null;
+  }, { passive: true });
+  npScroll.addEventListener('touchend', e => {
+    const end = e.changedTouches[0], start = pull;
+    pull = null;
+    if (!start || npScroll.scrollTop || end.identifier !== start.identifier) return;
+    if (end.clientY - start.clientY > Math.max(72, Math.abs(end.clientX - start.clientX) * 1.5)) closePlayer();
+  }, { passive: true });
+  np.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.target.closest('input,textarea,select,[role=menu]')) return;
+    if (e.key === 'PageDown' && !npPanel) { e.preventDefault(); showNpPanel('lyrics'); }
+    else if (e.key === 'PageUp' && npPanel && !npBox.scrollTop) { e.preventDefault(); showNpPanel(''); }
+  });
+  np.addEventListener('cancel', e => {
+    if (!menu.hidden) { e.preventDefault(); closeMenu(); }
+    else if (npPanel) { e.preventDefault(); showNpPanel(''); }
+  });
+  np.addEventListener('close', () => {
+    if (np.open) return;
+    mountPanel('');
+    np.classList.remove('drag', 'moving');
+    np.style.transform = np.style.transition = '';
+  });
+  $('np-close').addEventListener('click', closePlayer);
+  $('np-return').addEventListener('click', () => showNpPanel(''));
+  for (const b of panelButtons) b.addEventListener('click', () => showNpPanel(b.dataset.panel));
+  for (const id of ['queue', 'lyrics']) $('np-' + id).addEventListener('click', () => showNpPanel(id));
   $('np-radio').addEventListener('click', guard(async () => { if (P.current) await startRadio(P.current); }));
   $('np-sleep').addEventListener('click', () => openMenu($('np-sleep'), 'Sleep timer', [
     { label: 'Off', fn: () => setSleep(0), disabled: !P.sleep },
@@ -1622,7 +1866,7 @@
   $('np-speed').addEventListener('click', () => openMenu($('np-speed'), 'Playback speed', [0.5, 0.75, 1, 1.25, 1.5, 2].map(v =>
     ({ label: (v === 1 ? 'Normal (1×)' : v + '×') + (P.speed === v ? '  ✓' : ''), fn: () => setSpeed(v) }))));
   $('np-more').addEventListener('click', () => { if (P.current) openMenu($('np-more'), P.current.title, trackMenuItems(P.current)); });
-  $('np-artist').addEventListener('click', guard(async () => { if (P.current) { np.close(); await goArtist(P.current); } }));
+  $('np-artist').addEventListener('click', guard(async () => { if (P.current) await goArtist(P.current); }));
   $('now-sub').addEventListener('click', guard(async (e) => {
     e.stopPropagation();
     if (P.current && P.current.failed && P.current.yt) return showSongReport(P.current.yt);
@@ -1640,8 +1884,8 @@
     catch (_) { toast('Select the text and copy it', true); }
   });
   $('s-dl-report').addEventListener('click', guard(() => showSongReport('')));
-  for (const id of ['pp', 'np-pp']) $(id).addEventListener('click', togglePlay);
-  for (const id of ['p-next', 'np-next', 'mini-next']) $(id).addEventListener('click', (e) => { e.stopPropagation(); next(); });
+  for (const id of ['pp', 'np-pp', 'np-panel-play']) $(id).addEventListener('click', togglePlay);
+  for (const id of ['p-next', 'np-next', 'mini-next', 'np-panel-next']) $(id).addEventListener('click', (e) => { e.stopPropagation(); next(); });
   for (const id of ['p-prev', 'np-prev']) $(id).addEventListener('click', prev);
   for (const id of ['p-shuffle', 'np-shuffle']) $(id).addEventListener('click', () => setShuffle(!P.shuffle));
   for (const id of ['p-repeat', 'np-repeat']) $(id).addEventListener('click', cycleRepeat);
@@ -1669,15 +1913,18 @@
   function queuePanel() {
     const root = $('queue-tpl').content.firstElementChild.cloneNode(true);
     root.querySelector('.q-auto').checked = P.auto;
-    root.querySelector('.q-auto').addEventListener('change', (e) => { P.auto = e.target.checked; syncQueueOpts(); });
+    root.querySelector('.q-auto').addEventListener('change', (e) => { P.auto = e.target.checked; gaplessCheck(); syncQueueOpts(); });
     root.querySelector('.q-suggest').checked = P.suggest;
     root.querySelector('.q-suggest').addEventListener('change', guard(async (e) => {
       if (!e.target.checked) { P.suggest = false; P.recent.length = 0; P.candidates = []; syncQueueOpts(); renderQueues(); return; }
-      await loadLibraryData(); P.candidates = savedTracks; P.suggest = true;
+      const epoch = queueEpoch;
+      await loadLibraryData();
+      if (epoch !== queueEpoch || !e.target.checked) return;
+      P.candidates = savedTracks; P.suggest = true;
       if (P.current) P.recent.push(tkey(P.current.artist, P.current.track));
       syncQueueOpts(); renderQueues();
     }));
-    root.querySelector('.q-clear').addEventListener('click', () => { P.queue.length = 0; P.unshuffled = P.unshuffled && []; renderQueues(); saveSoon(); });
+    root.querySelector('.q-clear').addEventListener('click', () => { replaceQueue(); P.radio = false; startingMix = false; renderQueues(); saveNow(); });
     root.querySelector('.q-save').addEventListener('submit', guard(async (e) => {
       e.preventDefault();
       const status = root.querySelector('.q-save-status');
@@ -1721,7 +1968,7 @@
       document.removeEventListener('pointerup', up);
       document.removeEventListener('pointercancel', up);
       for (const r of rows) { r.style.transform = ''; r.classList.remove('drop-gap', 'dragging'); }
-      if (to === from) return;
+      if (to === from || !row.isConnected) return;
       const [m] = P.queue.splice(from, 1);
       P.queue.splice(to, 0, m);
       renderQueues(); saveSoon();
@@ -1733,6 +1980,7 @@
     document.addEventListener('pointercancel', up);
   }
   function renderQueues() {
+    gaplessCheck();
     nativeUpdate();
     if (!P.restoring) prefetchSoon();
     renderControls();
@@ -1756,7 +2004,8 @@
     if (!P.queue.length) box.append(el('li', 'empty-note', P.repeat === 'all' && P.played.length ? 'Repeat all starts the played tracks again.' : autoplayNote || 'Nothing queued. Use Play next or Add to queue on any track.'));
     P.queue.forEach((t, i) => {
       const row = el('li', 'qrow' + (t.auto ? ' auto' : '')); row.dataset.index = String(i);
-      const txt = el('button', 'txt linkish'); txt.type = 'button'; txt.tabIndex = -1;
+      const txt = el('button', 'txt linkish'); txt.type = 'button';
+      txt.setAttribute('aria-label', 'Play now: ' + t.title + ' by ' + t.name);
       txt.append(el('span', 't1', t.title), el('span', 't2', t.name + (t.reason ? ' · ' + t.reason : '')));
       txt.addEventListener('click', () => row.querySelector('[data-act="Play now"]').click());
       const grip = el('span', 'grip'); grip.setAttribute('aria-hidden', 'true'); grip.title = 'Drag to reorder';
@@ -1803,41 +2052,46 @@
     });
   }
 
-  // Radio for a song: YouTube Music's mix for it (similar songs, not the same artist's search
-  // results), after the songs you queued yourself; it refills as it runs low. The full
-  // player's Radio button, the menus' "Start radio" and an album's Radio all start it. It
-  // turns repeat off, since repeat one would never leave the song, and says when no mix is
-  // found instead of doing nothing (APV, Dec 23: "the radio button doesn't play radio").
+  let startingMix = false, mixSeed;
   async function startRadio(seed) {
-    if (!seed) return;
-    if (P.repeat !== 'off') { P.repeat = 'off'; audio.loop = false; renderControls(); }
-    const current = !!P.current && (P.current === seed || sameSong(P.current, seed));
+    if (!seed || seed.available === false) return;
+    const current = sameSong(P.current, seed);
     const target = current ? P.current : seed;
-    target.songRadio = true;
-    const keep = (x) => !x.auto && !sameSong(x, target);
-    P.queue = P.queue.filter(keep); if (P.unshuffled) P.unshuffled = P.unshuffled.filter(keep);
-    P.from = 'Radio · ' + target.title;
-    autoplayFor = tkey(target.artist, target.track);
-    if (!current) playNow(target, P.from); else $('np-from').textContent = P.from;
+    beginMix(target);
+    const request = ++mixRequest;
+    startingMix = true; mixSeed = target;
+    const stale = () => request !== mixRequest || !sameSong(P.current, target);
+    autoplayNote = 'Finding songs for this station…';
+    if (!current) playNow(target, P.from);
+    else { renderNow(); renderQueues(); mediaMeta(); }
+    openPlayer('queue');
+    saveNow();
     let add = [], why = '';
     try {
-      const seen = new Set([target, ...P.played.slice(-80), ...P.queue].flatMap(x => [x.yt || videoOf(x), songKey(x.title, x.name)]).filter(Boolean));
+      const seen = new Set([target, ...P.played.slice(-80)].flatMap(x => [x.yt || videoOf(x), songKey(x.title, x.name)]).filter(Boolean));
       const list = await act('ares.song_radio', { video: target.yt || videoOf(target) || '', title: target.title || '', artist: target.name || '' });
-      add = (list || []).filter(y => !seen.has(y.id) && !seen.has(songKey(y.title, y.artist))).map(y => Object.assign(ytEntry(y), { auto: 'radio' }));
+      if (stale()) return;
+      add = (list || []).filter(y => !seen.has(y.id) && !seen.has(songKey(y.title, y.artist))).map(y => radioEntry(y, true));
     } catch (err) { why = err.message || 'no answer'; }
+    if (stale()) return;
     if (!add.length) {
-      // Songs from Ares catalogs this device knows, when YouTube Music has no mix.
+      // Catalog radio remains available when the song has no online mix.
       try {
         const r = await act('ares.radio', { artist: target.artist, track: target.track, limit: 40 });
-        const known = new Set([...P.queue.map(e => tkey(e.artist, e.track)), tkey(target.artist, target.track)]);
-        add = (r.tracks || []).filter(v => v.available !== false).map(v => Object.assign(entryFromView(v), { auto: 'radio' })).filter(e => !known.has(tkey(e.artist, e.track)));
-      } catch (_) { /* nothing else to try */ }
+        add = (r.tracks || []).filter(v => v.available !== false).map(v => Object.assign(entryFromView(v), { auto: 'radio' }));
+      } catch (_) { /* no mix */ }
     }
-    if (!(P.current === target || sameSong(P.current, target))) return; // another song started meanwhile
-    add = add.slice(0, Math.max(0, Math.min(25, 100 - P.queue.length)));
-    if (!add.length) { renderQueues(); toast('Couldn’t find a radio mix for “' + target.title + '”' + (why ? ': ' + why : '. Try again in a moment.'), true); return; }
+    if (stale()) return;
+    startingMix = false;
+    autoplayNote = '';
+    autoplayFor = tkey(P.current.artist, P.current.track);
+    add = add.filter(e => !sameSong(e, target) && !P.queue.some(x => sameSong(x, e))).slice(0, Math.min(25, 100 - P.queue.length));
+    if (!add.length) {
+      autoplayNote = 'Couldn’t find a radio mix for “' + target.title + '”' + (why ? ': ' + why : '. Try again in a moment.');
+      renderQueues(); toast(autoplayNote, true); return;
+    }
     P.queue.push(...add); if (P.unshuffled) P.unshuffled.push(...add);
-    renderControls(); renderQueues(); saveSoon(); nativeUpdate(); prefetchNext();
+    renderQueues(); saveNow(); prefetchNext();
     toast('Radio: ' + add.length + ' songs like “' + target.title + '”');
   }
 
@@ -2005,8 +2259,8 @@
     };
     lyricRAF = requestAnimationFrame(frame);
   }
-  audio.addEventListener('play', lyricLoop);
-  for (const ev of ['pause', 'seeked', 'ratechange']) audio.addEventListener(ev, () => syncLyrics(audio.currentTime, true));
+  onAudio('play', lyricLoop);
+  for (const ev of ['pause', 'seeked', 'ratechange']) onAudio(ev, () => syncLyrics(audio.currentTime, true));
   reduceMotion.addEventListener?.('change', () => syncLyrics(audio.currentTime, true));
   // holdLine keeps the line being sung about 30% down its panel. The first lines start right
   // under the tabs and the highlight moves down them; once it reaches that spot the lyrics scroll
@@ -2079,6 +2333,7 @@
   function closeTopOverlay() {
     if (!menu.hidden) { closeMenu(); return true; }
     const open = [...document.querySelectorAll('dialog[open]')];
+    if (open.at(-1) === np && npPanel) { showNpPanel(''); return true; }
     if (open.length) { open[open.length - 1].close(); return true; }
     return false;
   }
@@ -2509,6 +2764,7 @@
       menu: () => [
         { label: 'Play next', icon: 'i-play', fn: () => queueAdd([e], true) },
         { label: 'Add to queue', icon: 'i-queue', fn: () => queueAdd([e], false) },
+        e.pending ? { label: 'Start radio', icon: 'i-radio', fn: () => startRadio(e) } : null,
         e.ytArtist ? { label: 'Go to artist', icon: 'i-people', fn: () => openYTArtist(e.ytArtist) } : e.artistId ? { label: 'Go to artist', icon: 'i-people', fn: () => openIndexArtist(e.artistId, false, e.name) } : null,
         albumMenuItem(e),
         videoOf(e) ? { label: 'Open in YouTube', icon: 'i-play', fn: () => openYouTube(videoOf(e)) } : null,
@@ -2726,10 +2982,17 @@
     const single = !e.ytAlbum && !e.albumId && (!a || fold(a) === fold(e.title) || / - single$/i.test(a));
     return { label: single ? 'Go to single' : 'Go to album', icon: 'i-library', fn: () => goAlbum(e) };
   }
+  function leavePlayer() {
+    if (np.open) np.close();
+    $('main').focus({ preventScroll: true });
+  }
   async function goAlbum(e) {
     if (!e) return;
+    leavePlayer();
     if (e.ytAlbum) return openYTAlbum(e.ytAlbum);
     if (e.albumId) return openIndexAlbum(e.albumId);
+    const saved = libItem(e);
+    if (saved?.album) return showSaved(saved, 'albums');
     const a = albumOf(e).replace(/ - single$/i, '') || e.title;
     const y = await act('ares.yt_search', { query: [e.name, a].filter(Boolean).join(' ') }).catch(() => null);
     const albums = (y && y.albums) || [];
@@ -2743,16 +3006,20 @@
   }
   async function goArtist(e) {
     if (!e) return;
+    leavePlayer();
     if (e.ytArtist) return openYTArtist(e.ytArtist);
     if (e.artistId) return openIndexArtist(e.artistId, false, e.name);
     if (!e.draftHash && e.artist && e.artist !== 'idx' && e.artist !== 'yt') return openArtist(e.artist);
+    const saved = libItem(e);
+    if (saved?.local_file && !videoOf(e)) return showSaved(saved, 'saved');
     const y = await act('ares.yt_search', { query: e.name }).catch(() => null);
     const hit = y && (y.artists || []).find(x => nameLike(e.name, x.name));
     if (hit) return openYTArtist(hit.id);
-    const r = await act('ares.index_search', { query: e.name, live: true });
+    const r = await act('ares.index_search', { query: e.name, live: true }).catch(() => ({}));
     const name = (e.name || '').toLocaleLowerCase();
     const a = (r.artists || []).find(x => x.name.toLocaleLowerCase() === name);
     if (a) return openIndexArtist(a.id, false, a.name);
+    if (saved) return showSaved(saved, 'saved');
     toast('No artist page for ' + e.name + ' yet', true);
   }
   // The YouTube Music artist with this name, looked up once per name.
@@ -3390,12 +3657,36 @@
   let libTab = 'saved', savedPlaylists = [], historyCache = null;
   $('library-tabs').addEventListener('click', guard(async (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    libTab = b.dataset.lib;
-    for (const x of $('library-tabs').children) x.setAttribute('aria-pressed', String(x === b));
+    selectLibraryTab(b.dataset.lib);
     if (libTab === 'history') historyCache = await act('ares.history', { limit: 200 });
     if (libTab === 'artists' || libTab === 'saved') await loadArtistsTab();
     renderLibrary();
   }));
+  function selectLibraryTab(name) {
+    if (libTab !== name && $('library-filter').dataset.destination) {
+      $('library-filter').value = '';
+      delete $('library-filter').dataset.destination;
+    }
+    libTab = name;
+    for (const x of $('library-tabs').children) x.setAttribute('aria-pressed', String(x.dataset.lib === name));
+  }
+  // Prefer the actual saved album over a name search for another release.
+  // Keep other same-name albums distinct, including compilation credits.
+  function showSaved(item, tab) {
+    selectLibraryTab(tab);
+    $('library-filter').value = tab === 'albums' ? item.album : item.name;
+    $('library-filter').dataset.destination = '1';
+    if (!item.available) $('host-only').checked = false;
+    show('library');
+    renderLibrary();
+    focusSaved(item, tab);
+  }
+  function focusSaved(item, tab) {
+    const head = tab === 'albums' && [...$('library-list').querySelectorAll('.album-head')].find(h => h.dataset.album === albumKey(item));
+    const target = head || $('library-filter');
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'nearest' });
+  }
   let followCache = [];
   async function loadArtistsTab() { [followCache] = await Promise.all([act('ares.follows'), loadYTFollows()]); }
   async function loadLibrary() {
@@ -3403,7 +3694,12 @@
     savedPlaylists = await act('ares.playlists');
     if (libTab === 'history') historyCache = await act('ares.history', { limit: 200 });
     if (libTab === 'artists' || libTab === 'saved') await loadArtistsTab();
+    const focused = document.activeElement.closest('.album-head');
     renderLibrary();
+    if (focused && libTab === 'albums' && !$('library').hidden) {
+      const item = savedTracks.find(x => albumKey(x) === focused.dataset.album);
+      if (item) focusSaved(item, 'albums');
+    }
   }
   async function loadPlaylists() {
     savedPlaylists = await act('ares.playlists');
@@ -3426,8 +3722,10 @@
     if (it.local_file) badges.push({ text: 'Imported', cls: 'ok' });
     else if (it.kept_path) badges.push({ text: 'Kept', cls: 'ok' });
     else if (it.verified_on_host || it.own_source || it.local_import) badges.push({ text: it.local_import ? 'Private' : 'On host', cls: 'ok' });
-    const label = it.album ? (it.track_number ? it.track_number + '. ' : '') + it.album : '';
-    return trackRow(e, { from: 'Library', sub: [label, statusOf(it)].filter(Boolean).join(' · '), badges, menu: extraMenu,
+    const label = libTab === 'albums' ? '' : it.album;
+    const status = it.available && it.local_file && !it.elsewhere ? '' : statusOf(it);
+    return trackRow(e, { from: 'Library', number: libTab === 'albums' ? it.track_number : 0,
+      noArt: libTab === 'albums', album: label, sub: status, badges, menu: extraMenu,
       goneText: statusOf(it) + '. Remove it or keep it for its labels.' });
   }
   function filtered(list) {
@@ -3438,6 +3736,7 @@
     const play = button('Play', 'primary small', () => playCollection(entries, from)); play.prepend(svg('i-play', 16));
     const shuf = button('Shuffle', 'tinted small', () => playCollection(shuffleArray(entries.slice()), from)); shuf.prepend(svg('i-shuffle', 16));
     const queue = button('Queue ' + kind, 'plain small', () => queueAdd(entries, false));
+    queue.prepend(svg('i-queue', 17));
     for (const b of [play, shuf, queue]) b.disabled = !entries.length;
     return [play, shuf, queue];
   }
@@ -3508,7 +3807,7 @@
       return;
     }
     if (libTab === 'albums') {
-      note.textContent = 'Albums are private labels you set on saved tracks. They don’t change the artist’s catalog.';
+      note.textContent = 'Albums use your saved labels. Edits stay private.';
       const list = filtered(savedTracks).sort((a, b) => albumBy(a).localeCompare(albumBy(b)) || (a.album || '').localeCompare(b.album || '') ||
         (a.track_number || 1000) - (b.track_number || 1000) || a.track.localeCompare(b.track));
       const groups = new Map();
@@ -3522,6 +3821,8 @@
         const first = items[0];
         const g = el('section', 'library-group');
         const head = el('div', 'album-head');
+        head.tabIndex = -1; head.dataset.album = albumKey(first);
+        head.setAttribute('role', 'group'); head.setAttribute('aria-label', first.album || 'Unfiled');
         head.append(artBox(first.track_record ? artURL(first.artist, first.track_record.artwork) : '', 'md'));
         const t = el('div', 'txt'); t.append(el('h2', null, first.album || 'Unfiled'), el('div', 't2', albumBy(first) + ' · ' + items.length + (items.length === 1 ? ' track' : ' tracks')));
         head.append(t);
@@ -3697,7 +3998,7 @@
       const first = entries[0];
       row.append(artBox(first ? songArt(first) : '', 'md'));
       const txt = el('div', 'txt');
-      txt.append(el('strong', null, p.name), el('div', 't2', entries.length + ($('host-only').checked ? ' on host of ' : ' playable of ') + p.tracks.length + ' tracks'));
+      txt.append(el('strong', null, p.name), el('div', 't2', entries.length === p.tracks.length ? entries.length + (entries.length === 1 ? ' track' : ' tracks') : entries.length + ' of ' + p.tracks.length + ' playable'));
       const acts = el('div', 'row-actions');
       acts.append(...collectionButtons('playlist', entries, p.name));
       txt.append(acts);
@@ -3713,7 +4014,7 @@
       box.append(row);
     }
   }
-  $('library-filter').addEventListener('input', renderLibrary);
+  $('library-filter').addEventListener('input', () => { delete $('library-filter').dataset.destination; renderLibrary(); });
   $('host-only').addEventListener('change', renderLibrary);
   $('library-sort').addEventListener('change', renderLibrary);
 
@@ -4255,10 +4556,23 @@
   $('s-index-none').addEventListener('click', guard(async () => { await act('ares.index_remove', { url: 'all' }); loadSettings(); }));
   $('s-index-defaults').addEventListener('click', guard(async () => { await act('ares.index_defaults'); loadSettings(); }));
   $('s-cf').addEventListener('input', () => { const v = Number($('s-cf').value); $('s-cf-out').textContent = v ? v + ' s' : 'Off'; });
-  $('s-cf').addEventListener('change', guard(async () => { await act('ares.set', { crossfade_s: Number($('s-cf').value) }); await loadSettings(); }));
+  function refreshTransition() {
+    if (audio === sequence && (!cfg().gapless || cfg().crossfade_s)) sequence.fallback();
+    gaplessCheck();
+  }
+  $('s-cf').addEventListener('change', guard(async () => {
+    await act('ares.set', { crossfade_s: Number($('s-cf').value) });
+    await loadSettings();
+    refreshTransition();
+  }));
   $('s-covers').addEventListener('change', guard(async (e) => { await act('ares.set', { covers: e.target.checked }); await loadSettings(); if (lastSearch) renderResults(); }));
   for (const [id, key] of [['s-gapless', 'gapless'], ['s-normalize', 'normalize'], ['s-autoplay', 'autoplay']]) {
-    $(id).addEventListener('change', guard(async (e) => { await act('ares.set', { [key]: e.target.checked }); await loadSettings(); if (key === 'normalize' && P.current) loadGain(P.current); }));
+    $(id).addEventListener('change', guard(async (e) => {
+      await act('ares.set', { [key]: e.target.checked });
+      await loadSettings();
+      if (key === 'normalize' && P.current) loadGain(P.current);
+      if (key === 'gapless') refreshTransition();
+    }));
   }
   $('s-lrclib').addEventListener('change', guard(async (e) => {
     const r = await act('ares.lyrics_lrclib', { on: e.target.checked });

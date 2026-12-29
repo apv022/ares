@@ -325,15 +325,36 @@ func anchorInBrowser(t *testing.T, laptop *solDevice, hash string) {
 	if strings.HasPrefix(where.Host, "127.") || !strings.HasPrefix(where.Href, origin) {
 		t.Fatalf("the browser left Ares's address: %s", where.Href)
 	}
-	if err := p.Eval(ctx, `window.__a = new Audio('/api/owned/`+strings.TrimPrefix(hash, "sha256:")+`'); __a.play().catch(e => window.__ae = String(e))`, nil); err != nil {
+	// Use the actual Library and expanded player on the installed app,
+	// and verify that the chosen row really streams the Anchor's hash.
+	if err := p.Eval(ctx, `document.querySelector('#tabs [data-tab=library]').click()`, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.WaitFor(ctx, `window.__a && __a.currentTime > 0.3 && !__a.error`, 15*time.Second); err != nil {
-		var why string
-		p.Eval(ctx, `String(window.__ae || (window.__a && window.__a.error && window.__a.error.code))`, &why)
-		t.Fatalf("playing the Anchor's song in the browser: %v (%s)", err, why)
+	const row = `[...document.querySelectorAll('#library-list .trow-main')].find(b=>b.textContent.includes('Anchor Tune'))`
+	if err := p.WaitFor(ctx, row, 15*time.Second); err != nil {
+		t.Fatal(err, p.Errors)
 	}
-	p.Eval(ctx, `__a.pause()`, nil)
+	if err := p.Eval(ctx, row+`.click();document.querySelector('#p-expand').click()`, nil); err != nil {
+		t.Fatal(err)
+	}
+	playing := `document.querySelector('#now-playing').open && document.querySelector('#np-title').textContent==='Anchor Tune' &&
+            document.querySelector('#audio').src.includes('/api/owned/` + strings.TrimPrefix(hash, "sha256:") + `') &&
+            document.querySelector('#audio').currentTime > 0.3 && !document.querySelector('#audio').paused`
+	if err := p.WaitFor(ctx, playing, 15*time.Second); err != nil {
+		t.Fatal(err, p.Errors)
+	}
+	if err := p.Eval(ctx, `document.querySelector('#np-pp').click()`, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.WaitFor(ctx, `document.querySelector('#audio').paused && document.querySelector('#np-pp').getAttribute('aria-label')==='Play'`, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if dir := os.Getenv("ARES_SHOTS"); dir != "" {
+		time.Sleep(500 * time.Millisecond)
+		if err := p.Screenshot(ctx, filepath.Join(dir, "linux-sol-anchor.png")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Logf("browser: Ares from Sol with My Anchor chosen stays on %s and plays the Anchor's song", where.Href)
 	// This device, as the button does.
 	if err := p.Eval(ctx, `localStorage.setItem('ares-home','device'); window.__st = null; location.href = '/__ares_back'`, nil); err != nil {

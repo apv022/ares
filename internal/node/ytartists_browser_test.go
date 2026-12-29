@@ -24,6 +24,10 @@ func TestFollowAndDiscographyInBrowser(t *testing.T) {
 	t.Setenv("SOL_FILES", t.TempDir())
 	n := openTestNode(t)
 	n.ytmURL = f.srv.URL + "/"
+	// Fixture IDs have no public artwork. Keep image requests local too,
+	// so outstanding thumbnails cannot block the next view on HTTP/1.
+	art := coverShotPicture(false)
+	n.thumbFake = func(string) ([]byte, error) { return art, nil }
 	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Listener: true, Token: "test"}))
 	defer srv.Close()
 	b, err := browsertest.Launch(ctx, exe)

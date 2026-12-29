@@ -46,6 +46,11 @@ const sessionShareEvery = 15 * time.Second
 // sharedSession is the player as other devices understand it: saved songs by their audio
 // hash, catalog tracks by artist and track.
 type sharedSession struct {
+	// QueueEpoch changes when the listener replaces or clears Up next.
+	// Zero keeps sessions from older clients readable.
+	QueueEpoch int64     `json:"queue_epoch,omitempty"`
+	Radio      bool      `json:"radio,omitempty"`
+	Automatic  []bool    `json:"automatic,omitempty"`
 	Saved      time.Time `json:"saved"`
 	Dev        string    `json:"dev"`
 	Name       string    `json:"name,omitempty"`
@@ -285,9 +290,14 @@ func (n *Node) shareSession(sess Session) {
 	}
 	s := n.libsync()
 	out := n.portableSession(sess)
-	shape, _ := json.Marshal([]any{out.Current, out.Queue})
+	shape, _ := json.Marshal([]any{out.Current, out.Queue, out.QueueEpoch, out.Radio, out.Automatic})
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// portableSession may finish after a later radio start has been
+	// shared. Never let the older goroutine put that queue back.
+	if sess.Saved.Before(s.sessionAt) {
+		return
+	}
 	if string(shape) == s.sessionShape && n.now().Sub(s.sessionAt) < sessionShareEvery {
 		return
 	}
@@ -295,7 +305,7 @@ func (n *Node) shareSession(sess Session) {
 		return
 	}
 	if store.SaveJSON(filepath.Join(dir, s.dev+".session.json"), out) == nil {
-		s.sessionShape, s.sessionAt = string(shape), n.now()
+		s.sessionShape, s.sessionAt = string(shape), sess.Saved
 	}
 }
 
@@ -303,16 +313,19 @@ func (n *Node) shareSession(sess Session) {
 // their audio file's hash, the rest by catalog ID.
 func (n *Node) portableSession(sess Session) sharedSession {
 	conv := func(q QueueRef) (syncRef, bool) { return n.syncRefOf(q.Artist, q.Track, q.Draft) }
-	out := sharedSession{Saved: sess.Saved, Dev: n.libsync().dev, Name: n.sharedName(context.Background()), Queue: []syncRef{}, Played: []syncRef{},
+	out := sharedSession{Saved: sess.Saved, QueueEpoch: sess.QueueEpoch, Radio: sess.Radio, Dev: n.libsync().dev, Name: n.sharedName(context.Background()), Queue: []syncRef{}, Played: []syncRef{},
 		PositionMS: sess.PositionMS, Shuffle: sess.Shuffle, Repeat: sess.Repeat, Speed: sess.Speed}
 	if sess.Current != nil {
 		if r, ok := conv(*sess.Current); ok {
 			out.Current = &r
 		}
 	}
-	for _, q := range sess.Queue {
+	for i, q := range sess.Queue {
 		if r, ok := conv(q); ok {
 			out.Queue = append(out.Queue, r)
+			if len(sess.Automatic) != 0 {
+				out.Automatic = append(out.Automatic, i < len(sess.Automatic) && sess.Automatic[i])
+			}
 		}
 	}
 	for _, q := range sess.Played {
@@ -323,9 +336,17 @@ func (n *Node) portableSession(sess Session) sharedSession {
 	return out
 }
 
-// newestSharedSession is the newest session another device left, if it is newer than
-// after, in this device's terms.
-func (n *Node) newestSharedSession(after time.Time) (*Session, string) {
+// A replaced queue wins over an old player's later periodic position
+// update. Before any replacement, keep legacy timestamp-only ordering.
+func newerSession(epoch int64, at time.Time, prior int64, saved time.Time) bool {
+	if epoch != prior && max(epoch, prior) > 1 {
+		return epoch > prior
+	}
+	return at.After(saved)
+}
+
+// newestSharedSession picks the newest player in this device's terms.
+func (n *Node) newestSharedSession(mine Session) (*Session, string) {
 	dir := n.sharedDir()
 	if dir == "" {
 		return nil, ""
@@ -338,7 +359,11 @@ func (n *Node) newestSharedSession(after time.Time) (*Session, string) {
 		if store.LoadJSON(p, &ss) != nil || ss.Dev == s.dev || ss.Dev+".session.json" != filepath.Base(p) {
 			continue
 		}
-		if ss.Saved.After(after) && (best == nil || ss.Saved.After(best.Saved)) {
+		if ss.QueueEpoch < 0 || ss.QueueEpoch > 1<<52 {
+			continue
+		}
+		if newerSession(ss.QueueEpoch, ss.Saved, mine.QueueEpoch, mine.Saved) &&
+			(best == nil || newerSession(ss.QueueEpoch, ss.Saved, best.QueueEpoch, best.Saved)) {
 			c := ss
 			best = &c
 		}
@@ -364,8 +389,19 @@ func (n *Node) localSession(ss sharedSession) Session {
 		}
 		return out
 	}
-	sess := Session{Queue: conv(best.Queue), Played: conv(best.Played), PositionMS: best.PositionMS, Shuffle: best.Shuffle,
+	sess := Session{Radio: best.Radio, QueueEpoch: best.QueueEpoch, Played: conv(best.Played), PositionMS: best.PositionMS, Shuffle: best.Shuffle,
 		Repeat: best.Repeat, Speed: best.Speed, Saved: best.Saved}
+	for i, r := range best.Queue {
+		if len(sess.Queue) == maxSessionQueue {
+			break
+		}
+		if q, ok := n.localRef(r, byHash); ok {
+			sess.Queue = append(sess.Queue, q)
+			if len(best.Automatic) > 0 {
+				sess.Automatic = append(sess.Automatic, i < len(best.Automatic) && best.Automatic[i])
+			}
+		}
+	}
 	if best.Current != nil {
 		if q, ok := n.localRef(*best.Current, byHash); ok {
 			sess.Current = &q
@@ -373,6 +409,9 @@ func (n *Node) localSession(ss sharedSession) Session {
 			sess.PositionMS = 0 // its song hasn't reached this device: start the next one from its beginning
 			if len(sess.Queue) > 0 {
 				sess.Current, sess.Queue = &sess.Queue[0], sess.Queue[1:]
+				if len(sess.Automatic) > 0 {
+					sess.Automatic = sess.Automatic[1:]
+				}
 			}
 		}
 	}
@@ -415,7 +454,7 @@ func (n *Node) TakeHandoff(ss sharedSession) (map[string]any, error) {
 	var mine Session
 	_ = store.LoadJSON(n.path("session.json"), &mine)
 	n.mu.Unlock()
-	if mine.Current != nil && !ss.Saved.After(mine.Saved) {
+	if mine.Current != nil && !newerSession(ss.QueueEpoch, ss.Saved, mine.QueueEpoch, mine.Saved) {
 		return map[string]any{"taken": false, "why": "older"}, nil
 	}
 	if len(ss.Queue) > maxSessionQueue {

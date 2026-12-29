@@ -1208,6 +1208,12 @@
       "input": {
         "type": "object",
         "properties": {
+          "automatic": {
+            "type": "array",
+            "items": {
+              "type": "boolean"
+            }
+          },
           "current": {
             "type": "object",
             "required": [
@@ -1271,6 +1277,12 @@
               }
             }
           },
+          "queue_epoch": {
+            "type": "integer"
+          },
+          "radio": {
+            "type": "boolean"
+          },
           "repeat": {
             "type": "string"
           },
@@ -1298,6 +1310,12 @@
       "input": {
         "type": "object",
         "properties": {
+          "automatic": {
+            "type": "array",
+            "items": {
+              "type": "boolean"
+            }
+          },
           "current": {
             "type": "object",
             "properties": {
@@ -1354,6 +1372,12 @@
                 }
               }
             }
+          },
+          "queue_epoch": {
+            "type": "integer"
+          },
+          "radio": {
+            "type": "boolean"
           },
           "repeat": {
             "type": "string"

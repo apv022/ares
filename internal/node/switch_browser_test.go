@@ -117,17 +117,18 @@ func TestSwitchSongsMidPlayback(t *testing.T) {
 		}
 	}
 	audio := `document.querySelector('#audio')`
-	// heard: the song named is playing, and the sound is moving forward from near its start.
+	// Streaming exposes its media clock. Scheduled files report position
+	// through the same player controls as the notification and mini player.
+	position := `(document.querySelector('#audio').hasAttribute('src') ? document.querySelector('#audio').currentTime : document.querySelector('#t-cur').textContent.split(':').reduce((n,d)=>n*60+Number(d),0))`
+	duration := `(document.querySelector('#audio').hasAttribute('src') ? document.querySelector('#audio').duration : document.querySelector('#t-dur').textContent.split(':').reduce((n,d)=>n*60+Number(d),0))`
+	advancing := `document.body.classList.contains('is-playing') && document.querySelector('#player').getAttribute('aria-busy')!=='true' && ` + position + `>0.3`
 	heard := func(title string, under float64) string {
-		return fmt.Sprintf(`document.querySelector('#now-title').textContent==='Song %s' && !%s.paused && %s.readyState>=3 && %s.currentTime>0.3 && %s.currentTime<%g`,
-			title, audio, audio, audio, audio, under)
+		return fmt.Sprintf(`document.querySelector('#now-title').textContent==='Song %s' && %s && %s<%g`, title, advancing, position, under)
 	}
 	seek := func(to float64) {
 		t.Helper()
-		// A song still downloading can't jump ahead: play it fast to that point instead.
-		run(fmt.Sprintf(`{const a=%s; a.currentTime=%g; setTimeout(()=>{ if (a.currentTime<%g) a.playbackRate=12 }, 300)}`, audio, to, to))
-		check("seeked", fmt.Sprintf(`%s.currentTime>=%g`, audio, to), 15*time.Second)
-		run(audio + `.playbackRate=1`)
+		run(fmt.Sprintf(`aresNativeControl("seek:%d")`, int(to*1000)))
+		check("seeked", fmt.Sprintf(`%s>=%g && document.querySelector('#player').getAttribute('aria-busy')!=='true'`, position, to), 15*time.Second)
 	}
 	row := func(title string) string {
 		return `[...document.querySelectorAll('#results .trow.result')].find(r=>r.querySelector('.t1')?.textContent==='Song ` + title + `')`
@@ -150,24 +151,26 @@ func TestSwitchSongsMidPlayback(t *testing.T) {
 	// 3. Next: the next song in Up next, from its start.
 	run(`document.getElementById('p-expand').click(); document.getElementById('np-queue').click()`)
 	check("radio queue", `document.querySelector('#np-panel .qrow')`, 15*time.Second)
+	// Read the visible queue before the player unmounts its panel.
+	var nextTitle string
+	if err := p.Eval(ctx, `document.querySelector('#np-panel .qrow .t1').textContent.replace('Song ','')`, &nextTitle); err != nil || nextTitle == "" {
+		t.Fatalf("next track: %q %v", nextTitle, err)
+	}
 	run(`document.getElementById('now-playing').close()`)
 	seek(20)
-	var nextTitle string
-	_ = p.Eval(ctx, `document.querySelector('#np-panel .qrow .t1').textContent.replace('Song ','')`, &nextTitle)
 	run(`document.querySelector('#p-next').click()`)
 	check("next", heard(nextTitle, 8), 8*time.Second)
 	// 4. Previous goes back to Song Two, from its start.
-	check("early in the song", audio+`.currentTime<2.5`, 3*time.Second)
+	check("early in the song", position+`<2.5`, 3*time.Second)
 	run(`document.querySelector('#p-prev').click()`)
 	check("previous", heard("Two", 8), 10*time.Second)
 	// 5. The song ending moves on to the next, from its start.
 	check("Song Two saved", `(`+audio+`.getAttribute('src')||'').startsWith('/api/owned/') || document.querySelector('#p-like').dataset.like && !document.querySelector('#p-like').dataset.like.startsWith('yt')`, 30*time.Second)
-	check("length known", `isFinite(`+audio+`.duration) && `+audio+`.duration>50`, 20*time.Second)
-	run(audio + `.currentTime=` + audio + `.duration-1.5`)
-	check("auto advance", `document.querySelector('#now-title').textContent!=='Song Two' && !`+audio+`.paused && `+audio+`.currentTime>0.3 && `+audio+`.currentTime<8`, 15*time.Second)
+	check("length known", `isFinite(`+duration+`) && `+duration+`>50`, 20*time.Second)
+	run(`aresNativeControl('seek:'+Math.round((` + duration + `-1.5)*1000))`)
+	check("auto advance", `document.querySelector('#now-title').textContent!=='Song Two' && `+advancing+` && `+position+`<8`, 15*time.Second)
 	// 6. Saved to downloading and back: Song Three (not saved) from a saved song mid-way,
 	// then the saved Song One from the Library.
-	check("Song One saved", `document.querySelector('#library-list .trow') || true`, time.Second)
 	seek(25)
 	run(row("Three") + `.querySelector('.trow-main').click()`)
 	check("saved to downloading", heard("Three", 6), 6*time.Second)
@@ -185,6 +188,8 @@ func TestSwitchSongsMidPlayback(t *testing.T) {
 	check("finding", `document.querySelector('#now-title').textContent==='Song Five' && `+audio+`.paused`, 3*time.Second)
 	time.Sleep(1500 * time.Millisecond)
 	check("finding shows its own start", audio+`.currentTime<1 && document.querySelector('#t-cur').textContent==='0:00'`, 2*time.Second)
+	run(`document.querySelector('#pp').click()`)
+	check("paused while finding", `document.querySelector('#pp').getAttribute('aria-label')==='Play'`, 2*time.Second)
 	run(`document.querySelector('#pp').click()`) // play while finding: the last song must not come back
 	time.Sleep(700 * time.Millisecond)
 	check("nothing else plays while finding", `document.querySelector('#now-title').textContent==='Song Five' && !(`+audio+`.getAttribute('src')||'').includes('switchsong1')`, 2*time.Second)
@@ -210,7 +215,7 @@ func TestSwitchSongsMidPlayback(t *testing.T) {
 		r('Three').click(); setTimeout(()=>r('Five').click(),150); setTimeout(()=>r('Two').click(),300)}`)
 	check("last of quick taps", heard("Two", 6), 6*time.Second)
 	time.Sleep(3 * time.Second)
-	check("earlier taps never take over", `document.querySelector('#now-title').textContent==='Song Two' && !/switchsong[35]/.test(`+audio+`.getAttribute('src')||'') && `+audio+`.currentTime<9`, 2*time.Second)
+	check("earlier taps never take over", `document.querySelector('#now-title').textContent==='Song Two' && !/switchsong[35]/.test(`+audio+`.getAttribute('src')||'') && `+position+`<9`, 2*time.Second)
 	// 10. A download that fails: the song says so, and trying it again plays it from 0:00.
 	seek(25)
 	run(row("Four") + `.querySelector('.trow-main').click()`)

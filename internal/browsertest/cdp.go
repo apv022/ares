@@ -62,7 +62,7 @@ func Launch(ctx context.Context, exe string) (*Browser, error) {
 	cmd := exec.Command(exe, "--headless=new", "--remote-debugging-pipe", "--no-sandbox", "--no-zygote",
 		"--disable-gpu", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
 		"--no-first-run", "--no-default-browser-check", "--disable-background-networking",
-		"--autoplay-policy=no-user-gesture-required", "--mute-audio", "--hide-scrollbars",
+		"--autoplay-policy=no-user-gesture-required", "--mute-audio",
 		"--font-render-hinting=none", "--user-data-dir="+dir, "about:blank")
 	cmd.ExtraFiles = []*os.File{inR, outW} // fd 3: Chromium reads, fd 4: Chromium writes
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
@@ -463,4 +463,10 @@ func (p *Page) Media(ctx context.Context, features map[string]string) error {
 		list = append(list, map[string]string{"name": k, "value": v})
 	}
 	return p.send(ctx, "Emulation.setEmulatedMedia", map[string]any{"features": list}, nil)
+}
+
+// Wheel dispatches a real vertical scroll at the given CSS coordinates.
+func (p *Page) Wheel(ctx context.Context, x, y, deltaY float64) error {
+	return p.send(ctx, "Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel",
+		"x": x, "y": y, "deltaX": 0, "deltaY": deltaY}, nil)
 }

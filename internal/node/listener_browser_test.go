@@ -349,10 +349,10 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		if err := click("#np-radio"); err != nil {
 			return err
 		}
-		if err := click("#np-queue"); err != nil {
+		// Radio opens its own mix and replaces the pending list.
+		if err := wait("document.querySelector('#np-queue').getAttribute('aria-pressed')==='true' && !document.querySelector('#np-panel .qrow:not(.auto)')"); err != nil {
 			return err
 		}
-		// Harbor Drift (shared credit) and First Light are already queued, so radio adds Beep.
 		return wait("[...document.querySelectorAll('#np-panel .qrow')].some(e => e.textContent.includes('Beep') && e.textContent.includes('From an artist you follow')) && document.getElementById('np-from').textContent.startsWith('Radio')")
 	})
 	step("lyrics unavailable state for an Ogg track without them", func() error {

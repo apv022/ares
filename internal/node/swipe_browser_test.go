@@ -22,7 +22,7 @@ func TestSwipeToPlayNext(t *testing.T) {
 	}
 	n := openTestNode(t)
 	for i, name := range []string{"Alpha Song.wav", "Bravo Song.wav", "Charlie Song.wav"} {
-		d := beepWAV(t)
+		d := toneWAV(30)           // The song must outlast the swipes and assertions.
 		d[len(d)-2] ^= byte(i + 1) // three different files
 		importFixture(t, n, name, d)
 	}

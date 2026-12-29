@@ -493,3 +493,51 @@ func TestSameSongSavedTwiceShowsOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestRadioQueueSyncOrder(t *testing.T) {
+	s := newSol3(t)
+	seed := s.upload(s.anchor, "low-tide.flac", "Seed.flac")
+	stale := s.upload(s.anchor, "vbr.mp3", "Stale.mp3")
+	fresh := s.upload(s.anchor, "first-light.ogg", "New.ogg")
+	s.everywhere()
+	ref := func(l LocalTrack) QueueRef { return QueueRef{Artist: s.anchor.ArtistID(), Track: l.ID, Draft: l.Hash} }
+	current := ref(seed)
+	first, err := s.anchor.SaveSession(Session{Current: &current, Queue: []QueueRef{ref(stale)}, QueueEpoch: 1}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	station, err := s.anchor.SaveSession(Session{Current: &current, Queue: []QueueRef{ref(fresh)}, Radio: true, Automatic: []bool{true}, QueueEpoch: 2}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An old page closes and its background writer finishes last.
+	if _, err := s.anchor.SaveSession(first, false); err == nil {
+		t.Fatal("stale autosave accepted")
+	}
+	legacy := first
+	legacy.QueueEpoch = 0
+	if _, err := s.anchor.SaveSession(legacy, false); err == nil {
+		t.Fatal("pre-upgrade page replaced a radio queue")
+	}
+	s.anchor.shareSession(station)
+	s.anchor.shareSession(first)
+	s.everywhere()
+	// The phone's pre-radio queue was still open in another window. Its
+	// next position update arrives after the station on all three peers.
+	late, err := s.phone.SaveSession(s.phone.localSession(s.anchor.portableSession(first)), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.phone.shareSession(late)
+	if answer, err := s.anchor.TakeHandoff(s.phone.portableSession(late)); err != nil || answer["taken"] != false {
+		t.Fatalf("stale handoff: %v %v", answer, err)
+	}
+	s.everywhere()
+	for _, node := range []*Node{s.anchor, s.phone, s.laptop} {
+		state := node.Listening()["session"].(map[string]any)
+		q := state["queue"].([]TrackView)
+		if len(q) != 1 || q[0].Draft != fresh.Hash || state["radio"] != true || len(state["automatic"].([]bool)) != 1 || !state["automatic"].([]bool)[0] {
+			t.Fatalf("wrong station: %+v", state)
+		}
+	}
+}

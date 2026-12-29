@@ -38,6 +38,11 @@ type QueueRef struct {
 // Session is the resumable player: what plays, what is next and how. Restoring it never
 // starts audio by itself.
 type Session struct {
+	// QueueEpoch changes when the listener replaces or clears Up next.
+	// Zero keeps sessions from older clients readable.
+	QueueEpoch int64      `json:"queue_epoch,omitempty"`
+	Radio      bool       `json:"radio,omitempty"`
+	Automatic  []bool     `json:"automatic,omitempty"`
 	Current    *QueueRef  `json:"current,omitempty"`
 	Queue      []QueueRef `json:"queue"`
 	Played     []QueueRef `json:"played"`
@@ -109,6 +114,9 @@ func (n *Node) SaveSession(s Session, dry bool) (Session, error) {
 	if s.Queue, err = cleanRefs(s.Queue, maxSessionQueue, "Up next"); err != nil {
 		return Session{}, err
 	}
+	if s.QueueEpoch < 0 || s.QueueEpoch > 1<<52 || (len(s.Automatic) != 0 && len(s.Automatic) != len(s.Queue)) {
+		return Session{}, sol.Errorf("bad_request", "invalid queue state")
+	}
 	if s.Played, err = cleanRefs(s.Played, maxSessionQueue, "the played list"); err != nil {
 		return Session{}, err
 	}
@@ -131,12 +139,24 @@ func (n *Node) SaveSession(s Session, dry bool) (Session, error) {
 	if math.IsNaN(s.Speed) || s.Speed < 0.5 || s.Speed > 2 {
 		return Session{}, sol.Errorf("bad_request", "speed is between 0.5 and 2")
 	}
-	s.Saved = n.now().UTC()
 	if dry {
+		s.Saved = n.now().UTC()
 		return s, nil
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	// Assign the timestamp under the same lock as the write. A late
+	// autosave from another open page must not restore a replaced queue.
+	var prior Session
+	_ = store.LoadJSON(n.path("session.json"), &prior)
+	if prior.QueueEpoch > 1 && s.QueueEpoch < prior.QueueEpoch {
+		return Session{}, sol.Errorf("conflict", "Up next was replaced on another device. Reopen the player to use it.")
+	}
+	s.QueueEpoch = max(s.QueueEpoch, prior.QueueEpoch)
+	s.Saved = n.now().UTC()
+	if !s.Saved.After(prior.Saved) {
+		s.Saved = prior.Saved.Add(time.Nanosecond)
+	}
 	if err := store.SaveJSON(n.path("session.json"), s); err != nil {
 		return Session{}, err
 	}
@@ -162,7 +182,7 @@ func (n *Node) Listening() map[string]any {
 	}
 	// The newest player of any device in the Sol: carry on where you left off elsewhere.
 	from := ""
-	if other, name := n.newestSharedSession(s.Saved); other != nil {
+	if other, name := n.newestSharedSession(s); other != nil {
 		s, from = *other, name
 	}
 	h := n.loadHistory()
@@ -182,6 +202,7 @@ func (n *Node) Listening() map[string]any {
 	}
 	out := map[string]any{
 		"session": map[string]any{"current": cur, "queue": resolve(s.Queue), "played": resolve(s.Played),
+			"queue_epoch": s.QueueEpoch, "radio": s.Radio, "automatic": s.Automatic,
 			"position_ms": s.PositionMS, "shuffle": s.Shuffle, "repeat": s.Repeat, "speed": s.Speed, "saved": s.Saved, "from": from},
 		"history_enabled": !h.Off,
 	}

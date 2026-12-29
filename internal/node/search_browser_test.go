@@ -131,6 +131,14 @@ func TestIndexSearchPlayAndPagesInBrowser(t *testing.T) {
 			if l := n.Locals(); len(l) != 1 || l[0].Recording != mbKarma || l[0].Artwork == nil {
 				t.Fatalf("saved file: %+v", l)
 			}
+			// The expanded player's menu must actually expose the album.
+			// A changed hash under a still-modal player is a failed navigation.
+			run(`document.querySelector('#p-cover').click(); document.querySelector('#np-more').click()`)
+			check(`[...document.querySelectorAll('#menu button')].some(b=>b.textContent==='Go to album')`)
+			run(`[...document.querySelectorAll('#menu button')].find(b=>b.textContent==='Go to album').click()`)
+			check(`location.hash==='#idx-album/` + mbOKC + `' && !document.querySelector('dialog[open]') && document.querySelector('#artist h1')?.textContent==='OK Computer'`)
+			run(`window.aresBack()`)
+			check(`!document.querySelector('#search').hidden`)
 			// The artist in the player opens the index artist page.
 			run(`document.querySelector('#now-sub').click()`)
 			check(`location.hash==='#idx-artist/` + mbRadiohead + `' && document.querySelector('.artist-hero h1')?.textContent==='Radiohead'`)

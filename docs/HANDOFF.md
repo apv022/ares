@@ -1,5 +1,18 @@
 # Handoff: where Ares stands
 
+## Playback review, Dec 29, 2026
+
+APV requested an isolated candidate on `ci/player-review` based on
+`1457673` (0.1.60). Leave master, releases, signing and user libraries alone.
+Review the [evidence and reproduction steps](player-review.md) first.
+`sequence.js` schedules bounded saved audio. The existing media element
+continues progressive playback, with recovery from the saved copy only when
+needed. Both paths use the same controls, lyrics and private listening state.
+The session fields for radio replacement are optional. Read legacy sessions,
+but do not allow stale autosaves to undo a replacement. Check the Android APK
+checks run for the specific head, then verify hardware output and lock-screen
+behavior on a physical phone before making device-wide claims.
+
 ## Split credits and paired playback
 
 Ares writes its own M4A tags. Only replace an extractor split when the

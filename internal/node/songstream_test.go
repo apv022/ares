@@ -291,3 +291,90 @@ esac
 		t.Fatalf("%+v", l)
 	}
 }
+
+// Exercise the actual partial response, saved-file route, player and native
+// controls with an incomplete download. No real remote media is involved.
+func TestStagedTransport(t *testing.T) {
+	if browsertest.Executable() == "" || testing.Short() {
+		t.Skip("set ARES_CHROMIUM")
+	}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg required")
+	}
+	src := filepath.Join(t.TempDir(), "join.m4a")
+	pcm := probePCM()
+	encodeProbe(t, append(append(pcm, pcm...), pcm...), src)
+	for _, mode := range []string{"pause-seek", "interrupt", "buffering"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("SOL_FILES", t.TempDir())
+			delay := "4"
+			if mode == "buffering" {
+				delay = "8"
+			}
+			n, data := streamFixtureFile(t, false, delay, src)
+			real := n.PrivateHandler(PrivateOptions{Listener: true, Token: "test"})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if mode == "interrupt" && strings.HasPrefix(r.URL.Path, "/api/partial/") {
+					// Break the browser's connection without interrupting the host save.
+					w.Header().Set("Content-Type", "audio/mp4")
+					w.Header().Set("Accept-Ranges", "none")
+					_, _ = w.Write(data[:len(data)/2])
+					w.(http.Flusher).Flush()
+					select {
+					case <-r.Context().Done():
+						return
+					case <-time.After(1200 * time.Millisecond):
+					}
+					panic(http.ErrAbortHandler)
+				}
+				real.ServeHTTP(w, r)
+			}))
+			defer srv.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+			defer cancel()
+			b, err := browsertest.Launch(ctx, browsertest.Executable())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer b.Close()
+			p, err := b.NewPage(ctx, 412, 864, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = p.Go(ctx, srv.URL+"/login?token=test"); err != nil {
+				t.Fatal(err)
+			}
+			u := &playerPage{t, ctx, p, mode}
+			u.wait(`document.querySelector('#bottom-nav [data-tab=search]')`)
+			u.js(`document.querySelector('#bottom-nav [data-tab=search]').click();document.querySelector('#q').value='Stream';document.querySelector('#search-form').requestSubmit()`)
+			u.wait(`document.querySelector('#results .trow.result[data-source=yt]')`)
+			u.js(`window.a=document.querySelector('#audio');window.restarted=false; window.wasWaiting=false;window.events=[];
+    for(const ev of ['play','loadedmetadata','playing','pause','error','stalled','waiting','seeked','ended'])a.addEventListener(ev,()=>events.push([ev,Math.round(a.currentTime*1000),a.error?.code,a.src.includes('/api/owned/')?'saved':'partial']));
+    a.addEventListener('waiting',()=>{if(a.currentTime>2)wasWaiting=true});
+    a.addEventListener('playing',()=>{if(a.src.includes('/api/owned/')&&a.currentTime<0.5)restarted=true});
+    document.querySelector('#results .trow.result[data-source=yt] .trow-main').click()`)
+			u.wait(`a.src.includes('/api/partial/') && a.currentTime>0.25 && !a.paused`)
+			defer func() {
+				var events string
+				_ = p.Eval(ctx, `JSON.stringify([events,a.currentTime,a.paused,a.error?.code,a.networkState,a.readyState,wasWaiting])`, &events)
+				t.Log(events)
+			}()
+			switch mode {
+			case "pause-seek":
+				u.js(`aresNativeControl('pause');aresNativeControl('seek:8200');aresNativeControl('seek:9700')`)
+				u.wait(`a.src.includes('/api/owned/') && Math.abs(a.currentTime-9.7)<0.15 && !a.seeking`)
+				u.wait(`a.paused && !restarted`)
+				u.js(`aresNativeControl('play')`)
+				u.wait(`a.currentTime>10.2 && !a.paused`)
+			case "interrupt":
+				u.wait(`a.src.includes('/api/owned/') && a.currentTime>5.7 && !a.paused && !restarted`)
+			case "buffering":
+				u.wait(`wasWaiting && document.querySelector('#player').getAttribute('aria-busy')==='true'`)
+				u.wait(`a.currentTime>7.2 && !a.paused && document.querySelector('#player').getAttribute('aria-busy')!=='true'`)
+			}
+			if got := n.Locals(); len(got) != 1 {
+				t.Fatalf("got %d saved files", len(got))
+			}
+		})
+	}
+}

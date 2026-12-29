@@ -7,6 +7,7 @@ download from a replay out of the library.
     android/song_fixture.py PORT SONG.m4a LOG
 """
 import json, sys, time
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 port, song, log = int(sys.argv[1]), sys.argv[2], sys.argv[3]
@@ -29,6 +30,24 @@ def search(params):
         {"tabRenderer": {"content": {"sectionListRenderer": {"contents": shelf}}}}]}}}
 
 
+RADIO = {"station0001": "Circuit One", "station0002": "Circuit Two", "station0003": "Circuit Three"}
+
+
+def station():
+    # Until replay has been verified, return alternate IDs for the very
+    # same song. Ares filters duplicates without an external radio lookup.
+    active = Path(log + ".radio").exists()
+    items = [{"playlistPanelVideoRenderer": {
+        "videoId": key, "title": {"runs": [{"text": title if active else TITLE}]},
+        "longBylineText": {"runs": [{"text": ARTIST}]},
+        "lengthText": {"runs": [{"text": "0:20"}]},
+    }} for key, title in RADIO.items()]
+    panel = {"playlistPanelRenderer": {"contents": items}}
+    tab = {"tabRenderer": {"content": {"musicQueueRenderer": {"content": panel}}}}
+    tabs = {"watchNextTabbedResultsRenderer": {"tabs": [tab]}}
+    return {"contents": {"singleColumnMusicWatchNextResultsRenderer": {"tabbedRenderer": tabs}}}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -42,18 +61,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0")) or 0) or b"{}")
+        if self.path.startswith("/youtubei/v1/next"):
+            return self.send(200, json.dumps(station()).encode(), "application/json")
         if self.path.startswith("/youtubei/v1/search"):
             return self.send(200, json.dumps(search(body.get("params", ""))).encode(), "application/json")
         self.send(404, b"{}", "application/json")
 
     def do_GET(self):
-        if self.path == "/media/%s.m4a" % VIDEO:
+        ident = self.path.removeprefix("/media/").removesuffix(".m4a")
+        if ident == VIDEO or ident in RADIO:
             with open(log, "a") as f:
                 f.write("media\n")
             # Sent in pieces over a few seconds, like a phone on a slow connection, so the
             # song can start playing before its download has finished.
             with open(song, "rb") as f:
                 body = f.read()
+            if ident in RADIO:
+                # Reuse the redistributable sound. A free box keeps the
+                # fixture files distinct without changing any audio bytes.
+                body += (8 + len(ident)).to_bytes(4, "big") + b"free" + ident.encode()
             self.send_response(200)
             self.send_header("Content-Type", "audio/mp4")
             self.send_header("Content-Length", str(len(body)))

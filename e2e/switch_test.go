@@ -118,7 +118,9 @@ func TestSwitchMidSong(t *testing.T) {
 			fetch('/api/action/ares.listening', {method: 'POST', headers: {'X-Ares': '1', 'Content-Type': 'application/json'}, body: '{}'})
 			  .then(r => r.json()).then(l => window.__q = ((l.session || {}).queue || []).map(v => v.title).join(', ')).catch(() => {}),
 			({listener: !!(window.__st && window.__st.listener), title: (document.getElementById('np-title') || {}).textContent || '',
-			  at: document.getElementById('audio').currentTime, paused: document.getElementById('audio').paused,
+			  at: document.getElementById('seek').valueAsNumber / 1000 *
+			    document.getElementById('t-dur').textContent.split(':').reduce((n, d) => n * 60 + Number(d), 0),
+			  paused: !document.body.classList.contains('is-playing'),
 			  queue: window.__q || '',
 			  note: (document.getElementById('s-home-note') || {}).textContent || ''})`, &v)
 		return v

@@ -766,7 +766,8 @@ var Actions = []Action{
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) { return n.Listening(), nil }),
 	act("ares.session_save", "Save the player session so it can resume on this host. It never starts playback by itself.", sol.EffectWrite,
 		obj(nil, map[string]*sol.Schema{"current": queueRefSchema(), "queue": {Type: "array", Items: queueRefSchema()},
-			"played": {Type: "array", Items: queueRefSchema()}, "position_ms": integer(), "shuffle": boolean(),
+			"played": {Type: "array", Items: queueRefSchema()}, "queue_epoch": integer(), "radio": boolean(), "automatic": {Type: "array", Items: boolean()},
+			"position_ms": integer(), "shuffle": boolean(),
 			"repeat": str(), "speed": {Type: "number"}}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in Session
@@ -780,6 +781,7 @@ var Actions = []Action{
 	act("ares.session_take", "Carry on from another of my devices' player session (from ares.session_handoff) if it is newer than this host's. It never starts playback by itself.", sol.EffectWrite,
 		obj(nil, map[string]*sol.Schema{"saved": str(), "dev": str(), "name": str(), "current": syncRefSchema(),
 			"queue": {Type: "array", Items: syncRefSchema()}, "played": {Type: "array", Items: syncRefSchema()},
+			"queue_epoch": integer(), "radio": boolean(), "automatic": {Type: "array", Items: boolean()},
 			"position_ms": integer(), "shuffle": boolean(), "repeat": str(), "speed": {Type: "number"}}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
 			var in sharedSession

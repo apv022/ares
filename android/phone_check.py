@@ -219,6 +219,43 @@ def song_end_to_end():
     if again != downloads:
         raise RuntimeError("replay downloaded the song again (%d requests, was %d)" % (again, downloads))
     print("PASS played again from the library", flush=True)
+    try:
+        radio_check(log)
+    except RuntimeError:
+        print("On screen:", on_screen(), flush=True)
+        raise
+
+
+def radio_check(log):
+    # Use actual WebView accessibility bounds and system input, with the
+    # song paused so a slow emulator cannot run out of track mid-gesture.
+    shell("cmd", "media_session", "dispatch", "pause")
+    tap("Open player")
+    wait("expanded player", find_label("More for this track"), 25)
+    (out / "phone-expanded.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
+    x = str(width // 2)
+    shell("input", "swipe", x, str(height * 48 // 100), x, str(height // 10), "260")
+    wait("scroll down to lyrics", find_label("Back to player"), 25)
+    (out / "phone-lyrics.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+    shell("input", "keyevent", "KEYCODE_BACK")
+    for action in ("Add to queue", "Play next"):
+        tap("More for this track")
+        tap(action)
+    tap("Up next")
+    wait("Add to queue and Play next retained both entries", find_label("Up next · 2"), 25)
+    (out / "phone-queue.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+    Path(str(log) + ".radio").touch()
+    tap("More for this track")
+    tap("Start radio")
+    wait("radio replaced both entries", find_label("Up next · 3"), 35)
+    for name in ("Circuit One", "Circuit Two", "Circuit Three"):
+        wait(name + " in radio queue", find_label(".*" + name + ".*"), 25)
+    (out / "phone-radio.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+    adb("logcat", "-c")
+    shell("cmd", "media_session", "dispatch", "next")
+    playing("Circuit One", 60)
+    print("PASS first skip plays the radio queue", flush=True)
 
 
 if __name__ == "__main__":

@@ -107,7 +107,7 @@ func TestFingerTapPlaysSongRowsInBrowser(t *testing.T) {
 	check(lrow + ` && ` + lrow + `.querySelector('.like').getAttribute('aria-pressed')==='true'`)
 	check(hasCover(`#library-list .trow .art`))
 	tap(lrow + `.querySelector('.t1')`)
-	check(`!document.querySelector('#audio').paused && document.querySelector('#now-title')?.textContent.includes('Hotline Bling') && ` + lrow + `.classList.contains('playing')`)
+	check(`document.body.classList.contains('is-playing') && document.querySelector('#t-cur').textContent==='0:01' && document.querySelector('#now-title')?.textContent.includes('Hotline Bling') && ` + lrow + `.classList.contains('playing')`)
 	// The mini player follows a finger up into the full player, and the full player follows
 	// a finger down and closes.
 	var mini struct{ X, Y float64 }
