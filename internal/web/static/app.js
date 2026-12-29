@@ -781,7 +781,7 @@
         if (serial !== loadSerial) return;
         if (startClock && e.idx) { startClock.find = sinceTap(); startClock.video = e.yt || ''; }
         const saved = resolveEntry(e);
-        const stream = e.yt && !e.noStream ? act('ares.song_stream', { id: e.yt }).catch(() => null) : Promise.resolve(null);
+        const stream = e.yt && !e.noStream ? streamWhenReady(e.yt, saved, serial) : Promise.resolve(null);
         // Looked up ahead: the opening seconds are on the host already. The page asks for
         // them at the same moment as it asks the host to start (one round trip, not two);
         // if the host can't stream after all, the player moves to the saved copy.
@@ -812,6 +812,18 @@
     const selected = e;
     return audio.play().then(() => { if (P.current === selected && audio === media) P.started = true; })
       .catch((err) => { if (P.current === selected) playError(err); });
+  }
+  // The host bounds each readiness check to 25 seconds so a paired
+  // connection can return headers in time. A cold extractor can take
+  // longer. Keep waiting on the same job until it starts, saves or loses
+  // its turn. A finished save never waits behind another readiness check.
+  async function streamWhenReady(id, saved, serial) {
+    const done = saved.then(() => null, () => null);
+    while (serial === loadSerial) {
+      const stream = await Promise.race([act('ares.song_stream', { id }).catch(() => null), done]);
+      if (!stream?.pending) return stream;
+    }
+    return null;
   }
   // playStream plays a song from its download in progress. The saved copy takes over the
   // entry (likes, history, Up next) once the download is imported; the sound carries on

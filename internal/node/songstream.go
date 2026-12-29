@@ -238,7 +238,10 @@ func (n *Node) StreamSong(ctx context.Context, id string) (map[string]string, er
 	select {
 	case <-j.ready:
 	case <-wait.C:
-		return map[string]string{}, nil
+		// Keep each response inside the paired listener's header timeout.
+		// A cold extractor may still be starting. It has no audio yet,
+		// which is different from a finished job with no need to stream.
+		return map[string]string{"pending": "1"}, nil
 	case <-ctx.Done():
 		return map[string]string{}, nil
 	}

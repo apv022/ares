@@ -51,6 +51,17 @@ retry and bounds persistent errors to three attempts. Another holds
 a whole-file fetch open, checks cancellation and fallback, then turns
 gapless off during a scheduled track and verifies the playhead.
 
+### Cold extractor startup
+
+The second emulator run reached a playing media session 51 seconds
+after the tap but missed the progressive source. A 25-second server
+timeout looked just like a song that had already finished saving.
+With the local extractor held for 28 seconds, that version started the
+saved copy at 32.3 seconds. The candidate checked the same job twice
+and played the partial response at 28.4 seconds while the library was
+still empty. Only one save ran. Each check still returns within the
+paired listener's response-header timeout. Skipping stops the checks.
+
 ## Queue and navigation checks
 
 - Start a playlist, enable shuffle, then choose Radio twice on the same

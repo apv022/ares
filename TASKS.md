@@ -11,6 +11,9 @@
 - After a native position timeout, separated buffering from playing in the
   Android session and added a positive position check. The staged-source
   tests verify bridge messages, seek retention and rendered recovery.
+- The second emulator obtained an advancing position but missed the
+  progressive start. A 28-second cold extractor reproduced this. Verified
+  that a new readiness check uses the same save and starts before import.
 - Linux `make check`, installer checks and Android arm64 Go builds ran locally.
   [Reproduction, screenshots and limits](docs/player-review.md). See Android
   APK checks for native emulator results on the review branch. Physical

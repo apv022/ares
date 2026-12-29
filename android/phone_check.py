@@ -197,10 +197,10 @@ def song_end_to_end():
     adb("reverse", "tcp:8971", "tcp:8971")
     search_and_play()
     playing("Fixture Song - Part Two")
-    # It started from the download in progress, not after it.
-    if "Ares: streaming Fixture Song - Part Two" not in adb("logcat", "-d", "-s", "chromium:I"):
-        raise RuntimeError("the song did not start while it was downloading")
-    print("PASS started playing while downloading", flush=True)
+    # A saved-only start still lets us check replay and radio. Keep the
+    # progressive-source gate mandatory and report it at the end.
+    streaming = "Ares: streaming Fixture Song - Part Two" in adb("logcat", "-d", "-s", "chromium:I")
+    print(("PASS" if streaming else "FAIL"), "started playing while downloading", flush=True)
     (out / "phone-song.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     downloads = log.read_text().count("media") if log.exists() else 0
     if downloads == 0:
@@ -224,6 +224,8 @@ def song_end_to_end():
     except RuntimeError:
         print("On screen:", on_screen(), flush=True)
         raise
+    if not streaming:
+        raise RuntimeError("the song did not start while it was downloading")
 
 
 def radio_check(log):

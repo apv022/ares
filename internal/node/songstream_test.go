@@ -304,7 +304,7 @@ func TestStagedTransport(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "join.m4a")
 	pcm := probePCM(12)
 	encodeProbe(t, pcm, src)
-	for _, mode := range []string{"pause-seek", "interrupt", "buffering"} {
+	for _, mode := range []string{"pause-seek", "interrupt", "buffering", "cold-start"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("SOL_FILES", t.TempDir())
 			delay := "4"
@@ -312,6 +312,14 @@ func TestStagedTransport(t *testing.T) {
 				delay = "8"
 			}
 			n, data := streamFixtureFile(t, false, delay, src)
+			if mode == "cold-start" {
+				// A cold phone can take longer than a stream request to
+				// produce its first bytes. Delay only the fake extractor.
+				script := strings.Replace(string(mustRead(t, n.bundled)), "mkdir -p 'Ares fixture", "sleep 28; mkdir -p 'Ares fixture", 1)
+				if err := os.WriteFile(n.bundled, []byte(script), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			real := n.PrivateHandler(PrivateOptions{Listener: true, Token: "test"})
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if mode == "interrupt" && strings.HasPrefix(r.URL.Path, "/api/partial/") {
@@ -330,7 +338,7 @@ func TestStagedTransport(t *testing.T) {
 				real.ServeHTTP(w, r)
 			}))
 			defer srv.Close()
-			ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
 			b, err := browsertest.Launch(ctx, browsertest.Executable())
 			if err != nil {
@@ -363,7 +371,17 @@ func TestStagedTransport(t *testing.T) {
     a.addEventListener('waiting',()=>{if(a.currentTime>2)wasWaiting=true});
     a.addEventListener('playing',()=>{if(a.src.includes('/api/owned/')&&a.currentTime<0.5)restarted=true});
     document.querySelector('#results .trow.result[data-source=yt] .trow-main').click()`)
-			u.wait(`a.src.includes('/api/partial/') && a.currentTime>0.25 && !a.paused`)
+			if mode == "cold-start" {
+				if err := p.WaitFor(ctx, `a.currentTime>0.25&&!a.paused`, 45*time.Second); err != nil {
+					t.Fatal(err)
+				}
+				var partial bool
+				if err := p.Eval(ctx, `a.src.includes('/api/partial/')`, &partial); err != nil || !partial || len(n.Locals()) != 0 {
+					t.Fatal("missed progressive start", partial, len(n.Locals()), err)
+				}
+			} else {
+				u.wait(`a.src.includes('/api/partial/') && a.currentTime>0.25 && !a.paused`)
+			}
 			u.wait(`updates.some(s=>s.playing&&!s.buffering&&s.position_ms>0&&s.title==='Low Tide')`)
 			defer func() {
 				var events string
@@ -371,6 +389,10 @@ func TestStagedTransport(t *testing.T) {
 				t.Log(events)
 			}()
 			switch mode {
+			case "cold-start":
+				u.wait(`a.currentTime>5 && !a.paused && a.src.includes('/api/partial/')`)
+				u.wait(`performance.getEntriesByType('resource').filter(r=>r.name.endsWith('/api/action/ares.song_stream')).length===2 &&
+					performance.getEntriesByType('resource').filter(r=>r.name.endsWith('/api/action/ares.song_save')).length===1`)
 			case "pause-seek":
 				u.js(`aresNativeControl('pause');aresNativeControl('seek:8200');aresNativeControl('seek:9700')`)
 				u.wait(`a.src.includes('/api/owned/') && Math.abs(a.currentTime-9.7)<0.15 && !a.seeking`)

@@ -9,6 +9,9 @@ Review the [evidence and reproduction steps](player-review.md) first.
 continues progressive playback, with recovery from the saved copy only when
 needed. Both paths use the same controls, lyrics and private listening state.
 A stalled source can switch immediately once the file is complete.
+An extractor still starting after 25 seconds now returns `pending` from
+`song_stream`. Recheck the same job while the save is outstanding. A
+completed save or a different selection ends the readiness checks.
 The Android notification keeps its wake lock during buffering and
 starts the timeline only when playback actually advances.
 The session fields for radio replacement are optional. Read legacy sessions,
