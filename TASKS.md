@@ -8,6 +8,9 @@
   radio replacement, playlist controls, phone gestures, responsive layouts
   and label review with isolated hosts and Chromium. The installed desktop
   Ares also switched between a private Sol peer and This device mid-song.
+- After a native position timeout, separated buffering from playing in the
+  Android session and added a positive position check. The staged-source
+  tests verify bridge messages, seek retention and rendered recovery.
 - Linux `make check`, installer checks and Android arm64 Go builds ran locally.
   [Reproduction, screenshots and limits](docs/player-review.md). See Android
   APK checks for native emulator results on the review branch. Physical

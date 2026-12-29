@@ -852,16 +852,17 @@
   // (which may be reused by Previous, repeat or another tap).
   let delayedSeek = null, retryCount = 0, retryTimer = 0, stallTimer = 0;
   // An interrupted progressive response can wait indefinitely without an
-  // error. Give a healthy stream time to drain the final bytes after import.
+  // error. A new source gets a chance to start. Once playback has begun,
+  // a depleted buffer can use the saved file on the next turn.
   function checkStreamStall() {
     const cur = P.current, serial = loadSerial;
-    const stalled = () => audio === media && !media.paused && !media.seeking &&
+    const stalled = () => audio === media && !media.paused && !media.seeking && !media.ended &&
       media.readyState < HTMLMediaElement.HAVE_FUTURE_DATA && media.getAttribute('src') === cur.stream;
     if (!cur?.stream || cur.pending || !stalled()) return;
     clearTimeout(stallTimer);
     stallTimer = setTimeout(() => {
       if (serial === loadSerial && cur === P.current && stalled()) resumeSaved(cur, playhead());
-    }, 700);
+    }, P.started ? 0 : 700);
   }
   const wantsPlayback = () => delayedSeek != null || (P.current?.pending && !P.current.failed && !media.getAttribute('src')) ?
     !pausedByPerson : !audio.paused;
@@ -870,6 +871,7 @@
     $('player').setAttribute('aria-busy', String(!!message));
     $('np-state').textContent = message || 'Playing from';
     $('np-pp').setAttribute('aria-busy', String(!!message));
+    nativeUpdate();
   }
   function resumeSaved(entry, at) {
     delayedSeek = null;
@@ -1294,7 +1296,7 @@
   // Android app: the system media session (notification, lock screen, headphone buttons) mirrors
   // this player through the app's bridge and sends its button presses back here.
   const nativeBridge = (window.AresNative && typeof window.AresNative.update === 'function') ? window.AresNative : null;
-  let nativeArt = { key: '', data: '' }, nativeTimer = 0, nativeHad = false;
+  let nativeArt = { key: '', data: '' }, nativeTimer = 0, nativeHad = false, nativeNeedsPosition = false;
   function nativeUpdate() {
     if (!nativeBridge) return;
     clearTimeout(nativeTimer);
@@ -1306,8 +1308,13 @@
       if (!e) { if (nativeHad) nativeBridge.stop(); nativeHad = false; return; }
       const d = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (e.durationMs || 0) / 1000;
       const k = tkey(e.artist, e.track);
-      nativeBridge.update(JSON.stringify({ title: e.title || '', artist: e.name || '', album: P.from || '', playing: wantsPlayback(),
-        position_ms: Math.round(playhead() * 1000), duration_ms: Math.round(d * 1000), rate: audio.playbackRate || 1,
+      // Keep the notification and wake lock while finding/buffering, but
+      // don't let Android extrapolate elapsed time until sound has started.
+      const playing = wantsPlayback(), position = Math.round(playhead() * 1000);
+      const buffering = playing && (!P.started || $('player').getAttribute('aria-busy') === 'true');
+      nativeNeedsPosition = playing && (buffering || !position);
+      nativeBridge.update(JSON.stringify({ title: e.title || '', artist: e.name || '', album: P.from || '', playing, buffering,
+        position_ms: position, duration_ms: Math.round(d * 1000), rate: audio.playbackRate || 1,
         art: nativeArt.key === k ? nativeArt.data : '', can_prev: true, can_next: P.queue.length > 0 || P.repeat === 'all' || !!suggestedTrack() }));
       nativeHad = true;
     } catch (_) { /* the bridge is gone (app closing) */ }
@@ -1413,6 +1420,10 @@
   let seeking = false, lastSave = 0, npOpenedAt = 0;
   function tick() {
     const d = songLength(), c = playhead();
+    if (nativeNeedsPosition && c > 0 && P.started && !audio.paused && $('player').getAttribute('aria-busy') !== 'true') {
+      nativeNeedsPosition = false;
+      nativeUpdate();
+    }
     for (const id of ['t-cur', 'np-cur']) $(id).textContent = fmt(c);
     for (const id of ['t-dur', 'np-dur']) $(id).textContent = fmt(d || (P.current && P.current.durationMs / 1000) || 0);
     const v = d ? String(Math.round(1000 * c / d)) : '0';

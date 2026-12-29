@@ -37,11 +37,13 @@ def station():
     # Until replay has been verified, return alternate IDs for the very
     # same song. Ares filters duplicates without an external radio lookup.
     active = Path(log + ".radio").exists()
+    # The host drops the current video. Keep three entries for each of
+    # the four possible seeds so refills also stay on this local fixture.
     items = [{"playlistPanelVideoRenderer": {
         "videoId": key, "title": {"runs": [{"text": title if active else TITLE}]},
         "longBylineText": {"runs": [{"text": ARTIST}]},
         "lengthText": {"runs": [{"text": "0:20"}]},
-    }} for key, title in RADIO.items()]
+    }} for key, title in [(VIDEO, TITLE), *RADIO.items()]]
     panel = {"playlistPanelRenderer": {"contents": items}}
     tab = {"tabRenderer": {"content": {"musicQueueRenderer": {"content": panel}}}}
     tabs = {"watchNextTabbedResultsRenderer": {"tabs": [tab]}}

@@ -42,10 +42,14 @@ A healthy progressive response already played through the save on 0.1.60.
 Separate pause and seek, interrupted-response and slow-response cases
 failed. The player now keeps the healthy response, remembers the last
 seek and pause intent, and resumes a failed or stalled stream from the
-saved copy. The interruption check cuts the progressive response at about
-5.16 seconds. Recovery can take time while the rest downloads. It must
-never restart at zero. A separate test returns HTTP 503, recovers, skips
-during retry and bounds persistent errors to three attempts.
+saved copy. A forced disconnect around 5.2 seconds had a 715 ms pause
+with the first recovery timer. Once the file is saved and playback has
+started, Ares now switches on buffer exhaustion. One measured rerun had
+96 ms of silence and no subsequent drift. Waiting for missing bytes can
+take longer. A separate test returns HTTP 503, recovers, skips during
+retry and bounds persistent errors to three attempts. Another holds
+a whole-file fetch open, checks cancellation and fallback, then turns
+gapless off during a scheduled track and verifies the playhead.
 
 ## Queue and navigation checks
 
@@ -65,7 +69,8 @@ during retry and bounds persistent errors to three attempts.
 - The browser tests exercise the listener, hotkeys, touch, seeking, repeat,
   shuffle, previous, clearing scheduled audio, lyrics, and existing label
   correction. Layout checks include 320 × 640, 732 × 312 landscape,
-  780 × 780, 1024 × 768 with the queue docked, and 1728 × 960.
+  780 × 780, 1024 × 768 with the queue docked, a resize to 780 pixels
+  with that queue still open, and 1728 × 960.
 - The installed Linux test uses two disposable Sol processes with the
   pinned Sol version. Long Road moved from This device at 22.8 s to My
   Anchor at 22.9 s, then back at 25.7 to 25.8 s in one run. The queued song
@@ -88,10 +93,16 @@ GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build ./internal/phone ./internal/lis
 export ARES_CHROMIUM=/usr/bin/chromium
 export ARES_SHOTS="$(mktemp -d)"
 go test -count=1 -v -run '^TestRenderedContinuity$' ./internal/node
-go test -count=1 -v -run '^Test(StagedTransport|MediaReconnect|SavedTransport|RadioReplacesQueue|RadioQueueSyncOrder|StreamingInBrowser|SwitchSongsMidPlayback|RadioButton|TapToSoundThroughMyAnchor|TappedSongStartsWhenPausedBeforeItPlays)$' ./internal/node
+go test -count=1 -v -run '^Test(StagedTransport|MediaReconnect|SavedTransport|SavedQueueFallback|SongsInBrowser|RadioReplacesQueue|RadioQueueSyncOrder|StreamingInBrowser|SwitchSongsMidPlayback|RadioButton|TapToSoundThroughMyAnchor|TappedSongStartsWhenPausedBeforeItPlays)$' ./internal/node
 go test -count=1 -v -run '^Test(PlayerSurfaces|ResponsivePlayer|PlayerNavigation|ListenerFlowsInBrowser|PhoneListenerInBrowser|PairedLabelReviewInBrowser|FullPlayerLyricLineShowsInFull|KaraokeLyricsInBrowser|OpeningFullPlayerKeepsPosition|PlayerFillsPhoneScreen|IndexSearchPlayAndPagesInBrowser|FollowAndDiscographyInBrowser|SwipeToPlayNext|FingerTapPlaysSongRowsInBrowser)$' ./internal/node
 ARES_TEST_SOL=/absolute/path/to/sol go test -count=1 -v -run '^Test(DesktopMyAnchor|SwitchMidSong)$' ./e2e
 ```
+
+The first emulator run timed out waiting for a nonzero position.
+The media bridge now separates buffering from playing, reports the
+first advancing playhead and refreshes it after recovery. The native
+gate requires a playing media session with the requested title and a
+positive position. It also checks the radio queue and a system skip.
 
 The Android APK checks workflow builds a test APK with disposable keys.
 Its API 35 emulator uses the app's own WebView, yt-dlp and media session,
@@ -105,7 +116,16 @@ unlock and start radio on a different song with a populated queue.
 ## Screenshots
 
 These are scaled captures of the actual app using disposable data.
-For each phone comparison, 0.1.60 is above and the candidate below.
+Some fixture covers load at different points in the two runs.
+
+### Radio and Go to album
+
+The candidate shows three station picks after replacing seven queued
+tracks. Go to album opens Night Drive and puts focus on its heading.
+
+![New station and visible album destination](player-review/radio.webp)
+
+For the next three phone comparisons, 0.1.60 is above and the candidate below.
 
 ### Player, queue and lyrics at 412 × 864
 

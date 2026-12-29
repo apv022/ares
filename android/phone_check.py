@@ -135,23 +135,24 @@ def playing(title, seconds=120):
     def probe():
         dump = shell("dumpsys", "media_session")
         block = re.search(r"io\.solarae\.ares/[^\n]*\n(.*?)(?=\n *\S+/\S+ \(userId=|\Z)", dump, re.S)
-        if block and title in block[1] and re.search(r"state=PlaybackState \{state=PLAYING\(3\), position=([1-9]\d*)", block[1]):
-            return True
-    def probe_any():
-        if probe():
-            return True
-        # The page's own word, through the WebView's console in logcat.
-        log = adb("logcat", "-d", "-s", "chromium:I", "chromium:W", "chromium:E")
-        if re.search(r"Ares: could not play", log):
-            raise RuntimeError("Ares said: " + re.findall(r"Ares: could not play[^\"]*", log)[-1])
-        if re.search(r"Ares: playing " + re.escape(title), log):
-            print("media session:", "Ares listed" if "io.solarae.ares/" in shell("dumpsys", "media_session") else "no Ares session yet", flush=True)
-            return True
+        if block and "description=" + title + "," in block[1]:
+            state = re.search(r"state=PlaybackState .*?state=(?:PLAYING\()?3\)?.*?position=([1-9]\d*)", block[1])
+            if state:
+                print("Ares media session:", title, "at", state[1], "ms", flush=True)
+                return True
     try:
-        return wait("playing " + title, probe_any, seconds)
+        # A WebView log alone can pass before the notification clock moves.
+        return wait("playing " + title + " with advancing position", probe, seconds)
     except RuntimeError:
+        shell("uiautomator", "dump", "/data/local/tmp/phone.xml")
         print("On screen:", on_screen(), flush=True)
-        print(adb("logcat", "-d", "-s", "chromium:I", "chromium:W", "chromium:E", "Ares:I")[-3000:], flush=True)
+        # Only report synthetic fixture events. A second tag filter with
+        # a higher severity hides earlier INFO-level player events.
+        for line in adb("logcat", "-d", "-s", "chromium:I").splitlines():
+            if "Ares:" in line:
+                print(line.split("Ares:", 1)[1].split('"', 1)[0][:120], flush=True)
+        log = Path(os.environ["ARES_SONG_FIXTURE_LOG"])
+        print("Fixture requests:", log.read_text().count("media") if log.exists() else 0, flush=True)
         for line in shell("dumpsys", "media_session").splitlines():
             if "io.solarae.ares/" in line or "state=PlaybackState" in line or "metadata" in line:
                 print(line.strip()[:200])
@@ -173,14 +174,13 @@ def search_and_play():
     except RuntimeError:
         print("On screen:", on_screen(), flush=True)
         raise
-    # The player says it is finding the song as soon as a tap lands. If not, the tap
-    # missed: say where the row is now (the screen reader's boxes can lag the page) and
-    # tap once more, as a person would.
+    # A hierarchy dump can consume most of the short test track on
+    # a busy emulator. Observe the tap immediately, then independently
+    # require an advancing position in the system media session.
     def landed():
-        shell("uiautomator", "dump", "/data/local/tmp/phone.xml")
-        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/phone.xml"))
-        texts = [(n.get("text") or "").strip() for n in tree.iter("node")]
-        return any(t.startswith("Finding Fixture Song - Part Two") for t in texts) or "Ares: playing" in adb("logcat", "-d", "-s", "chromium:I")
+        log = adb("logcat", "-d", "-s", "chromium:I")
+        return ("Ares: streaming " in log or "Ares: playing " in log or
+                "description=Fixture Song - Part Two," in shell("dumpsys", "media_session"))
     try:
         wait("tap started the song", landed, 12)
     except RuntimeError:
@@ -236,7 +236,7 @@ def radio_check(log):
     width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
     x = str(width // 2)
     shell("input", "swipe", x, str(height * 48 // 100), x, str(height // 10), "260")
-    wait("scroll down to lyrics", find_label("Back to player"), 25)
+    wait("scroll down to lyrics", find_label("Back to player.*"), 25)
     (out / "phone-lyrics.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     shell("input", "keyevent", "KEYCODE_BACK")
     for action in ("Add to queue", "Play next"):
@@ -250,7 +250,7 @@ def radio_check(log):
     tap("Start radio")
     wait("radio replaced both entries", find_label("Up next · 3"), 35)
     for name in ("Circuit One", "Circuit Two", "Circuit Three"):
-        wait(name + " in radio queue", find_label(".*" + name + ".*"), 25)
+        wait(name + " in radio queue", find_label("(?s).*" + name + ".*"), 25)
     (out / "phone-radio.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     adb("logcat", "-c")
     shell("cmd", "media_session", "dispatch", "next")

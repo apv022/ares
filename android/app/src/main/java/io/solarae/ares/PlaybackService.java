@@ -29,7 +29,7 @@ public final class PlaybackService extends Service {
 
     static final class State {
         String title = "", artist = "", album = "";
-        boolean playing, canNext, canPrev = true;
+        boolean playing, buffering, canNext, canPrev = true;
         long positionMs, durationMs;
         float rate = 1f;
         Bitmap art;
@@ -146,9 +146,11 @@ public final class PlaybackService extends Service {
             | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP | PlaybackState.ACTION_FAST_FORWARD | PlaybackState.ACTION_REWIND;
         if (s.canNext) actions |= PlaybackState.ACTION_SKIP_TO_NEXT;
         if (s.canPrev) actions |= PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+        int transport = !s.playing ? PlaybackState.STATE_PAUSED
+                : s.buffering ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PLAYING;
         session.setPlaybackState(new PlaybackState.Builder()
             .setActions(actions)
-            .setState(s.playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, s.positionMs, s.playing ? s.rate : 0f, SystemClock.elapsedRealtime())
+            .setState(transport, s.positionMs, transport == PlaybackState.STATE_PLAYING ? s.rate : 0f, SystemClock.elapsedRealtime())
             .build());
         if (s.playing) wake.acquire(4 * 60 * 60 * 1000L); else if (wake.isHeld()) wake.release();
         Notification n = build();

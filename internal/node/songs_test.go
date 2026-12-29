@@ -156,10 +156,22 @@ func TestSongsInBrowser(t *testing.T) {
 		}
 	}
 	run(`document.querySelector('#results .trow.result[data-source=yt] .trow-main').click()`)
-	check(`document.querySelector('#player-bar img, .mini img, #mini img') || true`)
-	check(`!document.querySelector('#audio').paused && document.querySelector('#audio').currentTime>0 && document.querySelector('#audio').src.includes('/api/owned/')`)
-	run(`document.querySelector('#audio').currentTime=2`)
-	check(`document.querySelector('#audio').currentTime>2`)
+	// The fixture can finish on either side of song_stream. A healthy
+	// response keeps playing even when the library has adopted the file.
+	run(`window.a=document.querySelector('#audio')`)
+	check(`!a.paused && a.currentTime>0 && (a.src.includes('/api/owned/') || a.src.endsWith('/api/partial/abcdefghijk')) && document.querySelector('#now-title').textContent==='Low Tide'`)
+	run(`aresNativeControl('seek:2000')`)
+	check(`!a.paused && a.currentTime>2`)
+	run(`tap('#bottom-nav [data-tab=library]')`)
+	const row = `#library-list [aria-label="Play Low Tide by Ares fixture"]`
+	check(`document.querySelector('` + row + `')`)
+	run(`tap('` + row + `')`)
+	check(`!a.paused && a.currentTime>0 && a.src.includes('/api/owned/')`)
+	run(`aresNativeControl('seek:2000')`)
+	check(`!a.paused && a.currentTime>2`)
+	if l := n.Locals(); len(l) != 1 {
+		t.Fatal("replay must reuse the saved copy", len(l))
+	}
 }
 
 func TestSongsRankExactLibraryTitle(t *testing.T) {

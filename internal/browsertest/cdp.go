@@ -195,18 +195,24 @@ func (b *Browser) NewPage(ctx context.Context, width, height int, mobile bool) (
 			return nil, err
 		}
 	}
-	scale := 1.0
-	if mobile {
-		scale = 2
-	}
-	if err := p.send(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height,
-		"deviceScaleFactor": scale, "mobile": mobile}, nil); err != nil {
+	if err := p.Viewport(ctx, width, height, mobile); err != nil {
 		return nil, err
 	}
 	if mobile {
 		_ = p.send(ctx, "Emulation.setTouchEmulationEnabled", map[string]any{"enabled": true, "maxTouchPoints": 5}, nil)
 	}
 	return p, nil
+}
+
+// Viewport resizes the page without reloading it, for instance when
+// a desktop window is tiled alongside another app.
+func (p *Page) Viewport(ctx context.Context, width, height int, mobile bool) error {
+	scale := 1.0
+	if mobile {
+		scale = 2
+	}
+	return p.send(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height,
+		"deviceScaleFactor": scale, "mobile": mobile}, nil)
 }
 
 func (p *Page) send(ctx context.Context, method string, params, out any) error {

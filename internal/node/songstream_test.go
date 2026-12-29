@@ -302,8 +302,8 @@ func TestStagedTransport(t *testing.T) {
 		t.Skip("ffmpeg required")
 	}
 	src := filepath.Join(t.TempDir(), "join.m4a")
-	pcm := probePCM()
-	encodeProbe(t, append(append(pcm, pcm...), pcm...), src)
+	pcm := probePCM(12)
+	encodeProbe(t, pcm, src)
 	for _, mode := range []string{"pause-seek", "interrupt", "buffering"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("SOL_FILES", t.TempDir())
@@ -341,19 +341,30 @@ func TestStagedTransport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = p.Go(ctx, srv.URL+"/login?token=test"); err != nil {
+			if err = p.InitScript(ctx, `window.updates=[];window.AresNative={update:s=>updates.push(JSON.parse(s)),stop:()=>{}}`); err != nil {
+				t.Fatal(err)
+			}
+			login := srv.URL + "/login?token=test"
+			if mode == "interrupt" {
+				login = meterURL(t, login)
+			}
+			if err = p.Go(ctx, login); err != nil {
 				t.Fatal(err)
 			}
 			u := &playerPage{t, ctx, p, mode}
 			u.wait(`document.querySelector('#bottom-nav [data-tab=search]')`)
 			u.js(`document.querySelector('#bottom-nav [data-tab=search]').click();document.querySelector('#q').value='Stream';document.querySelector('#search-form').requestSubmit()`)
 			u.wait(`document.querySelector('#results .trow.result[data-source=yt]')`)
+			if mode == "interrupt" {
+				u.js(recordPCM)
+			}
 			u.js(`window.a=document.querySelector('#audio');window.restarted=false; window.wasWaiting=false;window.events=[];
     for(const ev of ['play','loadedmetadata','playing','pause','error','stalled','waiting','seeked','ended'])a.addEventListener(ev,()=>events.push([ev,Math.round(a.currentTime*1000),a.error?.code,a.src.includes('/api/owned/')?'saved':'partial']));
     a.addEventListener('waiting',()=>{if(a.currentTime>2)wasWaiting=true});
     a.addEventListener('playing',()=>{if(a.src.includes('/api/owned/')&&a.currentTime<0.5)restarted=true});
     document.querySelector('#results .trow.result[data-source=yt] .trow-main').click()`)
 			u.wait(`a.src.includes('/api/partial/') && a.currentTime>0.25 && !a.paused`)
+			u.wait(`updates.some(s=>s.playing&&!s.buffering&&s.position_ms>0&&s.title==='Low Tide')`)
 			defer func() {
 				var events string
 				_ = p.Eval(ctx, `JSON.stringify([events,a.currentTime,a.paused,a.error?.code,a.networkState,a.readyState,wasWaiting])`, &events)
@@ -363,14 +374,30 @@ func TestStagedTransport(t *testing.T) {
 			case "pause-seek":
 				u.js(`aresNativeControl('pause');aresNativeControl('seek:8200');aresNativeControl('seek:9700')`)
 				u.wait(`a.src.includes('/api/owned/') && Math.abs(a.currentTime-9.7)<0.15 && !a.seeking`)
-				u.wait(`a.paused && !restarted`)
+				u.wait(`a.paused && !restarted && !updates.at(-1).playing && Math.abs(updates.at(-1).position_ms-9700)<150`)
 				u.js(`aresNativeControl('play')`)
 				u.wait(`a.currentTime>10.2 && !a.paused`)
 			case "interrupt":
 				u.wait(`a.src.includes('/api/owned/') && a.currentTime>5.7 && !a.paused && !restarted`)
+				u.wait(`a.currentTime>7.4 && !a.paused`)
+				// The host already has the complete song. The interruption
+				// must not cost another fixed buffering delay or replay audio.
+				var samples []int
+				if err := p.Eval(ctx, "pcm()", &samples); err != nil {
+					t.Fatal(err)
+				}
+				before := probeOffset(t, samples, pcm, signalRate*4)
+				after := probeOffset(t, samples, pcm, signalRate*6)
+				later := probeOffset(t, samples, pcm, signalRate*7)
+				gap := after - before
+				silent := longestSilence(samples[signalRate*4+before : signalRate*6+after])
+				t.Logf("forced disconnect: shift %.3f ms, silence %.3f ms, drift after recovery %d samples", float64(gap)/48, float64(silent)/48, later-after)
+				if gap > signalRate/2 || gap < -1024 || silent > signalRate/2 || later != after {
+					t.Fatal("saved audio recovery delayed or out of position")
+				}
 			case "buffering":
-				u.wait(`wasWaiting && document.querySelector('#player').getAttribute('aria-busy')==='true'`)
-				u.wait(`a.currentTime>7.2 && !a.paused && document.querySelector('#player').getAttribute('aria-busy')!=='true'`)
+				u.wait(`wasWaiting && document.querySelector('#player').getAttribute('aria-busy')==='true' && updates.at(-1).buffering`)
+				u.wait(`a.currentTime>7.2 && !a.paused && document.querySelector('#player').getAttribute('aria-busy')!=='true' && !updates.at(-1).buffering`)
 			}
 			if got := n.Locals(); len(got) != 1 {
 				t.Fatalf("got %d saved files", len(got))

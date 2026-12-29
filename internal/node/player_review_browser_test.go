@@ -387,6 +387,16 @@ func TestPlayerNavigation(t *testing.T) {
 	}
 }
 
+func (u *playerPage) meterNodes() {
+	u.js(`window.a=document.querySelector('#audio');window.activeNodes=new Set();window.starts=0;
+	const start=AudioBufferSourceNode.prototype.start, stop=AudioBufferSourceNode.prototype.stop;
+	AudioBufferSourceNode.prototype.start=function(...args){activeNodes.add(this);starts++;this.addEventListener('ended',()=>activeNodes.delete(this));return start.apply(this,args)};
+	AudioBufferSourceNode.prototype.stop=function(...args){activeNodes.delete(this);return stop.apply(this,args)};
+	window.trackName=()=>document.querySelector('#np-title').textContent;
+	window.playing=()=>document.body.classList.contains('is-playing');
+	window.time=()=>document.querySelector('#np-cur').textContent`)
+}
+
 // The next buffer is already scheduled when these actions run. A canceled
 // node must not play through a pause, repeat, queue edit or explicit skip.
 func TestSavedTransport(t *testing.T) {
@@ -399,13 +409,7 @@ func TestSavedTransport(t *testing.T) {
 	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Token: "test"}))
 	t.Cleanup(srv.Close)
 	u := openPlayerPage(t, srv.URL+"/login?token=test", 1280, 840, false)
-	u.js(`window.activeNodes=new Set();window.starts=0;
-	const start=AudioBufferSourceNode.prototype.start, stop=AudioBufferSourceNode.prototype.stop;
-	AudioBufferSourceNode.prototype.start=function(...args){activeNodes.add(this);starts++;this.addEventListener('ended',()=>activeNodes.delete(this));return start.apply(this,args)};
-	AudioBufferSourceNode.prototype.stop=function(...args){activeNodes.delete(this);return stop.apply(this,args)};
-	window.trackName=()=>document.querySelector('#np-title').textContent;
-	window.playing=()=>document.body.classList.contains('is-playing');
-	window.time=()=>document.querySelector('#np-cur').textContent`)
+	u.meterNodes()
 	u.click(`[aria-label="Play playlist Night Waves"]`)
 	u.wait(`starts && playing() && time()==='0:01'`)
 	u.click("#p-expand")
@@ -509,7 +513,8 @@ func TestResponsivePlayer(t *testing.T) {
 					if(!items.length) bad.push('missing');
 					for (const el of items) {
 						const r=el.getBoundingClientRect();
-						if (r.left < -1 || r.right > innerWidth+1 || r.width<2 ||
+						const limit = el.closest('main')?.getBoundingClientRect().right ?? innerWidth;
+						if (r.left < -1 || r.right > limit+1 || r.width<2 ||
 						    (`+fmt.Sprint(hits)+` && (r.top<0 || r.bottom>innerHeight+1 ||
 						    !el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)))))
 							bad.push((el.id||el.className)+' '+[r.x,r.y,r.width,r.height].map(Math.round));
@@ -538,6 +543,15 @@ func TestResponsivePlayer(t *testing.T) {
 			u.click(`[data-lib="playlists"]`)
 			u.wait(`document.querySelector('#library-playlists .playlist-row')`)
 			check("playlists", ".playlist-row, .playlist-row .row-actions button", false)
+			if w == 1024 {
+				if err := u.page.Viewport(u.ctx, 780, h, false); err != nil {
+					t.Fatal(err)
+				}
+				check("narrowed", ".playlist-row, .playlist-row .row-actions button, #pp", false)
+				if err := u.page.Viewport(u.ctx, w, h, false); err != nil {
+					t.Fatal(err)
+				}
+			}
 			u.click("#p-expand")
 			u.wait(`document.querySelector('#now-playing').open`)
 			check("playing", "#np-close, #np-more, #np-artist, #np-seek, #np-pp, #np-prev, #np-next, .np-tool", true)
@@ -547,4 +561,54 @@ func TestResponsivePlayer(t *testing.T) {
 			check("queue-rows", "#np-panel .qrow", false)
 		})
 	}
+}
+
+// An unresponsive initial whole-file fetch must hand over to normal
+// streaming. A later track can still schedule audio. Turning gapless off
+// during that track must keep the current position and remove its successor.
+func TestSavedQueueFallback(t *testing.T) {
+	if browsertest.Executable() == "" || testing.Short() {
+		t.Skip("set ARES_CHROMIUM")
+	}
+	t.Setenv("SOL_FILES", t.TempDir())
+	n := openTestNode(t)
+	reviewLibrary(t, n)
+	real := n.PrivateHandler(PrivateOptions{Token: "test", Listener: true})
+	first := "/api/owned/" + strings.TrimPrefix(n.Locals()[0].Hash, "sha256:")
+	aborted := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == first && r.Header.Get("Sec-Fetch-Dest") == "empty" {
+			select {
+			case <-r.Context().Done():
+				select {
+				case aborted <- struct{}{}:
+				default:
+				}
+			case <-time.After(6 * time.Second):
+				http.Error(w, "slow response", http.StatusGatewayTimeout)
+			}
+			return
+		}
+		real.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	u := openPlayerPage(t, srv.URL+"/login?token=test", 1280, 840, false)
+	u.meterNodes()
+	u.click(`[aria-label="Play playlist Night Waves"]`)
+	u.wait(`trackName()==='After Midnight' && a.currentTime>0.5 && !a.paused && !activeNodes.size`)
+	select {
+	case <-aborted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("whole-file fetch not aborted")
+	}
+	u.click("#p-next")
+	u.wait(`trackName()==='Quiet Hours' && !a.hasAttribute('src') && activeNodes.size===1`)
+	u.js(`aresNativeControl('seek:10000')`)
+	u.wait(`activeNodes.size===2`)
+	u.click("#open-settings")
+	u.wait(`document.querySelector('#settings').open&&document.querySelector('#s-gapless').checked`)
+	u.click("#s-gapless")
+	u.wait(`!activeNodes.size && a.currentTime>=10 && !a.paused && trackName()==='Quiet Hours'`)
+	u.js(`document.querySelector('#settings').close();aresNativeControl('next')`)
+	u.wait(`trackName()==='Skyline - Part Two' && !a.paused && a.currentTime>0.3 && a.currentTime<5 && !activeNodes.size`)
 }

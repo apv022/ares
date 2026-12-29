@@ -8,6 +8,9 @@ Review the [evidence and reproduction steps](player-review.md) first.
 `sequence.js` schedules bounded saved audio. The existing media element
 continues progressive playback, with recovery from the saved copy only when
 needed. Both paths use the same controls, lyrics and private listening state.
+A stalled source can switch immediately once the file is complete.
+The Android notification keeps its wake lock during buffering and
+starts the timeline only when playback actually advances.
 The session fields for radio replacement are optional. Read legacy sessions,
 but do not allow stale autosaves to undo a replacement. Check the Android APK
 checks run for the specific head, then verify hardware output and lock-screen

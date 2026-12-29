@@ -25,8 +25,8 @@ const signalRate = 48000
 
 // A continuous deterministic probe with no deliberate silence. Distinctive
 // sample windows let us detect duplication as well as dropped audio at a join.
-func probePCM() []int16 {
-	out := make([]int16, 4*signalRate)
+func probePCM(seconds int) []int16 {
+	out := make([]int16, seconds*signalRate)
 	var seed uint32 = 42
 	var y float64
 	for i := range out {
@@ -99,7 +99,11 @@ const recordPCM = `(async () => {
  await ctx.audioWorklet.addModule('/meter.js');
  const tap = new AudioWorkletNode(ctx,'meter');
  const blocks = [];
- tap.port.onmessage = e => blocks.push(e.data);
+ // Count only from the first audible block. A slow lookup can
+ // take longer than the offset search window, independently of the join.
+ tap.port.onmessage = e => {
+   if (blocks.length || e.data.some(x=>x!==0)) blocks.push(e.data);
+ };
  tap.connect(ctx.destination);
  // Tee scheduled buffer nodes into the same recorder as native media.
  window.AudioContext = function() {return ctx};
@@ -113,7 +117,8 @@ const recordPCM = `(async () => {
  // HTML player. Keep the test's shared meter alive on that path too.
  const suspend = ctx.suspend.bind(ctx);
  ctx.suspend = () => media.hasAttribute('src') ? Promise.resolve() : suspend();
- window.framesCaptured=()=>blocks.length*128; window.pcm=()=>blocks.flatMap(b=>Array.from(b, x=>Math.round(32768*x)));
+ window.framesCaptured=()=>blocks.length*128;
+ window.pcm=()=>blocks.flatMap(b=>Array.from(b, x=>Math.round(32768*x)));
  return ctx.resume();
 })()`
 
@@ -156,7 +161,7 @@ func TestRenderedContinuity(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 			defer cancel()
 			t.Setenv("SOL_FILES", t.TempDir())
-			pcm := probePCM()
+			pcm := probePCM(4)
 			var n *Node
 			var login string
 			if mode == "staged" {
@@ -267,15 +272,7 @@ func TestRenderedContinuity(t *testing.T) {
 			before := probeOffset(t, data, pcm, signalRate)
 			after := probeOffset(t, data, pcm, signalRate*5/2)
 			gap := after - before
-			longest, zeros := 0, 0
-			for _, v := range data[signalRate+before : signalRate*5/2+after] {
-				if v == 0 {
-					zeros++
-					longest = max(zeros, longest)
-				} else {
-					zeros = 0
-				}
-			}
+			longest := longestSilence(data[signalRate+before : signalRate*5/2+after])
 			t.Logf("48000 Hz, shift %+d samples (%+.3f ms), longest silence %d samples (%.3f ms)", gap, float64(gap)/48, longest, float64(longest)/48)
 			if mode == "desktop" || mode == "paired" {
 				// Include the join itself so a short dropout, fade or
@@ -292,4 +289,17 @@ func TestRenderedContinuity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func longestSilence(samples []int) int {
+	longest, zeros := 0, 0
+	for _, v := range samples {
+		if v == 0 {
+			zeros++
+			longest = max(zeros, longest)
+		} else {
+			zeros = 0
+		}
+	}
+	return longest
 }
