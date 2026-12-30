@@ -175,6 +175,13 @@ the installed Sol and Ares processes and the test app, then checks for
 copies in both the phone library and the phone’s Sol Drive before and
 after playback. Only then does it test confirmation of an offline copy.
 
+On one API 35 restart Sol was already serving the album but the phone
+still marked the peer offline. Ares stayed on the source picker. Android
+now checks the selected Anchor again for up to four seconds only if Sol
+reports it offline at connection time. An online Anchor has no added wait.
+The check stops if the selection changes. A longer outage still offers
+the existing manual retry. The emulator records whether it needed that tap.
+
 ### Cold extractor startup
 
 The second emulator run reached a playing media session 51 seconds

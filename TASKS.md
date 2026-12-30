@@ -17,6 +17,11 @@
   for the seek test, including the native player’s second header probe.
 - Defer outside-touch dismissal until a tap completes. The API 35 emulator
   exposed a single system swipe dismissing both the menu and its queue.
+- API 35 confirmed two durable Anchor files, no phone copies and a
+  successful first play of the unheard second track after restart.
+  A later restart showed a transient offline prompt. Verified the
+  bounded recheck, cancellation and changed selection in Go. See
+  the head APK run for whether native reconnect needed a retry.
 - A fast reopen could leave Now Playing off screen. Reproduced the
   queued close event in Chromium and verified three consecutive runs
   with a rapid reopen and an interrupted dismissal.

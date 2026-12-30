@@ -68,7 +68,7 @@ func aresStart(device, apiURL, appToken *C.char) *C.char {
 		if d.ID == me.Device.ID || !d.Anchor {
 			continue
 		}
-		if !d.Online {
+		if !listener.AnchorOnline(ctx, api, d) {
 			return reply(map[string]any{"state": "anchor_offline", "name": d.Name})
 		}
 		origin, closeHost, err := listener.ConnectAnchor(api, d.ID)

@@ -608,6 +608,21 @@ def album_on_anchor(sol, drive, trace, restart):
     if check_album(sol, drive, trace) != ids:
         raise RuntimeError("Anchor restart changed the track IDs")
     shell("am", "start", "-W", "-n", "io.solarae.ares/.MainActivity")
+
+    # The Anchor daemon can be ready before the phone's Sol session
+    # reconnects. Record whether the user had to follow the offline prompt.
+    def library_or_offline():
+        labels = [text for text, _ in screen_labels()]
+        if "Library" in labels:
+            return "library"
+        if any("is offline. Turn it on, then tap My Anchor again." in text for text in labels):
+            return "offline"
+    if wait("player or offline prompt after restart", library_or_offline) == "offline":
+        capture("anchor-retry")
+        print("NOTE offline prompt after restart, tapping My Anchor once", flush=True)
+        control("My Anchor.*")
+    else:
+        print("PASS automatic Anchor reconnect after restart", flush=True)
     control("Library")
     control("Albums")
     reveal("Play Signal 2 by Test Lab")

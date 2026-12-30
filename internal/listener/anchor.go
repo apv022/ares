@@ -3,11 +3,44 @@ package listener
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/apv022/sol/sdk/go/sol"
 )
+
+// AnchorOnline allows Sol to re-establish a session when Android and
+// the Anchor are both restarting. A ready link never waits. Keep the
+// original selection and stop immediately if Sol changes it.
+func AnchorOnline(ctx context.Context, api sol.API, selected sol.Device) bool {
+	if !selected.Anchor || selected.ID == "" {
+		return false
+	}
+	if selected.Online {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(400 * time.Millisecond):
+		}
+		devices, err := api.Devices(ctx)
+		if err != nil || ctx.Err() != nil {
+			return false
+		}
+		i := slices.IndexFunc(devices, func(d sol.Device) bool { return d.ID == selected.ID && d.Anchor })
+		if i < 0 {
+			return false
+		}
+		if devices[i].Online {
+			return true
+		}
+	}
+}
 
 // ConnectAnchor connects to Ares on the Anchor, giving a slow path (Tor, a phone network)
 // 30 seconds, and a second try when the first timed out or Sol said the link was busy.
