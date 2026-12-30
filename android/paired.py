@@ -97,7 +97,9 @@ def seed(sol):
         with wave.open(str(work / ("signal%d.wav" % i)), "wb") as audio:
             audio.setparams((1, 2, 8000, 0, "NONE", ""))
             data = b"".join(struct.pack("<h", int(2000*math.sin(x*math.tau*hz/8000))) for x in range(8000))
-            audio.writeframes(data * (10+i))
+            # Keep the second signal long enough for the later mid-song
+            # switch between the Anchor and its explicit offline copy.
+            audio.writeframes(data * (10 if i == 1 else 90))
     conn = http.client.HTTPConnection("127.0.0.1", 18952, timeout=30)
     conn.request("POST", "/api/upload?name=Low%20Tide.wav", buf.getvalue(), {
         "Host": "ares.localhost:18952", "Origin": "http://ares.localhost:18952",
@@ -197,11 +199,23 @@ def control(label, tap=True):
             screen_read_lost[0] += time.monotonic() - began
             return None
         tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/window.xml"))
+        # The full Search or Library region shares its accessible name
+        # with its tab. Use the bottom navigation landmark as a boundary.
+        nav_top = None
+        if label in ("Search", "Library"):
+            for node in tree.iter("node"):
+                if "Sections" in (node.get("text"), node.get("content-desc")):
+                    _, top, _, bottom = map(int, re.findall(r"-?\d+", node.get("bounds", "0 0 0 0")))
+                    if bottom > top:
+                        nav_top = top
+                        break
+            if nav_top is None:
+                return None
         for node in tree.iter("node"):
             if node.get("enabled") != "true":
                 continue
             x, y, r, b = map(int, re.findall(r"-?\d+", node.get("bounds", "0 0 0 0")))
-            if r <= x or b <= y:
+            if r <= x or b <= y or (nav_top is not None and y < nav_top):
                 continue  # includes search and seek widgets above the viewport
             if label == "Search music field" and node.get("class") == "android.widget.EditText":
                 return node.get("bounds")

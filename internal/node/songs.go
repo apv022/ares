@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -130,6 +131,12 @@ func (n *Node) songToolTrace(ctx context.Context, dir string, trace *dlTrace, ar
 		errs = trace
 	}
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = dir, n.importEnvironment(dir, proxy), &buf, errs, 2*time.Second
+	// A cancelled lookup for a previous queue can leave a child holding
+	// the log pipe open. Release the preparation slot promptly. WaitDelay
+	// starts on cancellation or process exit, never during the lookup.
+	if trace != nil && slices.Contains(args, "--skip-download") {
+		cmd.WaitDelay = 350 * time.Millisecond
+	}
 	err = cmd.Run()
 	var stderr []byte
 	if trace != nil {

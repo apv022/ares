@@ -186,6 +186,14 @@ and played the partial response at 28.4 seconds while the library was
 still empty. Only one save ran. Each check still returns within the
 paired listener's response-header timeout. Skipping stops the checks.
 
+In the cancellation fixture a helper's child still held a log pipe open
+after cancellation. The background slot stayed occupied for two seconds.
+Preparation now waits at most 350 ms for inherited pipes after process
+exit or cancellation. The download deadline and foreground jobs are
+unchanged. Including the fixture’s 500 ms setup, three cancellation tests
+took 0.93–0.96 s, down from 2.57–2.60 s. Tapping the song being prepared
+still joined its existing lookup in all three runs.
+
 ## Queue and navigation checks
 
 - Start a playlist, enable shuffle, then choose Radio twice on the same
