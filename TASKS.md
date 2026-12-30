@@ -2,6 +2,19 @@
 
 ## This device startup review, Dec 30, 2026
 
+- [Final host and API 35 checks](https://github.com/apv022/ares/actions/runs/52696531175)
+  passed on `e570b515128a0803cb48b1c373e28ea6a892337f`. The phone
+  advanced before the server released the last 35,998 bytes. Restart
+  and saved replay made no new media requests. Verified the test APK
+  digest and the cached modules. [Android timing capture](docs/listening/start-android.png).
+  Android Drive interruption was too fast to inject. The host covered it.
+  Physical Pixel timing, speaker output and real-network costs remain open.
+- Application `e570b51` passed all 21 selected Go and headless Chromium
+  checks with 18 subtests and no skips. The interrupted stream recovered
+  with 75 ms of silence and no further drift. Linux Chromium rendered
+  the held AAC signal at 9.32 s, then replayed the saved file in 246 ms.
+  A separate check compared identical audio with front and end MP4 indexes.
+  See the [report and exact test selection](docs/local-start.md).
 - Reproduced a startup pause during the save transition. The player
   discarded its scheduled retry when the pending row was replaced,
   even with the same audio source. The retry now follows the same tap.
