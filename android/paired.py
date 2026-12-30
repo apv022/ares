@@ -175,11 +175,11 @@ def reveal(label, tries=12):
         tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/window.xml"))
         target = limit = None
         for node in tree.iter("node"):
-            text = (node.get("text") or node.get("content-desc") or "").strip()
+            names = [node.get(k, "").strip() for k in ("text", "content-desc")]
             box = list(map(int, re.findall(r"-?\d+", node.get("bounds", "0 0 0 0"))))
-            if text == "Player" and box[3] > box[1]:
+            if "Player" in names and box[3] > box[1]:
                 limit = box[1]
-            if re.fullmatch(label, text, re.I) and box[2] > box[0] and box[3] > box[1]:
+            if target is None and box[2] > box[0] and box[3] > box[1] and any(re.fullmatch(label, text, re.I) for text in names):
                 target = box
         if target and (limit is None or target[3] <= limit):
             return
@@ -227,6 +227,7 @@ def control(label, tap=True):
     if tap:
         x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
         shell("input", "tap", str((x+r)//2), str((y+b)//2))
+    return bounds
 
 
 def playing_now(minimum=0, title=None):
@@ -442,8 +443,9 @@ def device(sol, drive, restart):
     reveal("Play Harbor by Fixture Singer")
     shell("cmd", "media_session", "dispatch", "pause")
     playback(2, title="Harbor")
-    control("Play Harbor by Fixture Singer", False)
-    bounds = next(b for t, b in screen_labels() if t == "Play Harbor by Fixture Singer")
+    # Use the same accessible node for the timed tap. The WebView can
+    # provide both visible text and a different action description.
+    bounds = control("Play Harbor by Fixture Singer", False)
     x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
     MeteredLink.hold()
     try:
@@ -528,31 +530,15 @@ def device(sol, drive, restart):
     search_music("Harbor")
     # Search lists index songs and the library together; find the saved copy
     # by its artist, independently of the title in the input and mini-player.
-    def first_track():
-        shell("uiautomator", "dump", "/data/local/tmp/first.xml")
-        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/first.xml"))
-        for node in tree.iter("node"):
-            label = (node.get("text", "") + " " + node.get("content-desc", "")).strip()
-            box = list(map(int, re.findall(r"-?\d+", node.get("bounds", "0 0 0 0"))))
-            if re.search("Play Harbor by Fixture Singer", label, re.I) and box[3] > box[1]:
-                return node.get("bounds")
-    time.sleep(1)
-    capture("local-first")
     reveal("Play Harbor by Fixture Singer.*")
-    try:
-        bounds = wait("saved Harbor in mobile search", first_track, 20)
-    except RuntimeError:
-        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/first.xml"))
-        print("On screen:", [((n.get("text") or n.get("content-desc") or "").strip() + " " + n.get("bounds", "")) for n in tree.iter("node") if (n.get("text") or n.get("content-desc") or "").strip()][:80], flush=True)
-        raise
+    capture("local-first")
     rows = json.loads(sol("do", "ares.search", "--args", '{"query":"Harbor"}', "--json"))
     first = rows["library"][0]
     if first["title"] != "Harbor" or not first.get("local_file") or not first["available"]:
         raise RuntimeError("SolDrive result did not rank first")
     shell("cmd", "media_session", "dispatch", "pause")
     playback(2, title="Harbor")
-    x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
-    shell("input", "tap", str((x+r)//2), str((y+b)//2))
+    control("Play Harbor by Fixture Singer.*")
     playback(3, minimum=1, title="Harbor")
     if trace.read_text().splitlines().count("audio") != 1:
         raise RuntimeError("Library replay fetched audio again")
