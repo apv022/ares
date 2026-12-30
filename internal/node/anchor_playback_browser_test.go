@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -47,6 +48,7 @@ type holdAfter struct {
 	sent    *atomic.Int64
 	limit   int
 	release <-chan struct{}
+	profile string
 }
 
 func (w *holdAfter) Write(p []byte) (int, error) {
@@ -67,6 +69,18 @@ func (w *holdAfter) Write(p []byte) (int, error) {
 	case <-w.release:
 	case <-w.ctx.Done():
 		return n, w.ctx.Err()
+	}
+	// Terminate once data really reached the player. For the paced
+	// transport, allow a little more than the encoded bit rate.
+	switch w.profile {
+	case "cut":
+		return n, io.ErrUnexpectedEOF
+	case "paced":
+		select {
+		case <-time.After(650 * time.Millisecond):
+		case <-w.ctx.Done():
+			return n, w.ctx.Err()
+		}
 	}
 	k, err := w.ResponseWriter.Write(p[n:])
 	w.sent.Add(int64(k))
@@ -108,8 +122,12 @@ func TestSavedAnchorStreaming(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg required")
 	}
-	for _, format := range []string{"m4a", "flac"} {
-		t.Run(format, func(t *testing.T) {
+	for _, profile := range []string{"m4a", "flac", "paced", "cut"} {
+		t.Run(profile, func(t *testing.T) {
+			format := "m4a"
+			if profile == "flac" {
+				format = profile
+			}
 			phone, n, person, host := anchorPair(t)
 			no := false
 			if _, err := n.SetSettings(SettingsInput{Autoplay: &no}); err != nil {
@@ -125,7 +143,9 @@ func TestSavedAnchorStreaming(t *testing.T) {
 			var refs []PlaylistTrack
 			for i := 0; i < 2; i++ {
 				seconds := 60 + i
-				if format == "flac" {
+				if profile == "paced" && i == 0 {
+					seconds = 180
+				} else if format == "flac" {
 					seconds = 8 + i
 				}
 				encodeProbe(t, probePCM(seconds), filepath.Join(dir, fmt.Sprintf("Side %d.%s", i+1, format)))
@@ -133,6 +153,9 @@ func TestSavedAnchorStreaming(t *testing.T) {
 					t.Fatal(got, err)
 				}
 				refs = append(refs, PlaylistTrack{n.ArtistID(), n.Locals()[i].ID})
+			}
+			if profile == "cut" {
+				refs = refs[:1] // single track uses native media and byte ranges
 			}
 			if _, err := n.SavePlaylist("Night Waves", refs, false); err != nil {
 				t.Fatal(err)
@@ -155,8 +178,12 @@ func TestSavedAnchorStreaming(t *testing.T) {
 					if rg != "" && !strings.HasPrefix(rg, "bytes=0-") {
 						ranged.Store(true)
 					} else {
-						calls.Add(1)
-						w = &holdAfter{w, r.Context(), &sent, 96 * 1024, free}
+						if calls.Add(1) == 1 {
+							if profile == "paced" {
+								time.Sleep(725 * time.Millisecond)
+							}
+							w = &holdAfter{w, r.Context(), &sent, 96 * 1024, free, profile}
+						}
 					}
 				}
 				h.ServeHTTP(w, r)
@@ -168,6 +195,24 @@ func TestSavedAnchorStreaming(t *testing.T) {
 			t.Logf("first rendered audio with %d/%d bytes sent via %d initial requests", sent.Load(), first.Size, calls.Load())
 			if sent.Load() >= first.Size || calls.Load() != 1 || acquire.Load() != 0 {
 				t.Error("saved tap fetched file twice, waited for transfer, or initiated acquisition")
+			}
+			if profile == "cut" || profile == "paced" {
+				u.wait("framesCaptured()>48000")
+				resume()
+				u.wait("framesCaptured()>258000")
+				var samples []int
+				if err := u.page.Eval(u.ctx, "pcm().slice(0,258000)", &samples); err != nil {
+					t.Fatal(err)
+				}
+				ref := probePCM(6)
+				shift := probeOffset(t, samples, ref, 5*signalRate) - probeOffset(t, samples, ref, signalRate/2)
+				silence := longestSilence(samples[signalRate/2 : 5*signalRate])
+				t.Logf("%s: shift %d samples, longest silence %d samples, %d of %d bytes on first request, range=%t", profile, shift, silence, sent.Load(), first.Size, ranged.Load())
+				if shift != 0 || silence > 3 || sent.Load() >= first.Size || calls.Load() != 1 || ranged.Load() != (profile == "cut") ||
+					len(phone.Locals()) != 0 || acquire.Load() != 0 {
+					t.Fatal("saved stream discontinuity, duplicate or wrong request")
+				}
+				return
 			}
 			if format == "m4a" {
 				u.js("aresNativeControl('seek:47000')")

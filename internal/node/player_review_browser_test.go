@@ -662,6 +662,11 @@ func TestBackStackInBrowser(t *testing.T) {
 	u.wait(`!el("quality-dialog").open && player() && el("np-queue").getAttribute("aria-pressed")==="true"`)
 	u.click("#np-more")
 	u.wait(`!el("menu").hidden`)
+	// Gesture starts in WebView before Android sends its Back callback.
+	if err := u.page.Touch(u.ctx, 410, 170, 120, 170); err != nil {
+		t.Fatal(err)
+	}
+	u.wait(`!el("menu").hidden && el("np-queue").getAttribute("aria-pressed")==="true"`)
 	u.js("back()")
 	u.wait(`el("menu").hidden && player() && el("np-queue").getAttribute("aria-pressed")==="true"`)
 	u.js("back()")

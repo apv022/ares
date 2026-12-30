@@ -8,6 +8,11 @@
   rest of the file held back. Checked range seek, one acquisition,
   three replays, saved timing labels and both Save album destinations.
   Checked offline-copy verification, cancellation, collision and retry.
+- Measured paired ordinary and fragmented AAC joins on the audio thread.
+  Checked a delayed three-minute signal, bounded playback during delivery
+  and range recovery from a truncated saved response.
+- Defer outside-touch dismissal until a tap completes. The API 35 emulator
+  exposed a single system swipe dismissing both the menu and its queue.
 - Verified nested Back, saved album and artist drill-down, Search filters,
   Library scroll restoration and the untouched queue in phone-size
   Chromium. See APK checks for the native API 35 gestures and storage test.

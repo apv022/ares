@@ -282,8 +282,10 @@ def radio_check(log):
     shell("cmd", "media_session", "dispatch", "pause")
     tap("More for this track")
     wait("radio track menu", find_label("Start radio"), 20)
+    (out / "phone-menu.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     edge_back(right=True)
     wait("Back dismissed the menu only", lambda: not find_label("Start radio")() and find_label("Back to player.*")(), 20)
+    (out / "phone-back-queue.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     edge_back()
     wait("Back returned from queue to cover", find_label("Shuffle"), 20)
     edge_back(right=True)
@@ -329,6 +331,7 @@ def crossfade_check():
         raise RuntimeError("Crossfade slider not found " + repr(on_screen()))
     shell("input", "tap", str(x + (r-x)//3), str((y+bottom)//2))
     wait("set crossfade in Settings", find_label(".*[345] s.*"), 20)
+    (out / "phone-crossfade.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     tap("Done")
     tap("Library")
     tap("Albums")
@@ -336,8 +339,11 @@ def crossfade_check():
     adb("logcat", "-c")
     tap("Play album Calibration")
     playing("Signal 1", 12)
-    wait("both WebView decoders advanced with nonzero gain",
-         lambda: "Ares: crossfade active" in adb("logcat", "-d", "-s", "chromium:I"), 24)
+    def fading():
+        return re.search(r"Ares: crossfade active ([0-9.]+) ([0-9.]+) ([0-9.]+)",
+                         adb("logcat", "-d", "-s", "chromium:I"))
+    ramp = wait("both WebView decoders advanced with nonzero gain", fading, 24)
+    print("WebView overlap window %s s, incoming at %s s, gain fraction %s" % ramp.groups(), flush=True)
     playing("Signal 2", 12)
     shell("cmd", "media_session", "dispatch", "pause")
     tap("Open player")

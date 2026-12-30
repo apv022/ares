@@ -11,6 +11,8 @@ class AresSequence extends EventTarget {
     this.playbackRate = 1;
     this.looping = false;
     this.maxLength = navigator.deviceMemory <= 2 ? 120 : 330;
+    this.remoteSeconds = Math.min(this.maxLength, 240);
+    this.remoteBytes = 6 * 1024 * 1024;
   }
 
   // Only decode bounded local files with a known length. Avoid allocating
@@ -19,11 +21,15 @@ class AresSequence extends EventTarget {
     if (!window.AudioContext || !entry?.draftHash || entry.pending || !item?.local_file || item.elsewhere) return false;
     const seconds = (entry.durationMs || item.quality?.duration_ms || 0) / 1000;
     const size = item.track_record?.media?.size;
-    // Never fetch a whole remote album track just to start a tap. Only
-    // short lossless clips with a streamable first block use this clock.
-    // Music-length media and MP4 go straight to the browser's range reader.
-    if (remote && (!(seconds > 0 && seconds <= 30) || size > 2 * 1024 * 1024 ||
-        !['flac', 'wav'].includes(item.quality?.container))) return false;
+    // On the listener, use the scheduled clock only for bounded clips
+    // with a decodable opening block. Other sources use the range player.
+    const kind = item.quality?.container;
+    if (remote) {
+      const aac = kind === 'mp4' && item.quality.codec === 'AAC LC';
+      if (!aac && !['flac', 'wav'].includes(kind)) return false;
+      if (seconds > (aac ? this.remoteSeconds : 30) ||
+          size > (aac ? this.remoteBytes : 2 * 1024 * 1024)) return false;
+    }
     return (seconds > 0 || item.quality?.container === 'mp4') && seconds <= this.maxLength &&
       size > 0 && size <= 32 * 1024 * 1024 && !(item.quality?.channels > 2);
   }
@@ -64,32 +70,75 @@ class AresSequence extends EventTarget {
     }
   }
 
-  // A short remote clip can start on the first complete frames while the
-  // same, bounded request continues. Never schedule the next track against
-  // a prefix, or treat a stalled prefix as the natural end of the song.
+  // Only a complete download gives a reliable end time. Until then play
+  // complete opening frames on the same clock, extending them only if the
+  // previous prefix is running low. No second request or on-disk copy.
   async readClip(slot, response, size) {
     const bytes = new Uint8Array(size);
     const reader = response.body.getReader();
-    let used = 0, started = false;
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      bytes.set(value, used);
-      used += value.byteLength;
-      if (!started && slot === this.track && used < size && used >= Math.min(48 * 1024, size / 2)) {
-        started = true;
-        this.ctx.decodeAudioData(bytes.slice(0, used).buffer).then(head => {
-          if (slot !== this.track || slot.buffer || head.duration < .15 || head.numberOfChannels > 2) return;
-          slot.partial = true;
-          slot.buffer = head;
-          clearTimeout(this.timeout);
-          this.emit('loadedmetadata');
-          this.start();
-        }).catch(() => { /* only some browser decoders can open a prefix */ });
+    let used = 0, decoding = false, tryAt = Math.min(32 * 1024, Math.ceil(size / 2));
+    const extend = async end => {
+      decoding = true;
+      tryAt = end + Math.min(16 * 1024, Math.ceil(end * .5));
+      try {
+        const head = await this.ctx.decodeAudioData(bytes.slice(0, end).buffer);
+        if (slot !== this.track || slot.received) return;
+        if (head.numberOfChannels > 2 || head.duration > this.maxLength) return this.fallback();
+        if (head.duration < .15 || head.duration <= (slot.buffer?.duration || 0)) return;
+        this.installBuffer(slot, head, true);
+      } catch (_) {
+        // Initialization metadata can exceed one network chunk. A
+        // tail-indexed MP4 needs the browser's range player.
+        if (slot === this.track && !slot.received && end >= 128 * 1024) this.fallback();
+      } finally { decoding = false; }
+    };
+    // Bytes can arrive in a burst while the previous block is decoding,
+    // then stop. Check on the playback clock as well as on new data.
+    slot.refill = () => {
+      if (slot !== this.track || slot.received || decoding || used < tryAt) return;
+      if (slot.partial && (this.paused || this.currentTime < slot.buffer.duration * .5)) return;
+      extend(used);
+    };
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        bytes.set(value, used);
+        used += value.byteLength;
+        slot.received = used === size;
+        slot.refill();
       }
+    } finally {
+      slot.refill = null;
     }
     if (used !== size) throw new Error('Incomplete clip');
     return bytes.buffer;
+  }
+
+  installBuffer(slot, buffer, partial) {
+    if (slot.partial && slot.node) {
+      // Stop and start at the identical sample, leaving decoder/resampler
+      // padding at the truncated end out of the signal.
+      const offset = (slot.buffer.length - Math.min(1024, Math.floor(slot.buffer.length / 4))) / slot.buffer.sampleRate;
+      const at = slot.start + offset;
+      if (offset >= buffer.duration || at <= this.ctx.currentTime) throw new Error('Clip ran out');
+      const head = slot.node;
+      (slot.heads ||= new Set()).add(head);
+      head.onended = () => { head.disconnect(); slot.heads.delete(head); };
+      head.stop(at);
+      slot.buffer = buffer;
+      slot.partial = partial;
+      this.run(slot, at, offset);
+      this.schedule();
+      return;
+    }
+    slot.partial = partial;
+    slot.buffer = buffer;
+    if (slot === this.track) {
+      clearTimeout(this.timeout);
+      this.emit('loadedmetadata');
+      this.start();
+    } else if (slot === this.ahead) this.schedule();
   }
 
   async decode(slot) {
@@ -97,7 +146,7 @@ class AresSequence extends EventTarget {
     const response = await fetch(slot.url, { signal, credentials: 'same-origin' });
     const size = Number(response.headers.get('Content-Length'));
     const remote = slot.url.startsWith('/api/owned/');
-    if (!response.ok || !(size > 0 && size <= (remote ? 2 : 32) * 1024 * 1024)) {
+    if (!response.ok || !(size > 0 && size <= (remote ? this.remoteBytes : 32 * 1024 * 1024))) {
       slot.controller.abort();
       throw new Error('Use streaming playback');
     }
@@ -106,28 +155,12 @@ class AresSequence extends EventTarget {
     if (!slot.entry.durationMs) {
       const length = await this.measure(data, signal);
       if (signal.aborted) return;
-      if (!(length > 0 && length <= this.maxLength)) throw new Error('Unknown length');
+      if (!(length > 0 && length <= (remote ? this.remoteSeconds : this.maxLength))) throw new Error('Unknown length');
     }
     const buffer = await this.ctx.decodeAudioData(data);
     if (signal.aborted) return;
     if (buffer.numberOfChannels > 2 || buffer.length * buffer.numberOfChannels > 32 * 1024 * 1024) throw new Error('Use streaming playback');
-    if (slot.partial && slot.node) {
-      const offset = slot.buffer.duration;
-      if (offset >= buffer.duration || slot.start + offset <= this.ctx.currentTime) throw new Error('Clip ran out');
-      slot.head = slot.node;
-      slot.buffer = buffer;
-      slot.partial = false;
-      this.run(slot, slot.start + offset, offset);
-      this.schedule();
-      return;
-    }
-    slot.partial = false;
-    slot.buffer = buffer;
-    if (slot === this.track) {
-      clearTimeout(this.timeout);
-      this.emit('loadedmetadata');
-      this.start();
-    } else if (slot === this.ahead) this.schedule();
+    this.installBuffer(slot, buffer, false);
   }
 
   // Only promote a scheduled node during the natural end of its predecessor.
@@ -145,8 +178,9 @@ class AresSequence extends EventTarget {
     this.src = url;
     this.track.level = this.level;
     if (!this.track.buffer) {
-      // Never hold a tap behind a full transfer over a slow connection.
-      this.timeout = setTimeout(fallback, 550);
+      // Local decoding has a short deadline. Don't cancel a slow Anchor
+      // round trip before it has a chance to deliver the opening frames.
+      this.timeout = setTimeout(fallback, url.startsWith('/api/owned/') ? 1600 : 550);
     }
   }
 
@@ -157,10 +191,11 @@ class AresSequence extends EventTarget {
   }
 
   emit(name) { this.dispatchEvent(new Event(name)); }
-  get duration() { return this.track?.partial ? this.track.entry.durationMs / 1000 : this.track?.buffer?.duration || NaN; }
+  get duration() { return this.track?.partial ? this.track.entry.durationMs / 1000 || NaN : this.track?.buffer?.duration || NaN; }
   get currentTime() {
     if (!this.track?.node) return this.offset || 0;
     const elapsed = Math.max(0, this.ctx.currentTime - this.track.start);
+    if (this.track.partial) return Math.min(elapsed, this.track.buffer.duration);
     return this.looping ? elapsed % this.duration : Math.min(elapsed, this.duration);
   }
   set currentTime(value) {
@@ -197,7 +232,10 @@ class AresSequence extends EventTarget {
     if (!slot || !this.paused) return Promise.resolve();
     this.paused = false;
     this.emit('play');
-    this.timer = setInterval(() => this.emit('timeupdate'), 150);
+    this.timer = setInterval(() => {
+      slot.refill?.();
+      this.emit('timeupdate');
+    }, 150);
     if (this.ctx.state === 'running') {
       this.start();
       return Promise.resolve();
@@ -233,7 +271,11 @@ class AresSequence extends EventTarget {
     const track = this.track;
     if (this.paused || !track?.buffer || this.ctx.state !== 'running') return;
     if (!track.node) {
-      if (this.offset >= track.buffer.duration && track.partial) return this.fallback();
+      if (this.offset >= track.buffer.duration && track.partial) {
+        // A seek during the final decode can use the in-flight data.
+        if (!track.received) this.fallback();
+        return;
+      }
       if (this.offset >= track.buffer.duration) this.offset = 0;
       this.run(track, this.ctx.currentTime + 0.025, this.offset);
     }
@@ -277,12 +319,12 @@ class AresSequence extends EventTarget {
   }
   stop(slot) {
     if (!slot?.node) return;
-    if (slot.head) {
-      slot.head.onended = null;
-      slot.head.stop();
-      slot.head.disconnect();
-      slot.head = null;
+    for (const head of slot.heads || []) {
+      head.onended = null;
+      head.stop();
+      head.disconnect();
     }
+    slot.heads?.clear();
     slot.node.onended = null;
     slot.node.stop();
     slot.node.disconnect();

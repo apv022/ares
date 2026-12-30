@@ -107,13 +107,8 @@ func TestRenderedCrossfade(t *testing.T) {
 			}
 			u := &playerPage{t, ctx, p, mode}
 			u.wait(`document.querySelector('[aria-label="Play playlist Overlap"]')`)
-			// Include the second element, even if it is outside the DOM.
-			u.js(strings.Replace(recordPCM, "ctx.createMediaElementSource(media).connect(tap);", `
-   const attached=new WeakSet(), play=HTMLMediaElement.prototype.play;
-   HTMLMediaElement.prototype.play=function(){
-    if(!attached.has(this)){ctx.createMediaElementSource(this).connect(tap);attached.add(this)}
-    return play.call(this);
-   };`, 1))
+			// Both media elements feed the same meter.
+			u.js(recordPCM)
 			u.js(`window.promoted=-1; window.headAt=-1; const title=document.querySelector('#np-title');
      new MutationObserver(()=>{if(promoted<0&&title.textContent==='Tone 2'){
       promoted=framesCaptured()/48000; headAt=document.querySelector('#audio').currentTime;

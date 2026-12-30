@@ -283,7 +283,18 @@
     } else { menu.style.left = ''; menu.style.top = ''; }
     const first = menu.querySelector('.menu-item:not(:disabled)'); if (first) first.focus();
   }
-  document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && !(menuFrom && menuFrom.contains(e.target))) closeMenu(); }, true);
+  // Android delivers touch-down before it claims an edge swipe. Dismissing
+  // here would let the same Back also close the queue underneath the menu.
+  const outsideMenu = e => !menu.hidden && !menu.contains(e.target) && !menuFrom?.contains(e.target);
+  document.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch' && outsideMenu(e)) closeMenu();
+  }, true);
+  document.addEventListener('click', e => {
+    if (outsideMenu(e)) {
+      closeMenu();
+      if (e.pointerType === 'touch') { e.preventDefault(); e.stopPropagation(); }
+    }
+  }, true);
   menu.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(); return; }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -320,7 +331,7 @@
       }});
       items.push({ label: 'Add to playlist', icon: 'i-library', fn: () => openPlaylistPicker(it) });
       if (it.available && !it.verified_on_host && !it.own_source && !it.local_import)
-        items.push({ label: 'Download on host', icon: 'i-download', hint: 'Verified copy on the host, not this phone', fn: () => downloadOnHost(it) });
+        items.push({ label: 'Download on host', icon: 'i-download', hint: 'Verified copy on ' + savedOn(), fn: () => downloadOnHost(it) });
       // Offload and Download: songs saved in Sol Drive on a computer in a Sol.
       if (it.local_file && state && state.in_sol && !state.listener) {
         if (it.elsewhere) items.push({ label: 'Download to this device', icon: 'i-download', fn: () => bringBack([it.track], it.title) });
@@ -409,14 +420,14 @@
     if (job.finished) { await loadLibraryData(); rerenderLibraryIfOpen(); }
   }
   async function downloadOnHost(it) {
-    toast('Downloading a verified copy on this host…');
+    toast('Downloading a verified copy on ' + savedOn() + '…');
     const result = await act('ares.save', { artist: it.artist, track: it.track, offline: true });
     await loadLibraryData();
     const outcome = result.offline && result.offline[it.track];
     if (outcome !== 'ok') throw new Error(outcome || 'No verified copy was reported.');
     if (!savedTracks.some(t => t.artist === it.artist && t.track === it.track && t.verified_on_host))
       throw new Error('No verified copy remains in this host’s cache.');
-    toast('Verified on this host');
+    toast('Verified on ' + savedOn());
     rerenderLibraryIfOpen();
   }
 
@@ -592,7 +603,7 @@
       useMedia(url, sequence.currentTime);
       if (resume) media.play().catch(playError);
     };
-    if (autoplay && canJoin() && (P.queue.length || sequence.ahead?.entry === e) &&
+    if (autoplay && canJoin() && !(position && state?.listener) && (P.queue.length || sequence.ahead?.entry === e) &&
         sequence.accepts(e, lib.get(tkey(e.artist, e.track)), state?.listener)) {
       try {
         sequence.select(e, url, fallback);
@@ -3981,14 +3992,16 @@
     if (!$('library').hidden && libTab === 'playlists') renderLibrary();
   }
   function rerenderLibraryIfOpen() { if (!$('library').hidden) renderLibrary(); }
+  const heldHere = t => t.available && !t.elsewhere &&
+    (t.own_source || t.verified_on_host || t.kept_path || t.local_file || t.local_import);
   function includedOnHost(t) {
-    return !$('host-only').checked || (t.available && (t.own_source || t.verified_on_host || t.kept_path || t.local_file));
+    return !$('host-only').checked || heldHere(t);
   }
   const playableEntry = (it) => it.available && it.track_record ? entryFromLib(it) : null;
   function statusOf(it) {
     if (it.elsewhere) return 'Online only';
     if (!it.available) return it.local_import ? 'Private import removed' : 'No longer published';
-    return it.local_import ? 'Private import on this host' : it.own_source ? 'Your source track' : it.verified_on_host ? 'On this host' : 'Bookmark';
+    return it.local_import ? 'Private import on ' + savedOn() : it.own_source ? 'Your source track' : it.verified_on_host ? 'On ' + savedOn() : 'Bookmark';
   }
   function libRow(it, extraMenu) {
     const e = it.track_record ? entryFromLib(it) : { artist: it.artist, track: it.track, title: it.title, name: it.name, available: false };
@@ -4026,6 +4039,7 @@
   function albumKey(it) { return JSON.stringify([it.local_file ? '' : it.artist, albumBy(it).toLowerCase(), (it.album || '').toLowerCase()]); }
 
   function renderLibrary() {
+    $('host-label').textContent = 'On ' + savedOn() + ' only';
     const box = $('library-list'), pl = $('library-playlists'), note = $('library-note');
     box.replaceChildren(); pl.replaceChildren(); note.textContent = '';
     const collections = $('collections'); collections.replaceChildren();
@@ -4033,7 +4047,7 @@
       for (const [id, label, items] of [
         ['liked','Liked tracks', savedTracks.filter(it => it.liked)],
         ['artists','Artists',[...(ytFollowCache.artists || []), ...followCache]],
-        ['playlists','Playlists',savedPlaylists],['uploads','From YouTube',savedTracks.filter(it => it.upload)],['albums','Albums',Array.from(new Map(savedTracks.filter(it => it.album).map(it => [albumKey(it),it])).values())],['downloads',state.listener ? 'On My Anchor' : 'On this device',savedTracks.filter(it => it.local_file || it.verified_on_host || it.own_source)]].filter(([id, , items]) => id !== 'uploads' || items.length)) {
+        ['playlists','Playlists',savedPlaylists],['uploads','From YouTube',savedTracks.filter(it => it.upload)],['albums','Albums',Array.from(new Map(savedTracks.filter(it => it.album).map(it => [albumKey(it),it])).values())],['downloads',state.listener ? 'On My Anchor' : 'On this device',savedTracks.filter(heldHere)]].filter(([id, , items]) => id !== 'uploads' || items.length)) {
         const b = el('button','collection'); b.dataset.shortcut = id;
         const text = el('span','txt'); text.append(el('strong',null,label),el('small',null,items.length + ' ' + (['artists','albums','playlists'].includes(id) ? id : 'tracks').replace(/s$/,items.length===1?'':'s')));
         b.append(text);
@@ -4066,11 +4080,15 @@
       }
       if (libTab === 'liked') {
         list = list.filter(it => it.liked).sort((a, b) => (b.liked_at || '').localeCompare(a.liked_at || ''));
-        note.textContent = 'Likes are private to this host. Liking a track saves it.';
+        note.textContent = 'Liking a track saves it privately on ' + savedOn() + '.';
       }
       if (libTab === 'downloads') {
-        list = list.filter(it => it.available && (it.kept_path || it.local_file || it.verified_on_host || it.own_source || it.local_import));
-        note.textContent = 'Music kept in your library folder on the host running Ares, plus verified copies in its cache. Kept and imported tracks play while the artist is offline. A copy on the host is not a copy on this phone: downloading to the device itself isn’t available yet.';
+        list = list.filter(heldHere);
+        note.textContent = state.listener
+          ? 'Streaming from My Anchor.' + (window.AresNative?.downloadAlbum
+            ? ' For offline listening, open a saved album and choose Download to this phone.'
+            : ' Keep My Anchor connected to play these tracks.')
+          : 'Files and verified copies on this device. Cached copies can expire.';
       }
       const order = $('library-sort').value;
       if (libTab === 'saved' && order !== 'recent') list.sort((a, b) => {

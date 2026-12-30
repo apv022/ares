@@ -10,7 +10,10 @@ library copy from that view is the separate, confirmed offline action.
 The phone always retains its own This device path. Check saved starts
 and crossfade with a held response and actual rendered audio. The native
 test image has no audio sink. Android 13+ handles internal Back only
-while there is an overlay or a previous route.
+while there is an overlay or a previous route. Leave an outside touch
+pending until the tap completes. Android can claim it as a Back gesture.
+When checking a paired AAC join, include a delayed response and verify
+the opening bytes reach the audio thread before releasing the file.
 `sequence.js` schedules bounded saved audio. The existing media element
 continues progressive playback, with recovery from the saved copy only when
 needed. Both paths use the same controls, lyrics and private listening state.

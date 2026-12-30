@@ -158,6 +158,12 @@ func TestSaveAlbumDestinationInBrowser(t *testing.T) {
 		u.wait(`!document.querySelector('#home').hidden`)
 		u.js("location.hash='#yt-album/MPREsignals'")
 		u.wait(`document.querySelector('#artist [data-save-title]')?.disabled && document.querySelector('#artist [data-save-title]').textContent==='Saved on ` + where + `'`)
+		u.click("#bottom-nav [data-tab=library]")
+		u.click("#library-tabs [data-lib=downloads]")
+		u.wait(`document.querySelector('#host-label').textContent==='On ` + where + ` only' &&
+				document.querySelector('#library-note').textContent.includes('` + where + `') &&
+				document.querySelector('#library-list').textContent.includes('Signal 2')`)
+		u.shot("downloads-" + tag)
 	}
 	check(anchor, "My Anchor", "anchor")
 	if len(dev.Locals()) != 1 || len(anchor.Locals()) != 2 || len(dev.SaveAllJobs()) != 0 {

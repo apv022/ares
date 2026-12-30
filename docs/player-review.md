@@ -32,15 +32,28 @@ separate experiment. That source delay remains.
 
 The scheduled path requires a saved local file available on the serving
 host, a queue at selection, normal speed, gapless on and crossfade off.
-It is bounded to two mono/stereo buffers, files up to 32 MiB and durations
-up to 330 seconds (120 on browsers reporting 2 GiB of memory or less).
-For My Anchor only short FLAC/WAV clips of at most 30 seconds and
-2 MiB use this clock. They can start on the first decodable frames
-while the rest of that request arrives. Remote M4A and long tracks
-immediately use the native range player. A slow initial fetch or
-decode on the scheduled path gets a 550 ms budget. Longer, unsupported
-or late sources, downloads in progress, and queues first added to an
-already playing single use ordinary media playback. Those joins can gap.
+The clock covers the current track and one queued track. Local files
+are limited to mono or stereo, 32 MiB and 330 seconds (120 seconds on
+browsers reporting 2 GiB of memory or less). My Anchor uses tighter
+limits of 6 MiB and 240 seconds for AAC LC in MP4, or 2 MiB and
+30 seconds for FLAC and WAV. The low-memory limit still applies.
+
+I also measured the same AAC joins through My Anchor. On `c4c9a57` the
+range player started promptly but added 24 ms for the ordinary M4A
+and 120 ms for the fragmented file. Both paired joins now measured
+zero extra samples. The player decodes opening frames as they arrive
+and schedules additional audio at the same sample on the same clock,
+excluding the truncated decoder tail. An early version waited for the
+next network read to check for more frames. A paced test exposed a
+68 ms dropout when the additional bytes had already arrived. The
+playback timer now checks those bytes too.
+
+A 550 ms local or 1.6 s remote initial decode timeout switches to the
+ordinary media player. Large or unsupported files, downloads in
+progress, resumed remote positions and queues added after a single
+track starts also use that player. A seek outside the current buffer
+can reopen the source by range. These fallback joins can gap. The
+tests do not establish gapless output for every codec or network.
 
 A healthy progressive response already played through the save on 0.1.60.
 Separate pause and seek, interrupted-response and slow-response cases
@@ -108,6 +121,13 @@ comes from the worklet. Event delivery can reorder adjacent marks.
 
 Seeking to second 47 while the M4A was held required a range request.
 The FLAC test compares decoded samples across the prefix boundary.
+A separate 180-second AAC test delays the first response by 725 ms,
+holds it at 96 KiB, then paces delivery. The player started with 98,304
+of 4,363,233 bytes. The markers at 0.5 and 5 seconds showed zero shift
+as the buffer grew, without reopening the request. For a single track,
+cutting the response at 96 KiB after sound started triggered byte-range
+recovery with zero measured shift in the same window. Longer outages
+can exhaust the buffer.
 The Search row previously repeated readiness calls on all three replays.
 The same test now observes one acquisition, one readiness call, one
 progressive response, no replay preparation or library wait, one file
@@ -177,6 +197,9 @@ and [predictive Back](https://developer.android.com/guide/navigation/custom-back
 inform the edge insets and conditional API 33+ callback. A committed
 gesture closes the most recent menu or dialog, leaves the queue or
 lyrics panel, minimizes the player, then retraces page history.
+On API 35, an outside touch-down closed the menu before Android claimed
+the swipe. The Back callback then left the queue too. Touch dismissal
+now waits for a completed tap. Desktop pointer dismissal is unchanged.
 The system owns root Back. In-page WebView transitions have no
 interactive predictive preview. Earlier Android versions use the
 activity callback. Page, filter and scroll state stay in memory.

@@ -112,7 +112,7 @@ const recordPCM = `(async () => {
    return connect.call(this,dest===ctx.destination ? tap : dest,...args);
  };
  const media = document.querySelector('#audio');
- ctx.createMediaElementSource(media).connect(tap);
+ for (const deck of document.querySelectorAll('audio')) ctx.createMediaElementSource(deck).connect(tap);
  // In the app, suspending an idle buffer context does not stop the
  // HTML player. Keep the test's shared meter alive on that path too.
  const suspend = ctx.suspend.bind(ctx);
@@ -156,7 +156,7 @@ func TestRenderedContinuity(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg required")
 	}
-	for _, mode := range []string{"desktop", "paired", "m4a", "fragmented", "staged"} {
+	for _, mode := range []string{"desktop", "paired", "m4a", "fragmented", "paired-m4a", "paired-fragmented", "staged"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 			defer cancel()
@@ -169,7 +169,8 @@ func TestRenderedContinuity(t *testing.T) {
 				encodeProbe(t, pcm, src)
 				n, _ = streamFixtureFile(t, false, "1.2", src)
 			} else {
-				if mode == "paired" {
+				format := strings.TrimPrefix(mode, "paired-")
+				if strings.HasPrefix(mode, "paired") {
 					_, anchor, person, host := anchorPair(t)
 					n = anchor
 					n.lrclibURL = "http://127.0.0.1:9/"
@@ -187,12 +188,12 @@ func TestRenderedContinuity(t *testing.T) {
 					t.Fatal(err)
 				}
 				parts := t.TempDir()
-				if mode == "fragmented" {
+				if format == "fragmented" {
 					encodeProbe(t, pcm, filepath.Join(parts, "Side %d.m4a"))
 				}
 				var refs []PlaylistTrack
 				for i, part := range [][]int16{pcm[:len(pcm)/2], pcm[len(pcm)/2:]} {
-					switch mode {
+					switch format {
 					case "fragmented":
 						name := fmt.Sprintf("Side %d.m4a", i+1)
 						if err := os.WriteFile(filepath.Join(root, name), mustRead(t, filepath.Join(parts, name)), 0600); err != nil {
