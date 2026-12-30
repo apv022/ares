@@ -200,15 +200,16 @@ def control(label, tap=True):
         for node in tree.iter("node"):
             if node.get("enabled") != "true":
                 continue
+            x, y, r, b = map(int, re.findall(r"-?\d+", node.get("bounds", "0 0 0 0")))
+            if r <= x or b <= y:
+                continue  # includes search and seek widgets above the viewport
             if label == "Search music field" and node.get("class") == "android.widget.EditText":
                 return node.get("bounds")
             if label == "Seek.*" and node.get("class") == "android.widget.SeekBar":
                 print("SeekBar", node.get("text", "")[:40], node.get("content-desc", "")[:40])
                 return node.get("bounds")
             if any(re.fullmatch(label, node.get(k, "").strip(), re.I) for k in ("text", "content-desc")):
-                x, y, r, b = map(int, re.findall(r"-?\d+", node.get("bounds", "0 0 0 0")))
-                if r > x and b > y:  # off-screen WebView nodes report an empty box
-                    return node.get("bounds")
+                return node.get("bounds")
     try:
         bounds = wait("accessible " + label, find, 12 if label == "Seek.*" else 60)
     except RuntimeError:
@@ -301,11 +302,26 @@ class MeteredLink(socketserver.BaseRequestHandler):
                 pass
 
     def handle(self):
-        with socket.create_connection(("127.0.0.1", 18951), timeout=15) as anchor:
+        try:
+            anchor = socket.create_connection(("127.0.0.1", 18951), timeout=15)
+        except ConnectionRefusedError:
+            return  # The Sol process is deliberately restarted mid-test.
+        with anchor:
             anchor.settimeout(None)
             write = threading.Thread(target=self.copy, args=(self.request, anchor, False), daemon=True)
             write.start()
             self.copy(anchor, self.request, True)
+
+
+def search_music(query):
+    # Selecting Search again returns to the top of the results. After
+    # external handoff the page can still be scrolled to the song menu.
+    control("Search")
+    control("Search music field")
+    shell("input", "keyevent", "KEYCODE_MOVE_END")
+    shell("input", "keyevent", *(["KEYCODE_DEL"] * 12))
+    shell("input", "text", query)
+    shell("input", "keyevent", "KEYCODE_ENTER")
 
 
 def phone_files():
@@ -395,10 +411,7 @@ def device(sol, drive, restart):
     # Low Tide keeps playing, well past a minute in, while a never-played song is picked.
     playing_at = playback(3, 60000)
     control("Close player")
-    control("Search")
-    control("Search music field")
-    shell("input", "text", "Harbor")
-    shell("input", "keyevent", "KEYCODE_ENTER")
+    search_music("Harbor")
     trace = work / "requests"
     # Every search also asks YouTube Music, once, through the host's yt-dlp; no audio yet.
     asked = lambda: [l for l in trace.read_text().splitlines() if l not in ("warm", "prepare")]  # lookups ahead download nothing
@@ -512,14 +525,7 @@ def device(sol, drive, restart):
     capture("handoff")
     shell("input", "keyevent", "KEYCODE_BACK")
     shell("am", "start", "-W", "-n", activity)
-    control("Search music field")
-    # The page may come back with the field empty after the hand-off; type the
-    # query again from a clear field.
-    shell("input", "keyevent", "KEYCODE_MOVE_END")
-    for _ in range(3):
-        shell("input", "keyevent", *(["KEYCODE_DEL"] * 10))
-    shell("input", "text", "Harbor")
-    shell("input", "keyevent", "KEYCODE_ENTER")
+    search_music("Harbor")
     # Search lists index songs and the library together; find the saved copy
     # by its artist, independently of the title in the input and mini-player.
     def first_track():
@@ -547,7 +553,7 @@ def device(sol, drive, restart):
     playback(2, title="Harbor")
     x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
     shell("input", "tap", str((x+r)//2), str((y+b)//2))
-    playback(3, title="Harbor")
+    playback(3, minimum=1, title="Harbor")
     if trace.read_text().splitlines().count("audio") != 1:
         raise RuntimeError("Library replay fetched audio again")
     print("PASS one host-only query, one authorized audio request, local replay")
@@ -581,11 +587,7 @@ def check_album(sol, drive, trace):
 def album_on_anchor(sol, drive, trace, restart):
     # A dedicated, synthetic search with two entries in one album.
     shell("cmd", "media_session", "dispatch", "pause")
-    control("Search music field")
-    shell("input", "keyevent", "KEYCODE_MOVE_END")
-    shell("input", "keyevent", *(["KEYCODE_DEL"] * 12))
-    shell("input", "text", "Calibration")
-    shell("input", "keyevent", "KEYCODE_ENTER")
+    search_music("Calibration")
     time.sleep(2)
     reveal("More for Signal 1")
     control("More for Signal 1")
