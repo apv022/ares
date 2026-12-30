@@ -14,6 +14,9 @@ An extractor still starting after 25 seconds now returns `pending` from
 completed save or a different selection ends the readiness checks.
 The Android notification keeps its wake lock during buffering and
 starts the timeline only when playback actually advances.
+Check the lyrics screenshot, too. Native snap could roll a deliberate
+slow pull back to the artwork. Complete that scroll on release and keep
+the inactive sheet out of the focus order.
 The session fields for radio replacement are optional. Read legacy sessions,
 but do not allow stale autosaves to undo a replacement. Check the Android APK
 checks run for the specific head, then verify hardware output and lock-screen

@@ -360,6 +360,11 @@ func (p *Page) Screenshot(ctx context.Context, path string) error {
 
 // Touch sends a touch swipe from (x0,y0) to (x1,y1) in CSS pixels.
 func (p *Page) Touch(ctx context.Context, x0, y0, x1, y1 float64) error {
+	return p.DragTouch(ctx, x0, y0, x1, y1, 12*time.Millisecond)
+}
+
+// DragTouch varies the time between moves to exercise slower drags without a fling.
+func (p *Page) DragTouch(ctx context.Context, x0, y0, x1, y1 float64, step time.Duration) error {
 	steps := 8
 	pt := func(x, y float64) []map[string]any { return []map[string]any{{"x": x, "y": y}} }
 	if err := p.send(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": pt(x0, y0)}, nil); err != nil {
@@ -371,7 +376,7 @@ func (p *Page) Touch(ctx context.Context, x0, y0, x1, y1 float64) error {
 			"touchPoints": pt(x0+(x1-x0)*f, y0+(y1-y0)*f)}, nil); err != nil {
 			return err
 		}
-		time.Sleep(12 * time.Millisecond)
+		time.Sleep(step)
 	}
 	return p.send(ctx, "Input.dispatchTouchEvent", map[string]any{"type": "touchEnd", "touchPoints": []any{}}, nil)
 }

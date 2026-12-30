@@ -46,7 +46,8 @@ def station():
     }} for key, title in [(VIDEO, TITLE), *RADIO.items()]]
     panel = {"playlistPanelRenderer": {"contents": items}}
     tab = {"tabRenderer": {"content": {"musicQueueRenderer": {"content": panel}}}}
-    tabs = {"watchNextTabbedResultsRenderer": {"tabs": [tab]}}
+    lyrics = {"tabRenderer": {"endpoint": {"browseEndpoint": {"browseId": "MPLYtest"}}}}
+    tabs = {"watchNextTabbedResultsRenderer": {"tabs": [tab, lyrics]}}
     return {"contents": {"singleColumnMusicWatchNextResultsRenderer": {"tabbedRenderer": tabs}}}
 
 
@@ -65,6 +66,11 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0")) or 0) or b"{}")
         if self.path.startswith("/youtubei/v1/next"):
             return self.send(200, json.dumps(station()).encode(), "application/json")
+        if self.path.startswith("/youtubei/v1/browse") and body.get("browseId") == "MPLYtest":
+            text = "[00:00.00]First marker\n[00:04.00]Second marker\n[00:08.00]Third marker"
+            row = {"musicDescriptionShelfRenderer": {"description": {"runs": [{"text": text}]}}}
+            page = {"contents": {"sectionListRenderer": {"contents": [row]}}}
+            return self.send(200, json.dumps(page).encode(), "application/json")
         if self.path.startswith("/youtubei/v1/search"):
             return self.send(200, json.dumps(search(body.get("params", ""))).encode(), "application/json")
         self.send(404, b"{}", "application/json")

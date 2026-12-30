@@ -77,6 +77,9 @@ paired listener's response-header timeout. Skipping stops the checks.
 - Scroll down from the artwork or press Page Down. Switch between lyrics
   and Up next and try pause and next there. Escape or Android Back returns
   to the player first. The artist link and Go to album dismiss the overlay.
+  A slow swipe of only 212 pixels on an 864-pixel screen originally
+  snapped back to the cover. The browser test checks that the return
+  control ends in the top third and an actual lyric line is visible.
 - The browser tests exercise the listener, hotkeys, touch, seeking, repeat,
   shuffle, previous, clearing scheduled audio, lyrics, and existing label
   correction. Layout checks include 320 × 640, 732 × 312 landscape,
@@ -113,7 +116,10 @@ The first emulator run timed out waiting for a nonzero position.
 The media bridge now separates buffering from playing, reports the
 first advancing playhead and refreshes it after recovery. The native
 gate requires a playing media session with the requested title and a
-positive position. It also checks the radio queue and a system skip.
+positive position. The third run played during download and replayed
+after a restart, then exposed a swipe that snapped back. The test now
+requires both a visible timed marker from the local fixture and a
+return control near the top, then checks Back, radio and a system skip.
 
 The Android APK checks workflow builds a test APK with disposable keys.
 Its API 35 emulator uses the app's own WebView, yt-dlp and media session,

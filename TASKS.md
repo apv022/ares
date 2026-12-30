@@ -14,6 +14,11 @@
 - The second emulator obtained an advancing position but missed the
   progressive start. A 28-second cold extractor reproduced this. Verified
   that a new readiness check uses the same save and starts before import.
+- The third emulator played progressively and replayed without a download.
+  A swipe rolled back to the cover despite an accessible lyrics control.
+  Reproduced it with a slow touch drag in Chromium, then verified the fix.
+  The emulator now requires a visible timed line and a return control
+  near the top of the screen.
 - Linux `make check`, installer checks and Android arm64 Go builds ran locally.
   [Reproduction, screenshots and limits](docs/player-review.md). See Android
   APK checks for native emulator results on the review branch. Physical

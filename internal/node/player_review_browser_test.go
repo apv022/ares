@@ -335,13 +335,15 @@ func TestPlayerNavigation(t *testing.T) {
 				}
 			}
 			if mobile {
-				if err := u.page.Touch(u.ctx, 206, 422, 206, 65); err != nil {
+				// A deliberate drag of less than half the screen should reveal
+				// lyrics even when there is too little velocity for a fling.
+				if err := u.page.DragTouch(u.ctx, 206, 410, 206, 198, 110*time.Millisecond); err != nil {
 					t.Fatal(err)
 				}
 			} else if err := u.page.Wheel(u.ctx, 550, 470, 510); err != nil {
 				t.Fatal(err)
 			}
-			u.wait(`document.querySelector('.np-panel .lyric') && shown('#np-return') && shown('#np-panel-play') && shown('#np-panel .lyric')`)
+			u.wait(`document.querySelector('.np-panel .lyric') && shown('#np-return') && shown('#np-panel-play') && shown('#np-panel .lyric') && rect('#np-return').bottom < innerHeight/3`)
 			u.wait(`rect('#np-panel').width>=285 && document.querySelector('#np-panel').scrollWidth<=document.querySelector('#np-panel').clientWidth`)
 			u.shot("scroll-lyrics")
 			u.click("#np-panel-play")

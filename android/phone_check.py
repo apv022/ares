@@ -238,9 +238,17 @@ def radio_check(log):
     width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
     x = str(width // 2)
     shell("input", "swipe", x, str(height * 48 // 100), x, str(height // 10), "260")
-    wait("scroll down to lyrics", find_label("Back to player.*"), 25)
+
+    # A sliver of the next page can have nonempty accessibility bounds
+    # at the bottom of the cover even when native snap rolled it back.
+    def at_lyrics():
+        bounds = find_label("Back to player.*")()
+        return bounds and int(re.findall(r"-?\d+", bounds)[3]) < height // 3
+    wait("scroll down to lyrics", at_lyrics, 25)
+    wait("visible timed line", find_label("Second marker"), 35)
     (out / "phone-lyrics.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     shell("input", "keyevent", "KEYCODE_BACK")
+    wait("Back returned to the cover", find_label("More for this track"), 20)
     for action in ("Add to queue", "Play next"):
         tap("More for this track")
         tap(action)

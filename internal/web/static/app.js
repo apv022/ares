@@ -1825,6 +1825,7 @@
   function mountPanel(name) {
     if (npPanel === name) return;
     npPanel = name;
+    np.querySelector('.np-sheet').inert = !name;
     for (const id of ['queue', 'lyrics']) $('np-' + id).setAttribute('aria-pressed', String(name === id));
     for (const b of panelButtons) b.setAttribute('aria-pressed', String(b.dataset.panel === (name || 'lyrics')));
     npBox.replaceChildren();
@@ -1858,9 +1859,23 @@
   npScroll.addEventListener('touchend', e => {
     const end = e.changedTouches[0], start = pull;
     pull = null;
-    if (!start || npScroll.scrollTop || end.identifier !== start.identifier) return;
-    if (end.clientY - start.clientY > Math.max(72, Math.abs(end.clientX - start.clientX) * 1.5)) closePlayer();
+    if (!start || end.identifier !== start.identifier) return;
+    const dy = end.clientY - start.clientY, dx = Math.abs(end.clientX - start.clientX);
+    if (Math.abs(dy) < Math.max(72, dx * 1.5)) return;
+    if (dy > 0) {
+      if (!npScroll.scrollTop) closePlayer();
+      return;
+    }
+    // A slow pull across the cover can release short of halfway. Native
+    // snap then rolls it back even though the gesture was clearly vertical.
+    // Finish that scroll after the browser has processed the release.
+    requestAnimationFrame(() => {
+      if (np.open && npPanel !== 'queue' && npScroll.scrollTop < npScroll.clientHeight / 2) {
+        npScroll.scrollTo({ top: npScroll.clientHeight, behavior: stillMotion() ? 'instant' : 'smooth' });
+      }
+    });
   }, { passive: true });
+  npScroll.addEventListener('touchcancel', () => { pull = null; }, { passive: true });
   np.addEventListener('keydown', e => {
     if (e.defaultPrevented || e.target.closest('input,textarea,select,[role=menu]')) return;
     if (e.key === 'PageDown' && !npPanel) { e.preventDefault(); showNpPanel('lyrics'); }
