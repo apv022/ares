@@ -80,7 +80,7 @@ Ares uses yt-dlp for supported sources. Only download material you are authorize
 - **Now Playing** opens from the cover or mini player. Scroll down for lyrics, tap a timed line to seek or open **Up next**. **Go to album** and **Go to artist** take you out of the player. Use Android Back or desktop Escape to step back through open panels.
 - **Start radio** replaces the pending queue. It keeps the current position for the same seed and plays a different seed first. **Play next** inserts at the front. **Add to queue** appends after your choices and before automatic picks.
 - **Settings → Playback** offers a 1–12 second crossfade or, with crossfade off, **No gap between songs** for compatible saved tracks at 1×. Late downloads and unsupported formats can still pause at a join. See [transition settings](docs/listening.md#tune-transitions) and [what we measured](docs/player-review.md).
-- **Library** includes playlists, likes, albums, artists, downloads, history and stats. A playlist or a cache entry alone does not guarantee offline playback. Check the destination on the album. A private session pauses history and stats for six hours.
+- **Library** opens your playback history, newest first. **Saved** shows your complete saved collection. Playlists, likes, albums, artists, downloads and stats are separate tabs. A playlist or a cache entry alone does not guarantee offline playback. Check the destination on the album. A private session pauses history and stats for six hours.
 - **Session** restores the current track and queue paused after a reload. The queue holds up to 100 tracks. Save it as a playlist before replacing it. The player also offers shuffle, repeat, playback speed and a sleep timer.
 
 ## Artists, catalogs and Studio

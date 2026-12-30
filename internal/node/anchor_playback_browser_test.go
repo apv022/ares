@@ -348,6 +348,9 @@ func TestAnchorFirstAndReplay(t *testing.T) {
 	if len(n.Locals()) != 1 || len(phone.Locals()) != 0 {
 		t.Fatal("wrong store after first play")
 	}
+	u.click("#bottom-nav [data-tab=library]")
+	u.wait(`document.querySelector('#history-on') && document.querySelectorAll('#library-list .trow').length===1`)
+	u.click("#bottom-nav [data-tab=search]")
 	n.noteYTDLPStart("streamaaaaa", 12700*time.Millisecond, true)
 	replay.Store(true)
 	for i := 1; i <= 3; i++ {

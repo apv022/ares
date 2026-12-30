@@ -217,11 +217,14 @@ def song_end_to_end():
     # The download finishes and the song is saved while it plays: wait for the Library to
     # list it before stopping the app.
     tap("Library")
-    wait("saved in the Library", find_label("Play Fixture Song - Part Two by Fixture Artist"), 60)
+    wait("stream in Library playback history", find_label("Play Fixture Song - Part Two by Fixture Artist"), 60)
     print("PASS downloaded, saved and played one song", flush=True)
     shell("am", "force-stop", "io.solarae.ares")
     shell("am", "start", "-n", "io.solarae.ares/.MainActivity")
     wait("Ares page after restart", find_label("Home|Search|Library"), 90)
+    tap("Library")
+    wait("history controls after restart", find_label("Clear history"), 30)
+    wait("played song persisted after restart", find_label("Play Fixture Song - Part Two by Fixture Artist"), 30)
     search_and_play()
     playing("Fixture Song - Part Two")
     again = log.read_text().count("media")

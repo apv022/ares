@@ -283,3 +283,36 @@ func TestParseLRC(t *testing.T) {
 		t.Fatal("accepted 61 seconds")
 	}
 }
+
+func TestDelayedStreamHistory(t *testing.T) {
+	n := openTestNode(t)
+	k, tracks := signedCatalog(t, n, "Ember Lines", "audio/ogg", map[string][]string{"A": nil, "B": nil})
+	add := func(i int, delay time.Duration) {
+		t.Helper()
+		if _, err := n.addHistory(QueueRef{Artist: k.ID(), Track: tracks[i].ID}, delay, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(1, 0)
+	add(0, 10*time.Second) // earlier playback finished saving later
+	add(1, 20*time.Second) // an older save cannot displace a replay
+	check := func(n *Node) {
+		h := n.History(0)["tracks"].([]TrackView)
+		if len(h) != 2 || h[0].Track != tracks[1].ID || h[1].Track != tracks[0].ID || !h[0].Played.After(*h[1].Played) {
+			t.Fatal(h)
+		}
+	}
+	check(n)
+	reopened, err := Open(Options{Dir: n.dir, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(reopened)
+	if _, err = n.SetHistory(true, true, false); err != nil {
+		t.Fatal(err)
+	}
+	add(0, 10*time.Second)
+	if len(n.History(0)["tracks"].([]TrackView)) != 0 {
+		t.Fatal("late save restored erased play")
+	}
+}

@@ -19,6 +19,8 @@ Switching to My Anchor leaves the phone’s existing files in place. If Ares off
 
 ## Find something to play
 
+**Library** opens **History** with your most recent play first. Replaying a track moves it to the top. A stream appears once it has a saved track ID. Saving an album or preparing the next radio track leaves listening history unchanged. Private sessions and disabled history still prevent recording.
+
 Use **Library → Saved → Find in Library** to filter your collection. On the computer storing the files, **Library → Downloads → Drop your audio files** accepts your own tracks. You can also place them in the [library folder](../README.md#library-location). A matching `.lrc` sidecar supplies timed lyrics. Embedded art takes priority over a matching picture or `cover.jpg` in the album folder.
 
 **Search** also asks online music services for matches. Choose **Songs**, **Albums** or **Artists** to narrow the results. Tapping a song in Search starts its mix. Opening an album and playing it follows the album order. Use only sources you have permission to download. [How search and saving work](downloader.md#live-songs-on-an-authorized-host)

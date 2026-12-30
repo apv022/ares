@@ -149,6 +149,7 @@ func TestPlayerSurfaces(t *testing.T) {
 			u.click(`[aria-label="Play playlist Night Waves"]`)
 			u.wait(`document.querySelector('#now-title').textContent==='After Midnight' && document.body.classList.contains('is-playing')`)
 			u.click(`[data-tab="library"]`)
+			u.click("[data-lib=saved]")
 			u.wait(`document.querySelectorAll('#library-list .trow').length===8`)
 			u.shot("saved")
 			u.click(`[data-lib="albums"]`)
@@ -255,6 +256,7 @@ func TestRadioReplacesQueue(t *testing.T) {
 			u.wait(titles + "===" + jsq(mix) + ` && !document.querySelector('#np-panel .qrow:not(.auto)')`)
 			u.js(`document.querySelector('#now-playing').close()`)
 			u.click(`[data-tab="library"]`)
+			u.click("[data-lib=saved]")
 			u.wait(`document.querySelector('#library-list [aria-label="More for Quiet Hours"]')`)
 			choose := func(name, command string) {
 				u.click(`#library-list [aria-label="More for ` + name + `"]`)
@@ -475,6 +477,7 @@ func TestMediaReconnect(t *testing.T) {
 	t.Cleanup(srv.Close)
 	u := openPlayerPage(t, srv.URL+"/login?token=test", 412, 864, true)
 	u.click(`[data-tab="library"]`)
+	u.click("[data-lib=saved]")
 	first := `#library-list [aria-label="Play After Midnight by Glass Harbor"]`
 	u.wait(`document.querySelector('` + first + `')`)
 	u.click(first)
@@ -539,6 +542,7 @@ func TestResponsivePlayer(t *testing.T) {
 			u.click(`[aria-label="Play playlist Night Waves"]`)
 			u.wait(`document.body.classList.contains('is-playing')`)
 			u.click(`[data-tab="library"]`)
+			u.click("[data-lib=saved]")
 			u.wait(`document.querySelectorAll('#library-list .trow').length===8`)
 			check("tracks", "#library-list .trow, #pp", false)
 			if w >= 1000 {
@@ -674,6 +678,7 @@ func TestBackStackInBrowser(t *testing.T) {
 	u.js("back()")
 	u.wait(`!player() && !enabled && !aresBack() && track()==="After Midnight"`)
 	u.click(`#bottom-nav [data-tab="library"]`)
+	u.click("[data-lib=saved]")
 	u.wait(`enabled && el("library-list").querySelectorAll(".trow").length===8`)
 	u.js(`el("main").scrollTop=280;scrollTo(0,280)`)
 	u.wait("pos()>50")

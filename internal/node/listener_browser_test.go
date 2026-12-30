@@ -638,6 +638,9 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		if err := wait("document.getElementById('now-title').textContent !== ''"); err != nil {
 			return err
 		}
+		if err := click("[data-lib=saved]"); err != nil {
+			return err
+		}
 		// Fill Up next from the saved tracks so the sidebar has rows whatever the phone left playing.
 		if err := wait("[...document.querySelectorAll('#library-list button')].some(b => b.textContent === 'Queue all')"); err != nil {
 			return err
@@ -782,7 +785,7 @@ func TestPhoneListenerInBrowser(t *testing.T) {
 			check(`!document.querySelector('#player').hidden && !document.querySelector('#studio, #get-music,[data-tab=studio]')`)
 			run(`window.rect=s=>document.querySelector(s).getBoundingClientRect(); window.tap=s=>document.querySelector(s).click()`)
 			check(`rect('#player').height===48 && rect('#bottom-nav').height===60 && rect('#player').bottom===rect('#bottom-nav').top && document.documentElement.scrollWidth<=innerWidth`)
-			run(`tap('#bottom-nav [data-tab=library]')`)
+			run(`tap('#bottom-nav [data-tab=library]');tap('[data-lib=saved]')`)
 			check(`document.querySelector('#library-list .trow') && rect('#library-list .trow').height===56 && document.documentElement.scrollWidth<=innerWidth`)
 			run(`tap('#bottom-nav [data-tab=search]');document.querySelector('#q').value='Night song';document.querySelector('#search-form').requestSubmit()`)
 			check(`document.querySelectorAll('#results .trow').length===1`)

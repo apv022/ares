@@ -1,5 +1,10 @@
 # Ares tasks
 
+## Library playback history (review)
+
+- The Library button opens History. Saved and Downloads remain separate. Only advancing playback contributes a play. A stream waits for its saved ID and reports the delay so a late save can’t move above a newer play or undo an erase. Existing history is retained.
+- Headless Chromium checks passed for local and paired Radio → Next → Library, replay order, a progressive local stream, first Anchor play and replay, and an unheard album saved on the Anchor before restart. The delayed stream test reopens the host data and verifies order after restart. Android CI checks the played row before and after force-stop. No personal library or hardware used.
+
 ## Radio movement labels and lyric retry (review)
 
 - On d5ba63c a split downloader sidecar with no album artist reproduced both reversed credits and both LRCLIB misses. See [listening guide](docs/listening.md) for upgrade behavior.

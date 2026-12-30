@@ -868,13 +868,19 @@ var Actions = []Action{
 			return n.History(in.Limit), nil
 		}),
 	act("ares.history_add", "Record a play in this host's listening history (ignored when history is off).", sol.EffectWrite,
-		queueRefSchema(),
+		obj([]string{"artist", "track"}, map[string]*sol.Schema{"artist": str(), "track": str(), "draft": str(), "delay_ms": integer()}),
 		func(ctx context.Context, n *Node, c sol.Call) (any, error) {
-			var in QueueRef
+			var in struct {
+				QueueRef
+				DelayMS int64 `json:"delay_ms"`
+			}
 			if err := decode(c, &in); err != nil {
 				return nil, err
 			}
-			return n.AddHistory(in, c.DryRun)
+			if in.DelayMS < 0 || in.DelayMS > 24*60*60*1000 {
+				return nil, sol.Errorf("bad_request", "invalid playback delay")
+			}
+			return n.addHistory(in.QueueRef, time.Duration(in.DelayMS)*time.Millisecond, c.DryRun)
 		}),
 	act("ares.history_set", "Turn listening history on or off (off erases it), or clear it.", sol.EffectWrite,
 		obj([]string{"enabled"}, map[string]*sol.Schema{"enabled": boolean(), "clear": boolean()}),

@@ -1535,6 +1535,9 @@
           "artist": {
             "type": "string"
           },
+          "delay_ms": {
+            "type": "integer"
+          },
           "draft": {
             "type": "string"
           },

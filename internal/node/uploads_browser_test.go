@@ -77,6 +77,8 @@ func TestYouTubePillInBrowser(t *testing.T) {
 			t.Fatalf("saved: %+v", l)
 		}
 		run(`location.hash='#library'`)
+		check(`document.querySelector('#history-on')`)
+		run(`document.querySelector('[data-lib=saved]').click()`)
 		check(`!document.querySelector('#library').hidden && [...document.querySelectorAll('#collections .collection')].some(c=>c.textContent.includes('From YouTube'))`)
 		run(`[...document.querySelectorAll('#collections .collection')].find(c=>c.textContent.includes('From YouTube')).click()`)
 		check(`document.querySelector('[data-lib=uploads]').getAttribute('aria-pressed')==='true' && document.querySelectorAll('#library-list .trow').length===1`)

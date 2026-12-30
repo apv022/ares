@@ -221,6 +221,10 @@ func (n *Node) loadHistory() listeningState {
 // AddHistory records one play when history is on. Repeated plays of the same track move it to
 // the front instead of filling the list.
 func (n *Node) AddHistory(ref QueueRef, dry bool) (map[string]any, error) {
+	return n.addHistory(ref, 0, dry)
+}
+
+func (n *Node) addHistory(ref QueueRef, delay time.Duration, dry bool) (map[string]any, error) {
 	if !ref.valid() {
 		return nil, sol.Errorf("bad_request", "invalid track reference")
 	}
@@ -233,14 +237,23 @@ func (n *Node) AddHistory(ref QueueRef, dry bool) (map[string]any, error) {
 	if !n.privateUntil().IsZero() {
 		return map[string]any{"recorded": false, "reason": "private session"}, nil
 	}
-	kept := h.Entries[:0]
-	for _, e := range h.Entries {
-		if e.Artist != ref.Artist || e.Track != ref.Track {
-			kept = append(kept, e)
+	// Measure the wait for a stream's saved ID against the host clock,
+	// even when the paired phone and Anchor have different clocks.
+	at := n.now().UTC().Add(-delay)
+	if delay > 0 && !at.After(h.Changed) {
+		return map[string]any{"recorded": false}, nil
+	}
+	for i, e := range h.Entries {
+		if e.Artist == ref.Artist && e.Track == ref.Track {
+			if e.Played.After(at) {
+				return map[string]any{"recorded": false}, nil
+			}
+			h.Entries = append(h.Entries[:i], h.Entries[i+1:]...)
+			break
 		}
 	}
-	at := n.now().UTC()
-	h.Entries = append(kept, HistoryEntry{Artist: ref.Artist, Track: ref.Track, Draft: ref.Draft, Played: at})
+	h.Entries = append(h.Entries, HistoryEntry{Artist: ref.Artist, Track: ref.Track, Draft: ref.Draft, Played: at})
+	sort.SliceStable(h.Entries, func(i, j int) bool { return h.Entries[i].Played.Before(h.Entries[j].Played) })
 	if len(h.Entries) > maxHistory {
 		h.Entries = h.Entries[len(h.Entries)-maxHistory:]
 	}

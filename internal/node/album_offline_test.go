@@ -276,6 +276,8 @@ exit 1
 	u := browserPlayer(t, meterURL(t, login), 412, 864, true)
 	u.watchAudio()
 	u.click("#bottom-nav [data-tab=library]")
+	u.wait(`document.querySelector("#history-on") && !document.querySelector("#library-list .trow")`)
+	u.click("[data-lib=saved]")
 	u.wait(`document.querySelector('#library-list [aria-label="Play Signal 2 by Test Lab"]')`)
 	u.click("#library-tabs [data-lib=albums]")
 	u.wait(`document.querySelector('.album-head')?.textContent.includes("Saved on My Anchor")`)

@@ -203,6 +203,16 @@ func TestMovementRadioInBrowser(t *testing.T) {
 				u.wait(`document.querySelector('#now-playing .lyric.on')?.textContent.includes('Second test marker')`)
 				t.Log(s.title, "highlight advanced")
 			}
+			u.click("#np-close")
+			u.click("[data-tab=library]")
+			const titles = `[...document.querySelectorAll('#library-list .trow .t1')].map(x=>x.textContent).join('|')`
+			u.wait(`document.querySelector('#history-on') && ` + titles + `==="The Court of the Crimson King|Epitaph|I Talk To The Wind - Duo Version"`)
+			u.click(`#library-list [aria-label="Play Epitaph by King Crimson"]`)
+			u.wait(titles + `==="Epitaph|The Court of the Crimson King|I Talk To The Wind - Duo Version"`)
+			u.click("[data-lib=saved]")
+			u.wait(`document.querySelectorAll('#library-list .trow').length===8`)
+			u.click("[data-tab=library]")
+			u.wait(titles + `==="Epitaph|The Court of the Crimson King|I Talk To The Wind - Duo Version"`)
 		})
 	}
 }

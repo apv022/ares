@@ -327,7 +327,7 @@ func anchorInBrowser(t *testing.T, laptop *solDevice, hash string) {
 	}
 	// Use the actual Library and expanded player on the installed app,
 	// and verify that the chosen row really streams the Anchor's hash.
-	if err := p.Eval(ctx, `document.querySelector('#tabs [data-tab=library]').click()`, nil); err != nil {
+	if err := p.Eval(ctx, `document.querySelector('#tabs [data-tab=library]').click(); document.querySelector('[data-lib=saved]').click()`, nil); err != nil {
 		t.Fatal(err)
 	}
 	const row = `[...document.querySelectorAll('#library-list .trow-main')].find(b=>b.textContent.includes('Anchor Tune'))`

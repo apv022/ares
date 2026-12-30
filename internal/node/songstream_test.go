@@ -223,6 +223,8 @@ func TestStreamingInBrowser(t *testing.T) {
 	if len(n.Locals()) != 0 {
 		t.Fatal("saved before the download finished")
 	}
+	run(`document.querySelector('#bottom-nav [data-tab=library]').click()`)
+	check(`document.querySelector('#history-on') && !document.querySelector('#library-list .trow')`, 3*time.Second)
 	// Past the half that had arrived, still the same source, and the entry is the saved song.
 	// A jump past what has arrived waits for the saved copy, then plays from there.
 	run(`const s=document.querySelector('#seek');s.value='750';s.dispatchEvent(new Event('change'))`)
@@ -232,6 +234,7 @@ func TestStreamingInBrowser(t *testing.T) {
 	if l := n.Locals(); len(l) != 1 {
 		t.Fatalf("library: %+v", l)
 	}
+	check(`document.querySelectorAll('#library-list .trow').length===1`, 3*time.Second)
 }
 
 // YouTube refusing the link partway through the first try: the stream of that try ends,

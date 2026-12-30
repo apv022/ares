@@ -1555,6 +1555,19 @@
     toast('Couldn’t play ' + cur.title + '. Press Play to retry.', true);
   });
   let seeking = false, lastSave = 0, npOpenedAt = 0;
+  // A progressive stream can be heard and skipped before it gets its
+  // library ID. Preserve its place even if a newer play saves first.
+  async function recordPlayback(entry) {
+    const started = performance.now();
+    const ref = refOf(entry.pending ? await entry.resolving : entry);
+    if (!ref || !P.historyEnabled || isPrivate()) return;
+    if (entry.pending) ref.delay_ms = Math.round(performance.now() - started);
+    const result = await act('ares.history_add', ref);
+    if (result.recorded && tabNow === 'library' && libTab === 'history') {
+      await loadHistory();
+      if (tabNow === 'library' && libTab === 'history') renderLibrary();
+    }
+  }
   function tick() {
     const d = songLength(), c = playhead();
     if (nativeNeedsPosition && c > 0 && P.started && !audio.paused && $('player').getAttribute('aria-busy') !== 'true') {
@@ -1566,9 +1579,9 @@
     const v = d ? String(Math.round(1000 * c / d)) : '0';
     if (!seeking) for (const id of ['seek', 'np-seek']) { $(id).value = v; paintRange($(id)); $(id).setAttribute('aria-valuetext', fmt(c) + ' of ' + fmt(d)); }
     $('mini-bar').style.width = d ? (100 * c / d) + '%' : '0';
-    if (delayedSeek == null && !P.logged && P.started && P.current && !P.current.pending && c >= Math.min(30, (d || 60) / 2)) {
+    if (!P.logged && P.started && P.current && !audio.paused && !audio.seeking && delayedSeek == null && !pendingSeek && audio.currentTime > 0) {
       P.logged = true;
-      if (P.historyEnabled && !isPrivate()) act('ares.history_add', refOf(P.current)).catch(() => {});
+      if (P.historyEnabled && !isPrivate()) recordPlayback(P.current).catch(() => {});
     }
     countListen(); gaplessCheck(); sleepFade();
     if (!audio.paused && Date.now() - lastSave > 10000) saveSoon();
@@ -2646,7 +2659,15 @@
     $('main').scrollTop = 0; scrollTo(0, 0);
     return loaded;
   }
-  for (const nav of [$('tabs'), $('bottom-nav')]) nav.addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) show(b.dataset.tab); });
+  for (const nav of [$('tabs'), $('bottom-nav')]) nav.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tab]');
+    if (!b) return;
+    if (b.dataset.tab === 'library') {
+      selectLibraryTab('history');
+      $('library-tabs').scrollLeft = 0;
+    }
+    show(b.dataset.tab);
+  });
   // The cover of the row or tile last tapped, for its page to grow out of.
   let tapped = { art: null, at: 0 };
   document.addEventListener('click', (e) => {
@@ -3953,11 +3974,17 @@
   }));
 
   // ---------- Library ----------
-  let libTab = 'saved', savedPlaylists = [], historyCache = null;
+  let libTab = 'history', savedPlaylists = [], historyCache = null;
+  let historyRequest = 0;
+  async function loadHistory() {
+    const request = ++historyRequest;
+    const result = await act('ares.history', { limit: 200 });
+    if (request === historyRequest) historyCache = result;
+  }
   $('library-tabs').addEventListener('click', guard(async (e) => {
     const b = e.target.closest('button'); if (!b) return;
     selectLibraryTab(b.dataset.lib);
-    if (libTab === 'history') historyCache = await act('ares.history', { limit: 200 });
+    if (libTab === 'history') await loadHistory();
     if (libTab === 'artists' || libTab === 'saved') await loadArtistsTab();
     renderLibrary();
   }));
@@ -3994,7 +4021,7 @@
   async function loadLibrary() {
     await loadLibraryData();
     savedPlaylists = await act('ares.playlists');
-    if (libTab === 'history') historyCache = await act('ares.history', { limit: 200 });
+    if (libTab === 'history') await loadHistory();
     if (libTab === 'artists' || libTab === 'saved') await loadArtistsTab();
     const focused = document.activeElement.closest('.album-head');
     renderLibrary();
@@ -4180,15 +4207,15 @@
       cb.addEventListener('change', guard(async () => {
         if (!cb.checked && !confirm('Turn off listening history? This erases it.')) { cb.checked = true; return; }
         await act('ares.history_set', { enabled: cb.checked }); P.historyEnabled = cb.checked;
-        historyCache = await act('ares.history', { limit: 200 }); renderLibrary();
+        await loadHistory(); renderLibrary();
       }));
       const clear = button('Clear history', 'plain', async () => {
         if (!confirm('Clear listening history on this host?')) return;
-        await act('ares.history_set', { enabled: true, clear: true }); historyCache = await act('ares.history', { limit: 200 }); renderLibrary(); toast('History cleared');
+        await act('ares.history_set', { enabled: true, clear: true }); await loadHistory(); renderLibrary(); toast('History cleared');
       });
       clear.disabled = !h.tracks.length;
       ctl.append(sw, clear); box.append(ctl);
-      note.textContent = 'History stays on this host. It is never published or sent to indexes or artists.';
+      note.textContent = 'Recently played, newest first. Open Saved for your full collection.';
       if (!h.enabled) { box.append(el('p', 'empty-note', 'Listening history is off.')); return; }
       if (!h.tracks.length) box.append(el('p', 'empty-note', 'Tracks you play show up here.'));
       let day = '';

@@ -399,6 +399,7 @@ func TestRadioButton(t *testing.T) {
 	run(`document.querySelector('dialog[open]').close()`)
 	// Play it from Liked tracks: nothing up next.
 	run(`[...document.querySelectorAll('[data-tab=library]')].find(b=>b.offsetParent).click()`)
+	run(`document.querySelector('[data-lib=saved]').click()`)
 	wait("liked shelf", `document.querySelector('.collection[data-shortcut=liked]')`)
 	run(`document.querySelector('.collection[data-shortcut=liked]').click()`)
 	wait("liked list", `document.querySelector('#library-list .row-actions button')`)

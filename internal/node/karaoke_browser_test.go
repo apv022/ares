@@ -79,6 +79,10 @@ func TestKaraokeLyricsInBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = p.Go(ctx, srv.URL+"/#library")
+		if err := p.WaitFor(ctx, `document.querySelector('#history-on')`, 15*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		_ = p.Eval(ctx, `document.querySelector('[data-lib=saved]').click()`, nil)
 		if err := p.WaitFor(ctx, `document.querySelectorAll('#library .trow').length >= 1`, 15*time.Second); err != nil {
 			t.Fatal(err, p.Errors)
 		}
@@ -391,6 +395,10 @@ func TestFullPlayerLyricLineShowsInFull(t *testing.T) {
 		}
 		_ = p.Go(ctx, srv.URL+"/login?token=test")
 		_ = p.Go(ctx, srv.URL+"/#library")
+		if err := p.WaitFor(ctx, `document.querySelector('#history-on')`, 15*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		_ = p.Eval(ctx, `document.querySelector('[data-lib=saved]').click()`, nil)
 		if err := p.WaitFor(ctx, `document.querySelectorAll('#library .trow').length >= 1`, 15*time.Second); err != nil {
 			t.Fatal(err)
 		}
