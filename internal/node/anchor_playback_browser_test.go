@@ -95,7 +95,7 @@ const tapMarks = `
  const el=document.querySelector('#audio');
  for(const name of ['loadstart','loadeddata','playing']) el.addEventListener(name,()=>{if(window.marks)marks[name]??=performance.now()-marks.tap});
  window.timing=()=>{
-  const resources=performance.getEntriesByType('resource').filter(r=>r.name.includes('/api/owned/')||r.name.includes('/api/partial/'));
+  const resources=performance.getEntriesByType('resource').filter(r=>r.startTime>=marks.tap && /\/api\/(owned|partial|draft)\//.test(r.name));
   const r=resources[0];
   return JSON.stringify({...marks,tap:undefined,request:r?.requestStart-marks.tap,response:r?.responseStart-marks.tap,
     routes:resources.length},(_,v)=>typeof v==='number'?Math.round(v):v);

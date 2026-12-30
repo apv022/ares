@@ -103,7 +103,7 @@ class Handler(BaseHTTPRequestHandler):
         ident = self.path.removeprefix("/media/").removesuffix(".m4a")
         if ident == VIDEO or ident in RADIO:
             with open(log, "a") as f:
-                f.write("media\n")
+                f.write("media %.6f\n" % time.monotonic())
             # Sent in pieces over a few seconds, like a phone on a slow connection, so the
             # song can start playing before its download has finished.
             with open(song, "rb") as f:
@@ -118,6 +118,25 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             step = len(body) // 8 + 1
             try:
+                if ident == VIDEO and Path(log + ".hold").exists():
+                    # The generic extractor can probe before downloading.
+                    # Gate every response, including retries and probes.
+                    opening = 64 << 10
+                    assert len(body) > opening
+                    self.wfile.write(body[:opening])
+                    self.wfile.flush()
+                    with open(log, "a") as f:
+                        f.write("opening %.6f %d/%d\n" % (time.monotonic(), opening, len(body)))
+                    deadline = time.monotonic() + 30
+                    while not Path(log + ".resume").exists():
+                        if time.monotonic() >= deadline:
+                            return  # fail closed, never supply the tail on timeout
+                        time.sleep(0.05)
+                    self.wfile.write(body[opening:])
+                    self.wfile.flush()
+                    with open(log, "a") as f:
+                        f.write("complete %.6f\n" % time.monotonic())
+                    return
                 for i in range(0, len(body), step):
                     self.wfile.write(body[i:i + step])
                     self.wfile.flush()

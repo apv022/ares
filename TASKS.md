@@ -1,5 +1,16 @@
 # Ares tasks
 
+## This device startup review, Dec 30, 2026
+
+- The staged helper passed `ARES_REQUIRE_PAYLOAD=1 GOFLAGS=-p=2 make check` without concurrent benchmarks.
+- Baseline on v0.1.61, commit `c068532`. The Linux player rendered
+  nonzero PCM in 6.96 s with 65,536 of 101,534 bytes released by the
+  local test origin. The library entry appeared at 8.27 s. Replay took
+  119 ms. The input was the original fragmented AAC tone.
+- The API 35 test now withholds the tail until Android reports playback
+  at a positive position. Its clock measures playback
+  progress. Physical Pixel audio and timing remain open.
+
 ## Player and radio review, Dec 29–30, 2026
 
 - [Host and API 35 APK checks](https://github.com/apv022/ares/actions/runs/52680688704) passed on application revision `346dc5b`. Automatic Anchor reconnect succeeded. Four native frames had zero repeated lines. The Drive transfer finished before an interruption could be triggered on Android. A separate host test covered interruption.
