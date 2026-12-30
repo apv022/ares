@@ -19,6 +19,7 @@ import (
 // sidecarInfo is the part of a downloader's .info.json Ares reads (yt-dlp --write-info-json).
 // Like tags, it only suggests labels.
 type sidecarInfo struct {
+	Subtitle    string   `json:"ares_subtitle"`
 	Title       string   `json:"title"`
 	Track       string   `json:"track"`
 	Artist      string   `json:"artist"`

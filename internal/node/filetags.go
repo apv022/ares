@@ -147,8 +147,8 @@ func (n *Node) writeTags(ctx context.Context, root string, lt LocalTrack) bool {
 // fileLabels are a file's labels for the library: guessed from its name and folders, then
 // the downloader's info file beside it, then the labels inside the file, which win.
 type fileLabels struct {
-	title, artist, album, albumArtist string
-	number, year                      int
+	title, subtitle, artist, album, albumArtist string
+	number, year                                int
 }
 
 func readFileLabels(root, p, typ string) fileLabels {
@@ -161,6 +161,7 @@ func readFileLabels(root, p, typ string) fileLabels {
 			l.number = num
 		}
 		l.albumArtist, l.year = info.albumArtist(), info.year()
+		l.subtitle = info.Subtitle
 	}
 	switch typ {
 	case "audio/flac", "audio/ogg", "audio/mpeg":

@@ -531,9 +531,12 @@ func (n *Node) rehashChanged(root string) {
 			// A timestamp-only sync must not undo library edits. A changed
 			// file whose tags just split our existing title is ambiguous,
 			// so retain the complete title until the listener decides.
-			if hash != st.old && strings.TrimSpace(tags.Title) != "" && !splitPair(lt.Title, tags.Artist, tags.Title) && !lt.LabelsEdited {
+			if hash != st.old && strings.TrimSpace(tags.Title) != "" && !splitPair(lt.Title, tags.Artist, tags.Title) && !lt.LabelsEdited &&
+				!(lt.Subtitle != "" && splitMovement(lt.Title, lt.Subtitle, tags.Artist, tags.Title)) {
 				lt.Title = clip(strings.TrimSpace(tags.Title), 200)
 				lt.Artist = firstNonEmpty(clip(tags.Artist, 120), lt.Artist)
+				lt.Subtitle = ""
+				lt.repairMovement(nil)
 			}
 			if quality.Duration > 0 {
 				lt.Quality, lt.DurationMS = quality, quality.Duration
@@ -711,6 +714,7 @@ func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
 		lt := LocalTrack{Artwork: n.storeCover(ctx, findCover(p, typ)), ID: record.NewTrackID(), Title: title, Artist: artist,
 			Album: album, TrackNumber: number, AlbumArtist: lb.albumArtist, Year: lb.year, Path: rel, Hash: hash, Type: typ, Size: size, Quality: quality,
 			DurationMS: quality.Duration, Source: source, Added: n.now().UTC()}
+		lt.repairMovement(nil)
 		lf.mu.Lock()
 		if len(lf.local) < 20000 {
 			lf.local = append(lf.local, lt)

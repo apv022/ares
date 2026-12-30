@@ -59,6 +59,7 @@ type LocalTrack struct {
 	Quality     media.Quality `json:"quality,omitzero"`
 	ID          string        `json:"id"`
 	Title       string        `json:"title"`
+	Subtitle    string        `json:"subtitle,omitempty"`
 	Artist      string        `json:"artist"`
 	Album       string        `json:"album,omitempty"`
 	TrackNumber int           `json:"track_number,omitempty"`
@@ -164,7 +165,7 @@ func (n *Node) folder() *libraryFolder {
 		lf := &libraryFolder{kept: map[string]*KeptFile{}, inflight: map[string]bool{},
 			verified: map[string]time.Time{}, keepSem: make(chan struct{}, 1)}
 		_ = store.LoadJSON(n.path("kept.json"), &lf.kept)
-		_ = store.LoadJSON(n.path("local.json"), &lf.local)
+		n.loadLocalTracks(lf)
 		if lf.kept == nil {
 			lf.kept = map[string]*KeptFile{}
 		}
@@ -665,7 +666,7 @@ func (n *Node) ImportFolder(ctx context.Context, dir, source string) (*ImportRes
 		if source == "incoming folder" {
 			copyIncomingLyrics(root, p, placed)
 		}
-		lt := LocalTrack{Artwork: cover, ID: record.NewTrackID(), Title: title, Artist: artist, Album: album, TrackNumber: number, AlbumArtist: lb.albumArtist, Year: lb.year,
+		lt := LocalTrack{Subtitle: lb.subtitle, Artwork: cover, ID: record.NewTrackID(), Title: title, Artist: artist, Album: album, TrackNumber: number, AlbumArtist: lb.albumArtist, Year: lb.year,
 			Path: placed, Hash: hash, Type: typ, Size: size, Quality: quality, DurationMS: quality.Duration, Source: source, Added: n.now().UTC()}
 		lf := n.folder()
 		lf.mu.Lock()

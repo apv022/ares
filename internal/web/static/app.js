@@ -1082,6 +1082,11 @@
     saveNow();
     return started;
   }
+  async function radioSongs(seed) {
+    const list = await act('ares.song_radio', seed);
+    if (list?.some(song => song.repaired)) await loadLibraryData();
+    return list;
+  }
   function radioEntry(song, radio) {
     const e = ytEntry(song), saved = libItem(e);
     const item = saved?.available ? Object.assign(entryFromLib(saved), { yt: e.yt }) : e;
@@ -1231,7 +1236,7 @@
     if (e.yt || videoOf(e) || e.idx || e.draftHash || e.title) {
       try {
         const seen = new Set([e, ...P.played.slice(-80), ...P.queue].flatMap(x => [x.yt || videoOf(x), songKey(x.title, x.name)]).filter(Boolean));
-        const list = await act('ares.song_radio', { video: e.yt || videoOf(e) || '', title: e.title || '', artist: e.name || '' });
+        const list = await radioSongs({ video: e.yt || videoOf(e) || '', title: e.title || '', artist: e.name || '' });
         // The song may have become its saved copy while radio loaded: still the same song.
         if (stale()) return;
         const add = (list || []).filter(y => !seen.has(y.id) && !seen.has(songKey(y.title, y.artist))).slice(0, Math.min(10, 100 - P.queue.length))
@@ -2243,7 +2248,7 @@
     let add = [], why = '';
     try {
       const seen = new Set([target, ...P.played.slice(-80)].flatMap(x => [x.yt || videoOf(x), songKey(x.title, x.name)]).filter(Boolean));
-      const list = await act('ares.song_radio', { video: target.yt || videoOf(target) || '', title: target.title || '', artist: target.name || '' });
+      const list = await radioSongs({ video: target.yt || videoOf(target) || '', title: target.title || '', artist: target.name || '' });
       if (stale()) return;
       add = (list || []).filter(y => !seen.has(y.id) && !seen.has(songKey(y.title, y.artist))).map(y => radioEntry(y, true));
     } catch (err) { why = err.message || 'no answer'; }

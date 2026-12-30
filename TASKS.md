@@ -1,5 +1,11 @@
 # Ares tasks
 
+## Radio movement labels and lyric retry (review)
+
+- On d5ba63c a split downloader sidecar with no album artist reproduced both reversed credits and both LRCLIB misses. See [listening guide](docs/listening.md) for upgrade behavior.
+- Run `ARES_CHROMIUM=/path/to/chromium go test -v ./internal/node -run TestMovement`. Synthetic 526 s and 602 s saves and tagged M4A checks passed. Local and paired headless Chromium Radio → Next advanced the active line on both old saves. The provider and media are fixtures. No private phone data or real recordings were used.
+- Local `make check` reached race tests. Both e2e process tests require Unix sockets unavailable here. See branch CI for host and Android checks. The emulator fixture uses Circuit One with a movement suffix and checks its canonical media-session title. Physical hardware and actual provider availability remain unverified.
+
 ## Player and radio review, Dec 29–30, 2026
 
 - [Host and API 35 APK checks](https://github.com/apv022/ares/actions/runs/52680688704) passed on application revision `346dc5b`. Automatic Anchor reconnect succeeded. Four native frames had zero repeated lines. The Drive transfer finished before an interruption could be triggered on Android. A separate host test covered interruption.

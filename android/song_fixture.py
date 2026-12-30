@@ -30,7 +30,7 @@ def search(params):
         {"tabRenderer": {"content": {"sectionListRenderer": {"contents": shelf}}}}]}}}
 
 
-RADIO = {"station0001": "Circuit One", "station0002": "Circuit Two", "station0003": "Circuit Three"}
+RADIO = {"station0001": "Circuit One - Including _First Arc_ and _Second Arc_", "station0002": "Circuit Two", "station0003": "Circuit Three"}
 
 
 def station():

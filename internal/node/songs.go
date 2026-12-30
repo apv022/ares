@@ -48,6 +48,8 @@ type offer struct {
 }
 
 type song struct {
+	Subtitle   string `json:"subtitle,omitempty"`
+	Repaired   bool   `json:"repaired,omitempty"`
 	ID         string `json:"id"`
 	Title      string `json:"title"`
 	Artist     string `json:"artist,omitempty"`
@@ -295,8 +297,9 @@ func (n *Node) downloadSong(ctx context.Context, id string, ahead func() bool, w
 	// A different length is a different version (a music video against the album track),
 	// and stays a song of its own. The copy found remembers this YouTube song, so its heart
 	// and the playing mark follow it (see LocalTrack.Aliases).
-	n.dropWrongAliases(source, offered.title, offered.album)
-	if l, ok := n.localSong(offered.title, offered.artist, offered.album, offered.durationMS); ok && !offered.upload {
+	baseTitle, _ := movementTitle(offered.title)
+	n.dropWrongAliases(source, baseTitle, offered.album)
+	if l, ok := n.localSong(baseTitle, offered.artist, offered.album, offered.durationMS); ok && !offered.upload {
 		n.addAlias(l, source)
 		return result(l), nil
 	}
@@ -385,12 +388,22 @@ func fillLabels(dir, title, artist string) {
 		if json.Unmarshal(raw, &info) != nil || json.Unmarshal(raw, &all) != nil {
 			return nil
 		}
-		if track, a, _, _ := info.labels(); a != "" {
-			if !strings.EqualFold(info.albumArtist(), artist) || info.Title != title || !splitPair(title, a, track) {
+		base, sub := movementTitle(title)
+		track, a, _, _ := info.labels()
+		if fullBase, fullSub := movementTitle(info.Title); sub == "" && fullBase == title {
+			sub = fullSub
+		}
+		// The radio listing itself identifies the artist even when
+		// the downloader supplied no album credit.
+		if sub != "" && (a == "" || strings.EqualFold(a, artist) || splitMovement(base, sub, a, track)) {
+			all["ares_subtitle"] = sub
+			all["track"], all["artist"] = base, artist
+		} else {
+			if a != "" && (!strings.EqualFold(info.albumArtist(), artist) || info.Title != title || !splitPair(title, a, track)) {
 				return nil
 			}
+			all["track"], all["artist"] = title, artist
 		}
-		all["track"], all["artist"] = title, artist
 		if b, err := json.Marshal(all); err == nil {
 			_ = os.WriteFile(p, b, 0o600)
 		}
@@ -537,7 +550,7 @@ func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]so
 		if len(list) > 25 {
 			list = list[:25]
 		}
-		return n.ytmSongs(list), nil
+		return n.radioLabels(n.ytmSongs(list)), nil
 	}
 	n.songs.search.Lock()
 	defer n.songs.search.Unlock()
@@ -569,18 +582,24 @@ func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]so
 	out := []song{}
 	for _, e := range page.Entries {
 		title := clip(firstSet(e.Track, e.Title), 200)
+		artist := clip(e.artist(), 120)
+		if base, sub := movementTitle(e.Title); sub != "" && splitMovement(base, sub, artist, e.Track) {
+			if channel, ok := strings.CutSuffix(firstSet(e.Channel, e.Uploader), " - Topic"); ok && channel != "" {
+				title, artist = clip(e.Title, 200), clip(channel, 120)
+			}
+		}
 		if !songID.MatchString(e.ID) || seen[e.ID] || title == "" {
 			continue
 		}
 		seen[e.ID] = true
-		artist := clip(e.artist(), 120)
-		n.songs.offered[e.ID] = offer{until: now.Add(24 * time.Hour), title: title, artist: artist}
-		out = append(out, song{ID: e.ID, Title: title, Artist: artist})
+		ms := int64(e.Duration * 1000)
+		n.songs.offered[e.ID] = offer{until: now.Add(24 * time.Hour), title: title, artist: artist, durationMS: ms}
+		out = append(out, song{ID: e.ID, Title: title, Artist: artist, DurationMS: ms})
 		if len(out) == 25 {
 			break
 		}
 	}
-	return out, nil
+	return n.radioLabels(out), nil
 }
 
 // localSong finds a saved, available song with this title and artist, ignoring case,

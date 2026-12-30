@@ -72,6 +72,10 @@ Tap the mini player or click the cover in the desktop bar to expand it. Swipe up
 
 To keep the previous queue, use **Save Up next as a playlist** before starting radio. You can drag the grip or use the move buttons to reorder tracks. Turning off shuffle restores queue order. Radio needs eligible recommendations and may run out.
 
+For titles ending in **– Including “…” and “…”**, radio keeps the movement names separately. Older Ares downloads can recover a split credit from the album artist or when the same video appears in radio again. This updates the library without rewriting old audio files. Uploads, manual label edits and unrelated local files keep their labels.
+
+Open **Lyrics** to retry a lookup after a correction. With timed lookup enabled, Ares checks the corrected title, artist, version and duration. Plain lyrics remain available if the provider has no matching timestamps. An existing timed sidecar takes priority.
+
 ![Library and Up next side by side on desktop, with the playing track and seven queued songs](listening/desktop-sidebar.webp)
 
 ## Tune transitions

@@ -299,13 +299,33 @@ func (n *Node) lrclibMark(id, kind string) string {
 	return n.path(filepath.Join("lyrics-lrclib", id+"."+kind))
 }
 
+// A miss only applies to the metadata used for that lookup. Keep old
+// empty markers for untouched tracks to avoid a library-wide retry.
+func lyricQuery(lt LocalTrack) string {
+	b, _ := json.Marshal([]any{lt.Title, lt.Artist, lt.Album, lt.DurationMS})
+	return string(b)
+}
+
+func (n *Node) recentLyricMiss(lt LocalTrack) bool {
+	p := n.lrclibMark(lt.ID, "none")
+	info, err := os.Stat(p)
+	if err != nil || time.Since(info.ModTime()) >= lrclibWait {
+		return false
+	}
+	if info.Size() == 0 {
+		return lt.Subtitle == "" && !lt.LabelsEdited
+	}
+	b, err := os.ReadFile(p)
+	return err == nil && string(b) == lyricQuery(lt)
+}
+
 // lrclibFor gets a saved song's timed lyrics from LRCLIB and keeps them beside it, unless it
 // was asked recently. It returns the LRC text or "".
 func (n *Node) lrclibFor(ctx context.Context, lt LocalTrack) string {
 	if lt.Upload || lt.DurationMS <= 0 || !n.lyricsFromLRCLIB() {
 		return ""
 	}
-	if info, err := os.Stat(n.lrclibMark(lt.ID, "none")); err == nil && time.Since(info.ModTime()) < lrclibWait {
+	if n.recentLyricMiss(lt) {
 		return ""
 	}
 	if _, err := os.Stat(filepath.Join(n.LibraryDir(), lt.Path)); err != nil {
@@ -318,8 +338,18 @@ func (n *Node) lrclibFor(ctx context.Context, lt LocalTrack) string {
 	}
 	_ = os.MkdirAll(filepath.Dir(n.lrclibMark(lt.ID, "none")), 0o700)
 	if text == "" {
-		_ = os.WriteFile(n.lrclibMark(lt.ID, "none"), nil, 0o600)
+		_ = store.WriteFileAtomic(n.lrclibMark(lt.ID, "none"), []byte(lyricQuery(lt)), 0o600)
 		return ""
+	}
+	// A manual timing edit or a newer lookup may have finished in flight.
+	if saved := n.savedLyrics(lt); len(parseLRC(saved)) > 0 {
+		return saved
+	} else if saved != "" && lt.Subtitle != "" {
+		// Old YouTube sidecars carry no ownership flag. Retain the
+		// original plain text privately when upgrading a repaired track.
+		if err := store.WriteFileAtomic(n.lrclibMark(lt.ID, "plain"), []byte(saved), 0600); err != nil {
+			return saved
+		}
 	}
 	n.keepLyrics(lt, text)
 	_ = os.WriteFile(n.lrclibMark(lt.ID, "got"), nil, 0o600)
@@ -361,7 +391,7 @@ func (n *Node) FillTimedLyrics(ctx context.Context) int {
 		if lt.Upload || lt.DurationMS <= 0 || len(parseLRC(n.savedLyrics(lt))) > 0 || !n.mayReplaceLyrics(lt) {
 			continue
 		}
-		if info, err := os.Stat(n.lrclibMark(lt.ID, "none")); err == nil && time.Since(info.ModTime()) < lrclibWait {
+		if n.recentLyricMiss(lt) {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(n.LibraryDir(), lt.Path)); err != nil {
