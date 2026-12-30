@@ -4,16 +4,19 @@ Ares is a private music player for desktop and Android. Play your own files, bui
 
 [Install](#install-a-release) · [Listening guide](docs/listening.md) · [Android](android/README.md) · [Try a demo](#try-a-disposable-demo) · [Playback review](docs/player-review.md)
 
-![Now Playing on desktop with Night Drive artwork, the current line of lyrics and playback controls](docs/listening/desktop-playing.webp)
+**Playing in [0.1.61](https://github.com/apv022/ares/releases/tag/v0.1.61).** Open Library, choose a track and expand the player. The desktop and phone-width browser views use the original demo tone *Saltwater Static* by the fictional Glass Harbor.
 
-<p>
-<a href="docs/listening/phone-home.webp"><img src="docs/listening/phone-home.webp" width="24%" alt="Home with recent additions, likes and the mini player"></a>
-<a href="docs/listening/phone-playing.webp"><img src="docs/listening/phone-playing.webp" width="24%" alt="Now Playing with After Midnight by Glass Harbor"></a>
-<a href="docs/listening/phone-lyrics.webp"><img src="docs/listening/phone-lyrics.webp" width="24%" alt="Timed lyrics reached by swiping up"></a>
-<a href="docs/listening/phone-queue.webp"><img src="docs/listening/phone-queue.webp" width="24%" alt="Up next with seven tracks and a playlist action"></a>
+<p align="center">
+<a href="docs/tour/ares-desktop.webp"><img src="docs/tour/ares-desktop.webp" alt="Saltwater Static playing in the expanded player" width="75%"></a>
+<a href="docs/tour/ares-mobile.webp"><img src="docs/tour/ares-mobile.webp" alt="Now Playing at phone width" width="21%"></a>
 </p>
 
-*Review branch.* Desktop and phone-sized Chromium views use original demo artwork and tagged test tones. Select a phone image to see it full size. The [installed Android app screenshots](docs/listening.md#make-a-separate-phone-copy) show the emulator checks. The commands below install the published release. Changes shown on this branch are still under review.
+<p align="center">
+<a href="docs/tour/ares-library.webp"><img src="docs/tour/ares-library.webp" alt="Saved tracks, sorting and filters" width="48%"></a>
+<a href="docs/tour/ares-stats.webp"><img src="docs/tour/ares-stats.webp" alt="Local listening history and play counts" width="48%"></a>
+</p>
+
+The covers, library and history are synthetic. See the [Android emulator walkthrough](docs/listening.md#make-a-separate-phone-copy) for device storage controls.
 
 ## Choose a library
 
