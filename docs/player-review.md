@@ -212,6 +212,12 @@ still joined its existing lookup in all three runs.
   A slow swipe of only 212 pixels on an 864-pixel screen originally
   snapped back to the cover. The browser test checks that the return
   control ends in the top third and an actual lyric line is visible.
+- Dismiss and immediately reopen Now Playing. On a 390 × 844 touch
+  viewport, Chromium once reopened it 844 pixels below the screen.
+  Reopening as soon as the dialog loses its open attribute reproduced
+  the race with its queued close event. Reset the slide on entry and
+  cancel any old dismissal timer. The test also closes the dialog
+  during the animation and checks that the reopened player stays visible.
 - The browser tests exercise the listener, hotkeys, touch, seeking, repeat,
   shuffle, previous, clearing scheduled audio, lyrics, and existing label
   correction. Layout checks include 320 × 640, 732 × 312 landscape,

@@ -44,7 +44,7 @@ func TestFingerTapPlaysSongRowsInBrowser(t *testing.T) {
 		t.Helper()
 		if err := p.WaitFor(ctx, q, 10*time.Second); err != nil {
 			var dump string
-			_ = p.Eval(ctx, `document.querySelector('#now-title')?.textContent+' | '+document.querySelector('#now-sub')?.textContent+' | '+document.querySelector('#results').innerText.slice(0,300)`, &dump)
+			_ = p.Eval(ctx, `document.querySelector('#now-title')?.textContent+' | '+document.querySelector('#now-sub')?.textContent+' | '+document.querySelector('#now-playing').outerHTML.slice(0,210)+' | '+document.querySelector('#results').innerText.slice(0,300)`, &dump)
 			t.Fatal(q, err, p.Errors, dump)
 		}
 	}
@@ -118,17 +118,33 @@ func TestFingerTapPlaysSongRowsInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(`document.getElementById('now-playing').open && !document.getElementById('now-playing').classList.contains('moving')`)
+	// Reopen at the earliest possible moment. The dialog's open attribute
+	// changes synchronously, but its close event runs in a later task.
+	run(`(()=>{
+		const player=document.getElementById('now-playing');
+		const watch=new MutationObserver(()=>{
+			if (player.open) return;
+			watch.disconnect();
+			window.sawPlayerClose=true;
+			document.getElementById('p-expand').click();
+		});
+		watch.observe(player,{attributes:true,attributeFilter:['open']});
+	})()`)
 	if err := p.Touch(ctx, 195, 300, 195, 760); err != nil {
 		t.Fatal(err)
 	}
-	check(`!document.getElementById('now-playing').open`)
-	// A short pull springs back and stays open.
-	run(`document.getElementById('p-expand').click()`)
-	check(`document.getElementById('now-playing').open`)
+	check(`window.sawPlayerClose && document.getElementById('now-playing').open`)
+	// The previous slide must be gone. A short pull stays open.
 	time.Sleep(400 * time.Millisecond)
 	if err := p.Touch(ctx, 195, 300, 195, 360); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(500 * time.Millisecond)
-	check(`document.getElementById('now-playing').open && getComputedStyle(document.getElementById('now-playing')).transform==='none'`)
+	const visible = `document.getElementById('now-playing').open && getComputedStyle(document.getElementById('now-playing')).transform==='none'`
+	check(visible)
+	// System Back can close the dialog during the dismissal animation.
+	// Its old timer must not shut the reopened player.
+	run(`document.getElementById('np-close').click(); document.getElementById('now-playing').close(); document.getElementById('p-expand').click()`)
+	time.Sleep(500 * time.Millisecond)
+	check(visible)
 }

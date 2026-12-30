@@ -1873,12 +1873,19 @@
     npSheet.style.transform = y ? 'translateY(' + y + 'px)' : '';
     npSheet.classList.toggle('moving', !!y || !!ms);
   }
+  let playerCloseTimer = 0;
+  function resetPlayerMotion() {
+    clearTimeout(playerCloseTimer);
+    playerCloseTimer = 0;
+    npSheet.classList.remove('drag', 'moving');
+    npSheet.style.transform = npSheet.style.transition = '';
+  }
   function closePlayer() {
-    if (!npSheet.open) return;
+    if (!npSheet.open || playerCloseTimer) return;
     if (stillMotion()) { npSheet.close(); return; }
     npSheet.classList.add('drag');
     sheetAt(innerHeight, 260);
-    setTimeout(() => npSheet.close(), 260);
+    playerCloseTimer = setTimeout(() => npSheet.close(), 260);
   }
   // drag: follows one pointer on el; onMove(dy) while dragging vertically, onEnd(dy, v) when
   // lifted (v in px/ms, + is down). Horizontal drags are left to swipe().
@@ -1922,14 +1929,14 @@
     ok: (e) => mobile() && !!P.current && !e.target.closest('input, #pp, #mini-next, .like, #now-sub'),
     onStart: (ddy) => {
       if (ddy > 0) return false;
-      npSheet.classList.add('drag'); sheetAt(innerHeight, 0);
       openPlayer();
+      npSheet.classList.add('drag'); sheetAt(innerHeight, 0);
     },
     onMove: (dy) => sheetAt(Math.max(0, innerHeight + dy), 0),
     onEnd: (dy, v) => {
       // .drag stays until the player closes: taking it off would replay the opening animation.
       if (-dy > innerHeight * 0.18 || v < -0.5) { sheetAt(0, 340); setTimeout(() => npSheet.classList.remove('moving'), 340); }
-      else { sheetAt(innerHeight, 260); setTimeout(() => npSheet.close(), 260); }
+      else closePlayer();
     },
   });
   $('p-cover').addEventListener('click', () => { if (!np.open) openPlayer(); });
@@ -1939,6 +1946,9 @@
   let npPanel = '';
   function openPlayer(panel) {
     if (!P.current) return;
+    // The dialog can reopen before the previous close event runs. Never
+    // inherit its offscreen transform or a pending dismissal.
+    if (!np.open || playerCloseTimer) resetPlayerMotion();
     if (!np.open) { npOpenedAt = Date.now(); np.showModal(); }
     showNpPanel(panel || '');
   }
@@ -2013,8 +2023,7 @@
   np.addEventListener('close', () => {
     if (np.open) return;
     mountPanel('');
-    np.classList.remove('drag', 'moving');
-    np.style.transform = np.style.transition = '';
+    resetPlayerMotion();
   });
   $('np-close').addEventListener('click', closePlayer);
   $('np-return').addEventListener('click', () => showNpPanel(''));

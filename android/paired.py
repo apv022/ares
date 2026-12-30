@@ -702,10 +702,15 @@ def move(drive):
     wait("old Areēs folder forgotten", lambda: "forgot a Sol Drive folder" in adb("logcat", "-d", "-s", "Ares:I"), 30)
     if stale in shell(*ares, "cat", "shared_prefs/sol.xml"):
         raise RuntimeError("the old folder is still saved")
-    try:
-        control("Not now")  # the one-time Sol Drive question for This device
-    except RuntimeError:
-        pass
+    # This device may already have passed the optional one-time prompt.
+    def drive_prompt_or_page():
+        labels = [text.lower() for text, _ in screen_labels()]
+        if "not now" in labels:
+            return "prompt"
+        if any(name in labels for name in ("home", "search", "library")):
+            return "page"
+    if wait("Sol Drive question or local page", drive_prompt_or_page) == "prompt":
+        control("Not now")
     control("Home|Search|Library", False)
     # Every audio file in the phone's library, by content: the phone's node may sort files into
     # folders, but none may be added (copied down) or removed.
@@ -714,6 +719,11 @@ def move(drive):
     def phone_audio():
         return sorted(line.split()[0] for line in shell(*ares, "sh", "-c", phone).splitlines() if line.strip())
     phone_before = phone_audio()
+    # The new transfer folder has 160 entries. SendService counts the
+    # entire phone library, including the two confirmed offline tracks.
+    offline = [hashlib.sha256((work / f"signal{i}.wav").read_bytes()).hexdigest() for i in (1, 2)]
+    if phone_before != sorted(list(songs.values()) + offline):
+        raise RuntimeError("wrong songs on the phone before Drive sync")
     control("Settings")
     reveal("My Anchor.*")
     control("My Anchor.*")
@@ -753,7 +763,7 @@ def move(drive):
         listing = shell("run-as", "app.sol", "sh", "-c", "ls " + where + " 2>/dev/null | wc -l")
         said = adb("logcat", "-d", "-s", "Ares:*", "AndroidRuntime:E")
         # The emulator's screen reader can stall long enough for every song to go up first.
-        finished = listing.strip() == str(count) and ("send to Sol Drive finished: %d songs" % count) in said
+        finished = listing.strip() == str(count) and ("send to Sol Drive finished: %d songs" % len(phone_before)) in said
         if not finished:
             print("Sol Drive has %s files of %d; the app said:" % (listing.strip(), count), flush=True)
             print(said[-4000:], flush=True)
@@ -811,8 +821,6 @@ def move(drive):
         print("New on the phone:", [l for l in lines if l.split()[0] not in phone_before], flush=True)
         print(shell(*ares, "sh", "-c", "ls -laR files/Music | head -40"), flush=True)
         raise RuntimeError("the phone's own music changed: %d audio files before, %d after" % (len(phone_before), len(phone_after)))
-    if len(phone_before) < count:
-        raise RuntimeError("the test songs are missing from the phone")
     host = list((drive / "Ares" / "Music" / "Moved").glob("*.m4a")) if (drive / "Ares" / "Music" / "Moved").is_dir() else []
     print("The Anchor's Sol Drive has %d of the %d songs so far" % (len(host), count), flush=True)
     capture("move-done")

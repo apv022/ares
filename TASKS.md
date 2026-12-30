@@ -17,6 +17,9 @@
   for the seek test, including the native player’s second header probe.
 - Defer outside-touch dismissal until a tap completes. The API 35 emulator
   exposed a single system swipe dismissing both the menu and its queue.
+- A fast reopen could leave Now Playing off screen. Reproduced the
+  queued close event in Chromium and verified three consecutive runs
+  with a rapid reopen and an interrupted dismissal.
 - Verified nested Back, saved album and artist drill-down, Search filters,
   Library scroll restoration, non-editable artist focus and the queue in phone-size
   Chromium. See APK checks for the native API 35 gestures and storage test.
