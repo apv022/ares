@@ -164,6 +164,17 @@ matching files, even after a rename. The confirmation covers audio only.
 Switch to This device for offline playback. Existing This device Drive
 sync remains available when configured.
 
+The persistence check saves two tracks without playing either. It closes
+the first browser and Ares node, turns off the synthetic album service
+and extractor, and reopens the existing library. It verifies both original
+files byte for byte, including stable paths, hashes and IDs. A fresh
+listener renders the second track through its owned-file route. With
+Autoplay on, an unsuccessful, metadata-only radio lookup can still happen.
+The fixture rejects audio acquisition. The separate Android test restarts
+the installed Sol and Ares processes and the test app, then checks for
+copies in both the phone library and the phone’s Sol Drive before and
+after playback. Only then does it test confirmation of an offline copy.
+
 ### Cold extractor startup
 
 The second emulator run reached a playing media session 51 seconds
@@ -215,6 +226,11 @@ lyrics panel, minimizes the player, then retraces page history.
 On API 35, an outside touch-down closed the menu before Android claimed
 the swipe. The Back callback then left the queue too. Touch dismissal
 now waits for a completed tap. Desktop pointer dismissal is unchanged.
+On the same emulator, navigating to a saved artist focused the editable
+filter. One Back gesture left that filter on screen. The selected Library
+tab now receives focus, so opening the artist never requests the keyboard.
+The gesture test checks the original album list position after both
+album and artist navigation.
 The system owns root Back. In-page WebView transitions have no
 interactive predictive preview. Earlier Android versions use the
 activity callback. Page, filter and scroll state stay in memory.
@@ -247,7 +263,7 @@ export ARES_CHROMIUM=/usr/bin/chromium
 export ARES_SHOTS="$(mktemp -d)"
 go test -count=1 -v -run '^Test(RenderedContinuity|RenderedCrossfade|SavedAnchorStreaming|AnchorFirstAndReplay)$' ./internal/node
 go test -count=1 -v -run '^Test(StagedTransport|MediaReconnect|SavedTransport|SavedQueueFallback|SongsInBrowser|RadioReplacesQueue|RadioQueueSyncOrder|StreamingInBrowser|SwitchSongsMidPlayback|RadioButton|TapToSoundThroughMyAnchor|TappedSongStartsWhenPausedBeforeItPlays)$' ./internal/node
-go test -count=1 -v -run '^Test(BackStackInBrowser|SaveAlbumDestinationInBrowser|OfflineAlbumCopy|PlayerSurfaces|ResponsivePlayer|PlayerNavigation|ListenerFlowsInBrowser|PhoneListenerInBrowser|PairedLabelReviewInBrowser|FullPlayerLyricLineShowsInFull|KaraokeLyricsInBrowser|OpeningFullPlayerKeepsPosition|PlayerFillsPhoneScreen|IndexSearchPlayAndPagesInBrowser|FollowAndDiscographyInBrowser|SwipeToPlayNext|FingerTapPlaysSongRowsInBrowser)$' ./internal/node
+go test -count=1 -v -run '^Test(BackStackInBrowser|SaveAlbumDestinationInBrowser|SaveAlbumAfterRestartInBrowser|OfflineAlbumCopy|PlayerSurfaces|ResponsivePlayer|PlayerNavigation|ListenerFlowsInBrowser|PhoneListenerInBrowser|PairedLabelReviewInBrowser|FullPlayerLyricLineShowsInFull|KaraokeLyricsInBrowser|OpeningFullPlayerKeepsPosition|PlayerFillsPhoneScreen|IndexSearchPlayAndPagesInBrowser|FollowAndDiscographyInBrowser|SwipeToPlayNext|FingerTapPlaysSongRowsInBrowser)$' ./internal/node
 ARES_TEST_SOL=/absolute/path/to/sol go test -count=1 -v -run '^Test(DesktopMyAnchor|SwitchMidSong)$' ./e2e
 ```
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/apv022/ares/internal/browsertest"
@@ -72,7 +73,7 @@ func TestOfflineAlbumCopy(t *testing.T) {
 	}
 }
 
-func albumSignals(t *testing.T, n *Node) {
+func albumSignals(t *testing.T, n *Node) func() {
 	t.Helper()
 	// The real album parser and SaveAll queue, with only the external service
 	// and extractor replaced. Both recordings are fresh synthetic signals.
@@ -120,6 +121,7 @@ echo "signal0000$i"
 	if err := os.WriteFile(n.bundled, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
+	return server.Close
 }
 
 func TestSaveAlbumDestinationInBrowser(t *testing.T) {
@@ -180,4 +182,108 @@ func TestSaveAlbumDestinationInBrowser(t *testing.T) {
 	if len(u.page.Errors) > 0 {
 		t.Error(u.page.Errors)
 	}
+}
+
+// Close the first browser and player before asking for a song that has
+// never played. Neither a browser buffer nor a saved queue can satisfy it.
+func TestSaveAlbumAfterRestartInBrowser(t *testing.T) {
+	if browsertest.Executable() == "" || testing.Short() {
+		t.Skip("set ARES_CHROMIUM")
+	}
+	phone, anchor, person, host := anchorPair(t)
+	disableOrigin := albumSignals(t, anchor)
+	dir := filepath.Dir(anchor.bundled)
+	const album = "#artist [data-save-title]"
+	if !t.Run("save", func(t *testing.T) {
+		login, stop, err := listener.Connect(t.Context(), phone.sol, host.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(stop)
+		u := browserPlayer(t, login, 412, 864, true)
+		u.js("location.hash='#yt-album/MPREsignals'")
+		u.wait(`document.querySelector('#artist [data-save-title]')?.textContent==='Save album to My Anchor'`)
+		u.click(album)
+		u.wait(`document.querySelector('#artist [data-save-title]')?.textContent==='Saved on My Anchor'`)
+		if len(anchor.Locals()) != 2 || len(phone.Locals()) != 0 {
+			t.Fatal("wrong library")
+		}
+	}) {
+		return
+	}
+
+	anchor.Stop()
+	anchor.WaitBackground()
+	disableOrigin()
+	// Reject any future origin access. Autoplay may ask for related
+	// songs with --skip-download, which is not an audio request.
+	if err := os.WriteFile(anchor.bundled, []byte(`#!/bin/sh
+for arg; do
+  if [ "$arg" = "--skip-download" ]; then skip=1; fi
+done
+case "${skip:-}:$arg" in
+  1:*list=RDAMVM*) exit 1 ;;
+esac
+echo offline >> "$(dirname "$0")/count"
+exit 1
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(Options{Dir: anchor.dir, Sol: host.Client("ares"), Bundled: anchor.bundled, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restored.Stop)
+	restored.mbIndex().base = "http://127.0.0.1:9"
+	restored.ytmURL = anchor.ytmURL
+	restored.lrclibURL = anchor.lrclibURL
+	verify := func() string {
+		t.Helper()
+		if restored.LibraryDir() != anchor.LibraryDir() || len(restored.Locals()) != 2 || len(phone.Locals()) != 0 {
+			t.Fatal("wrong durable library")
+		}
+		var second string
+		for i := 1; i <= 2; i++ {
+			var item LocalTrack
+			for _, l := range restored.Locals() {
+				if l.Title == fmt.Sprint("Signal ", i) {
+					item = l
+				}
+			}
+			before := anchor.localByID(item.ID)
+			if before == nil || before.Hash != item.Hash || before.Path != item.Path || !filepath.IsLocal(item.Path) ||
+				!bytes.Equal(mustRead(t, filepath.Join(restored.LibraryDir(), item.Path)), toneWAV(10+i)) {
+				t.Fatal("missing or changed track", i)
+			}
+			second = "/api/owned/" + strings.TrimPrefix(item.Hash, "sha256:")
+		}
+		if files, err := os.ReadDir(phone.LibraryDir()); (err != nil && !os.IsNotExist(err)) || len(files) != 0 {
+			t.Fatal("listener has local files")
+		}
+		if string(mustRead(t, filepath.Join(dir, "count"))) != "1\n2\n" {
+			t.Fatal("repeated acquisition")
+		}
+		return second
+	}
+	path := verify()
+	var opened atomic.Bool
+	login := meteredAnchor(t, restored, person, host, func(w http.ResponseWriter, r *http.Request, h http.Handler) {
+		if r.URL.Path == path {
+			opened.Store(true)
+		}
+		h.ServeHTTP(w, r)
+	})
+	u := browserPlayer(t, meterURL(t, login), 412, 864, true)
+	u.watchAudio()
+	u.click("#bottom-nav [data-tab=library]")
+	u.wait(`document.querySelector('#library-list [aria-label="Play Signal 2 by Test Lab"]')`)
+	u.click("#library-tabs [data-lib=albums]")
+	u.wait(`document.querySelector('.album-head')?.textContent.includes("Saved on My Anchor")`)
+	u.js(`begin();document.querySelector('#library-list [aria-label="Play Signal 2 by Test Lab"]').click()`)
+	u.wait(`marks.pcm>0 && document.querySelector('#np-title').textContent==='Signal 2' && framesCaptured()>36000`)
+	u.shot("anchor-restart")
+	if !opened.Load() || verify() != path {
+		t.Fatal("unheard song did not use the Anchor file")
+	}
+	t.Log("Anchor restart with origin off: both files byte-identical, unheard Signal 2 rendered via owned path, two original acquisitions, zero phone files")
 }

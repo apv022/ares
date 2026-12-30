@@ -81,6 +81,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0")) or 0) or b"{}")
         if self.path.startswith("/paired/"):
+            if Path(log + ".origin-off").exists():
+                return self.send(503, b"{}", "application/json")
             if body.get("browseId") == "MPREsignals":
                 return self.send(200, json.dumps(calibration(True)).encode(), "application/json")
             if body.get("query", "").lower() == "calibration" and body.get("params") == SONGS:

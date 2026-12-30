@@ -3,6 +3,10 @@
 set -eu
 test "$1" = -I && test "$5" = yt_dlp
 for last; do :; done
+case "$last" in
+  'https://music.youtube.com/watch?v=signal0000'[12])
+    if [ -f "$work/origin-off" ]; then echo origin-off >> "$work/requests"; exit 1; fi ;;
+esac
 # Ares warms yt-dlp's cache with a lookup that downloads nothing (starttime.go).
 # Songs looked up ahead (prepare.go) download nothing either; this stand-in writes no
 # details, so the tap downloads as usual.

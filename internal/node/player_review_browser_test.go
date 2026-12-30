@@ -685,6 +685,9 @@ func TestBackStackInBrowser(t *testing.T) {
 	u.click("#p-cover")
 	u.click("#np-artist")
 	u.wait(`!player() && el("library-filter").value==="Glass Harbor"`)
+	// Autofocusing the filter summons the Android keyboard, consuming
+	// the first Back gesture on an artist opened from Now Playing.
+	u.js(`if (document.activeElement.dataset.lib !== "saved") throw Error("Artist destination focused " + document.activeElement.id)`)
 	u.js("back()")
 	u.wait(`el("library-filter").value==="Night Drive" && el("library-list").querySelector(".album-head")`)
 	u.js("back()")

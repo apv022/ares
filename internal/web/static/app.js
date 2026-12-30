@@ -3969,7 +3969,9 @@
   }
   function focusSaved(item, tab) {
     const head = tab === 'albums' && [...$('library-list').querySelectorAll('.album-head')].find(h => h.dataset.album === albumKey(item));
-    const target = head || $('library-filter');
+    // Opening an artist is navigation. Focusing the search field opens
+    // the Android keyboard and consumes Back before the list can return.
+    const target = head || $('library-tabs').querySelector('[aria-pressed="true"]');
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: 'nearest' });
   }

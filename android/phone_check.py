@@ -399,6 +399,9 @@ def crossfade_check():
     tap("Open player")
     tap("Generator")
     wait("artist visible outside player", find_label("Play Signal 1 by Generator"), 20)
+    (out / "phone-go-artist.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+    if "mInputShown=true" in shell("dumpsys", "input_method"):
+        raise RuntimeError("opening the saved artist brought up the keyboard")
     edge_back(right=True)
     wait("system Back restored album scroll position from artist", album_restored, 25)
     print("PASS WebView crossfade and Android album/artist navigation", flush=True)

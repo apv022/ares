@@ -1,4 +1,5 @@
 """Disposable Android CI only. Real Sol pairing and private original audio."""
+import hashlib
 import http.client
 import io
 import json
@@ -123,11 +124,22 @@ def main(tmp):
 
     sol("init", "--name", "Studio", "--device", "Anchor", "--listen", "127.0.0.1:18951",
         "--ui", "127.0.0.1:18952", "--transport", "clearnet", "--files", tmp + "/drive")
-    proc = sp.Popen([work / "sol", "run", *suffix], env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+
+    def launch():
+        return sp.Popen([work / "sol", "run", *suffix], env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+
+    def restart():
+        nonlocal proc
+        proc.terminate()
+        proc.wait(timeout=20)
+        proc = launch()
+        wait("restarted Sol and managed Ares", lambda: sol("do", "ares.status", "--json"), 40)
+
+    proc = launch()
     try:
         seed(sol)
         if "--host-only" not in sys.argv:
-            device(sol, Path(tmp) / "drive")
+            device(sol, Path(tmp) / "drive", restart)
     finally:
         proc.terminate()
         proc.wait(timeout=20)
@@ -301,7 +313,7 @@ def phone_files():
                  "if [ -d files/Music ]; then find files/Music -type f; fi").splitlines()
 
 
-def device(sol, drive):
+def device(sol, drive, restart):
     if shell("getprop", "ro.kernel.qemu") != "1" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise RuntimeError("Disposable CI emulator required")
     for command in ("wm size 1080x2340", "wm density 480", "settings put system font_scale 1.0",
@@ -539,13 +551,34 @@ def device(sol, drive):
     if trace.read_text().splitlines().count("audio") != 1:
         raise RuntimeError("Library replay fetched audio again")
     print("PASS one host-only query, one authorized audio request, local replay")
-    album_on_anchor(drive, trace)
+    album_on_anchor(sol, drive, trace, restart)
     move(drive)
     link.shutdown()
     link.server_close()
 
 
-def album_on_anchor(drive, trace):
+def check_album(sol, drive, trace):
+    # Both the physical files and the library records must survive. Neither
+    # bookmarks nor a copy in the player's transient cache qualifies.
+    runs = trace.read_text().splitlines()
+    if runs.count("signal1") != 1 or runs.count("signal2") != 1 or "origin-off" in runs:
+        raise RuntimeError("album contacted the extractor again")
+    expected = sorted(hashlib.sha256((work / f"signal{i}.wav").read_bytes()).hexdigest() for i in (1, 2))
+    files = (drive / "Ares" / "Music").rglob("*.wav")
+    digests = sorted(hashlib.sha256(f.read_bytes()).hexdigest() for f in files)
+    if digests != sorted(expected + [hashlib.sha256((work / "original.wav").read_bytes()).hexdigest()]):
+        raise RuntimeError("wrong files in Anchor Ares/Music")
+    items = json.loads(sol("do", "ares.library", "--json"))
+    saved = [item for item in items if item.get("album") == "Calibration" and item.get("local_file")
+             and item.get("available") and not item.get("elsewhere")]
+    if sorted(i["track_record"]["media"]["hash"] for i in saved) != ["sha256:" + x for x in expected]:
+        raise RuntimeError("album is not in the Anchor's saved library")
+    if phone_files() or shell("run-as", "app.sol", "find", "files/SolDrive", "-type", "f", "-iname", "*.wav"):
+        raise RuntimeError("paired play persisted phone audio")
+    return sorted(i["track"] for i in saved)
+
+
+def album_on_anchor(sol, drive, trace, restart):
     # A dedicated, synthetic search with two entries in one album.
     shell("cmd", "media_session", "dispatch", "pause")
     control("Search music field")
@@ -562,21 +595,36 @@ def album_on_anchor(drive, trace):
     control("Save album to My Anchor")
     wait("album saved on My Anchor", lambda: any(t == "Saved on My Anchor" for t, _ in screen_labels()), 50)
     capture("anchor-album-saved")
-    runs = trace.read_text().splitlines()
-    copies = list((drive / "Ares" / "Music").rglob("*.wav"))
-    if runs.count("signal1") != 1 or runs.count("signal2") != 1 or len(copies) != 3 or phone_files():
-        raise RuntimeError("wrong album destination or duplicate recording")
+    ids = check_album(sol, drive, trace)
     print("PASS Save album created two Anchor tracks and zero phone files", flush=True)
+    # Neither song has ever played. Disable just the disposable album
+    # origin, then restart both processes without changing user state.
+    (work / "origin-off").touch()
+    Path(os.environ["ARES_SONG_FIXTURE_LOG"] + ".origin-off").touch()
+    shell("am", "force-stop", "io.solarae.ares")
+    restart()
+    if check_album(sol, drive, trace) != ids:
+        raise RuntimeError("Anchor restart changed the track IDs")
+    shell("am", "start", "-W", "-n", "io.solarae.ares/.MainActivity")
+    control("Library")
+    control("Albums")
+    reveal("Play Signal 2 by Test Lab")
+    control("Play Signal 2 by Test Lab")
+    playback(3, minimum=500, title="Signal 2")
+    shell("cmd", "media_session", "dispatch", "pause")
+    playback(2, title="Signal 2")
+    capture("anchor-album-restart")
+    if check_album(sol, drive, trace) != ids:
+        raise RuntimeError("unheard song changed the saved album")
+    print("PASS unheard Signal 2 after restart with origin off, both hashes and IDs unchanged, zero phone library or Sol Drive WAVs", flush=True)
     reveal("Download to this phone")
     control("Download to this phone")
     control("Cancel")
-    if phone_files():
-        raise RuntimeError("cancel created a local copy")
+    check_album(sol, drive, trace)
     control("Download to this phone")
     control("Download")
     wait("confirmed offline copy", lambda: any("Available offline on this phone" in t for t, _ in screen_labels()), 60)
     capture("anchor-album-offline")
-    import hashlib
     digests = shell("run-as", "io.solarae.ares", "sh", "-c", r"find files/Music -type f -name '*.wav' -exec sha256sum {} \;")
     expected = sorted(hashlib.sha256((work / ("signal%d.wav" % i)).read_bytes()).hexdigest() for i in (1, 2))
     if sorted(line.split()[0] for line in digests.splitlines()) != expected:
