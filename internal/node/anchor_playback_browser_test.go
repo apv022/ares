@@ -122,7 +122,7 @@ func TestSavedAnchorStreaming(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg required")
 	}
-	for _, profile := range []string{"m4a", "flac", "paced", "cut"} {
+	for _, profile := range []string{"m4a", "flac", "paced", "cut", "decode"} {
 		t.Run(profile, func(t *testing.T) {
 			format := "m4a"
 			if profile == "flac" {
@@ -178,7 +178,11 @@ func TestSavedAnchorStreaming(t *testing.T) {
 					if rg != "" && !strings.HasPrefix(rg, "bytes=0-") {
 						ranged.Store(true)
 					} else {
-						if calls.Add(1) == 1 {
+						// Keep zero-based reads gated even when a seek hands
+						// off to the native decoder for MP4 header parsing.
+						// Otherwise a fast loopback can supply the whole file
+						// before the decoder needs a nonzero range.
+						if calls.Add(1) == 1 || profile == "m4a" {
 							if profile == "paced" {
 								time.Sleep(725 * time.Millisecond)
 							}
@@ -190,9 +194,35 @@ func TestSavedAnchorStreaming(t *testing.T) {
 			})
 			u := openPlayerPage(t, meterURL(t, login), 412, 864, true)
 			u.watchAudio()
+			if profile == "decode" {
+				// A fast connection and slow full decode must not discard a
+				// playable prefix or make a second network request. Keep the
+				// full PCM unavailable past the normal 1.6 s network deadline.
+				resume()
+				u.js(`(()=>{
+					const ctx=new AudioContext(), decode=ctx.decodeAudioData.bind(ctx);
+					const gate=new Promise(resolve=>window.finishDecode=resolve);
+					ctx.decodeAudioData=async data=>{
+						const full=data.byteLength>1000000;
+						const pcm=await decode(data);
+						if(full){window.fullWaiting=true;await gate}
+						return pcm
+					};
+				})()`)
+			}
 			u.js(`begin();document.querySelector('[aria-label="Play playlist Night Waves"]').click()`)
 			u.wait("marks.pcm>0")
 			t.Logf("first rendered audio with %d/%d bytes sent via %d initial requests", sent.Load(), first.Size, calls.Load())
+			if profile == "decode" {
+				u.wait("window.fullWaiting && framesCaptured()>90000")
+				if calls.Load() != 1 || acquire.Load() != 0 || sent.Load() != first.Size {
+					t.Fatal("unexpected retry while waiting for the full decode")
+				}
+				u.js("finishDecode()")
+				u.wait("framesCaptured()>120000")
+				u.wait("!document.querySelector('#audio').hasAttribute('src') && document.body.classList.contains('is-playing')")
+				return
+			}
 			if sent.Load() >= first.Size || calls.Load() != 1 || acquire.Load() != 0 {
 				t.Error("saved tap fetched file twice, waited for transfer, or initiated acquisition")
 			}
@@ -217,8 +247,9 @@ func TestSavedAnchorStreaming(t *testing.T) {
 			if format == "m4a" {
 				u.js("aresNativeControl('seek:47000')")
 				u.wait("document.querySelector('#audio').currentTime>47 && !document.querySelector('#audio').seeking && !document.querySelector('#audio').paused")
-				if !ranged.Load() {
-					t.Error("expected range seek")
+				t.Logf("seek to 47s with %d of %d bytes sent from the start, nonzero range=%t", sent.Load(), first.Size, ranged.Load())
+				if !ranged.Load() || sent.Load() >= first.Size {
+					t.Error("expected range seek before full transfer")
 				}
 			}
 			resume()

@@ -4806,7 +4806,7 @@
     if (state.listener) $('get-music')?.remove();
     for (const b of $('mode').children) b.setAttribute('aria-pressed', String(b.dataset.mode === c.mode));
     $('s-discovery').checked = c.discovery;
-    $('s-cf').value = c.crossfade_s || 0; $('s-cf-out').textContent = c.crossfade_s ? c.crossfade_s + ' s' : 'Off';
+    $('s-cf').value = c.crossfade_s || 0; describeFade();
     $('s-gapless').checked = c.gapless; $('s-normalize').checked = c.normalize; $('s-autoplay').checked = c.autoplay; $('s-covers').checked = !c.no_covers;
     $('s-private').checked = isPrivate();
     act('ares.lyrics_lrclib', {}).then((r) => { $('s-lrclib').checked = !!r.on; }).catch(() => {});
@@ -4867,7 +4867,12 @@
   $('s-index-add').addEventListener('submit', guard(async (e) => { e.preventDefault(); const u = $('s-index-url').value.trim(); if (!u) return; await act('ares.index_add', { url: u }); $('s-index-url').value = ''; loadSettings(); }));
   $('s-index-none').addEventListener('click', guard(async () => { await act('ares.index_remove', { url: 'all' }); loadSettings(); }));
   $('s-index-defaults').addEventListener('click', guard(async () => { await act('ares.index_defaults'); loadSettings(); }));
-  $('s-cf').addEventListener('input', () => { const v = Number($('s-cf').value); $('s-cf-out').textContent = v ? v + ' s' : 'Off'; });
+  function describeFade() {
+    const v = Number($('s-cf').value);
+    $('s-cf-out').textContent = v ? v + ' s' : 'Off';
+    $('s-cf').setAttribute('aria-valuetext', v ? v + (v === 1 ? ' second' : ' seconds') : 'Off');
+  }
+  $('s-cf').addEventListener('input', describeFade);
   function refreshTransition() {
     stopFade();
     if (audio === sequence && (!cfg().gapless || cfg().crossfade_s)) sequence.fallback();

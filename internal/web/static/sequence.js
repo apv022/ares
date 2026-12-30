@@ -76,13 +76,18 @@ class AresSequence extends EventTarget {
   async readClip(slot, response, size) {
     const bytes = new Uint8Array(size);
     const reader = response.body.getReader();
-    let used = 0, decoding = false, tryAt = Math.min(32 * 1024, Math.ceil(size / 2));
+    const large = size > 256 * 1024;
+    const aac = response.headers.get('Content-Type')?.startsWith('audio/mp4');
+    let used = 0, decoding = false, tried = false;
+    let tryAt = large && aac ? 80 * 1024 : Math.min(32 * 1024, Math.ceil(size / 2));
     const extend = async end => {
-      decoding = true;
+      tried = decoding = true;
       tryAt = end + Math.min(16 * 1024, Math.ceil(end * .5));
       try {
         const head = await this.ctx.decodeAudioData(bytes.slice(0, end).buffer);
-        if (slot !== this.track || slot.received) return;
+        // A fast transfer can complete before a slow decoder. Its opening
+        // buffer still matters until the final PCM is actually available.
+        if (slot !== this.track || (slot.buffer && !slot.partial)) return;
         if (head.numberOfChannels > 2 || head.duration > this.maxLength) return this.fallback();
         if (head.duration < .15 || head.duration <= (slot.buffer?.duration || 0)) return;
         this.installBuffer(slot, head, true);
@@ -95,9 +100,12 @@ class AresSequence extends EventTarget {
     // Bytes can arrive in a burst while the previous block is decoding,
     // then stop. Check on the playback clock as well as on new data.
     slot.refill = () => {
-      if (slot !== this.track || slot.received || decoding || used < tryAt) return;
+      if (slot !== this.track || decoding || used < tryAt) return;
+      if (slot.received && (tried || !large)) return;
       if (slot.partial && (this.paused || this.currentTime < slot.buffer.duration * .5)) return;
-      extend(used);
+      // A single read can contain megabytes on a LAN. Start with a small
+      // portion even then, so first sound need not wait for a song's PCM.
+      extend(tried ? used : Math.min(used, 192 * 1024));
     };
     try {
       for (;;) {
@@ -152,6 +160,7 @@ class AresSequence extends EventTarget {
     }
     const data = remote ? await this.readClip(slot, response, size) : await response.arrayBuffer();
     if (signal.aborted) return;
+    slot.received = true;
     if (!slot.entry.durationMs) {
       const length = await this.measure(data, signal);
       if (signal.aborted) return;
@@ -180,7 +189,12 @@ class AresSequence extends EventTarget {
     if (!this.track.buffer) {
       // Local decoding has a short deadline. Don't cancel a slow Anchor
       // round trip before it has a chance to deliver the opening frames.
-      this.timeout = setTimeout(fallback, url.startsWith('/api/owned/') ? 1600 : 550);
+      this.timeout = setTimeout(() => {
+        // If all bytes are already here, restarting the request only
+        // competes with the decoder. Give it one bounded grace period.
+        if (this.track?.received) this.timeout = setTimeout(fallback, 1200);
+        else fallback();
+      }, url.startsWith('/api/owned/') ? 1600 : 550);
     }
   }
 

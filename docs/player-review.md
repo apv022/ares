@@ -38,7 +38,7 @@ browsers reporting 2 GiB of memory or less). My Anchor uses tighter
 limits of 6 MiB and 240 seconds for AAC LC in MP4, or 2 MiB and
 30 seconds for FLAC and WAV. The low-memory limit still applies.
 
-I also measured the same AAC joins through My Anchor. On `c4c9a57` the
+The same AAC joins were measured through My Anchor. On `c4c9a57` the
 range player started promptly but added 24 ms for the ordinary M4A
 and 120 ms for the fragmented file. Both paired joins now measured
 zero extra samples. The player decodes opening frames as they arrive
@@ -48,8 +48,17 @@ next network read to check for more frames. A paced test exposed a
 68 ms dropout when the additional bytes had already arrived. The
 playback timer now checks those bytes too.
 
-A 550 ms local or 1.6 s remote initial decode timeout switches to the
-ordinary media player. Large or unsupported files, downloads in
+A fast transfer can finish before the browser has decoded the opening
+audio. On `f5d7c5a` this discarded an already playable buffer. One
+three-minute paired run under load measured a 56 ms gap. Delaying the
+full decode reproduced a 64 ms gap. The player now decodes at most
+192 KiB for its first attempt and keeps that audio available until the
+full PCM is ready. Both the delayed-decode test and an uninterrupted
+three-minute paired AAC run then measured zero added samples at the join.
+
+A 550 ms local or 1.6 s remote opening timeout switches to the ordinary
+media player. If all bytes have arrived, the decoder gets up to 1.2 s
+more before restarting. Large or unsupported files, downloads in
 progress, resumed remote positions and queues added after a single
 track starts also use that player. A seek outside the current buffer
 can reopen the source by range. These fallback joins can gap. The
@@ -107,7 +116,8 @@ AudioWorklet sees output. On review commit `2d439a3` the scheduled
 decoder requested the start twice, once as a full fetch and again
 as a media element after a 550 ms timeout. M4A took 623 ms to render
 and a short FLAC took 605 ms. Both now start during the first response.
-One local run follows. Times are milliseconds since the UI action.
+The table records an earlier local run on `c4c9a57`, before the
+paired AAC scheduling change. Times are milliseconds since the UI action.
 Network timings come from Resource Timing and the first nonzero output
 comes from the worklet. Event delivery can reorder adjacent marks.
 
@@ -119,7 +129,12 @@ comes from the worklet. Event delivery can reorder adjacent marks.
 | First saved replay | 33 | 46 | 91 | 95 | Normal response |
 | Two warm replays | Reused | Reused | 85, 68 | 88, 72 | Existing transient buffer |
 
-Seeking to second 47 while the M4A was held required a range request.
+The current M4A test keeps every response starting at byte zero
+gated at 96 KiB. Seeking to second 47 reopened the header and used
+a nonzero range with only 196,608 bytes transferred from the start.
+The initial play used one request. A separate run holds back the
+decoder result even after network delivery has finished and requires
+the opening PCM to keep playing without a second request.
 The FLAC test compares decoded samples across the prefix boundary.
 A separate 180-second AAC test delays the first response by 725 ms,
 holds it at 96 KiB, then paces delivery. The player started with 98,304
@@ -257,7 +272,11 @@ from the checkout, adjusting the paths to the two files as needed.
 
 The Android APK checks workflow builds a test APK with disposable keys.
 Its API 35 emulator uses the app's own WebView, yt-dlp and media session,
-and exercises both This device and paired mode. Inspect the specific
+and exercises both This device and paired mode. The Settings check
+selects four seconds and checks the actual WebView ramp window and
+advancing playhead. An earlier assertion only checked a read-only
+value that was visible in the capture but missing from the list of
+enabled Android controls. Inspect the specific
 head's run and its `android-review-<sha>` artifact for native results.
 Chromium PCM measurements do not establish Android speaker, Bluetooth,
 lock-screen, TalkBack or OEM background behavior. A physical-device check

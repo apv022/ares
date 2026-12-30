@@ -451,7 +451,8 @@ dialog.np .trow .icon-btn, dialog.np .qrow .icon-btn { color: rgb(255 255 255 / 
   .top-card { flex-direction: column; align-items: flex-start; padding: 16px; }
   .artist-hero { flex-direction: column; align-items: flex-start; padding: 20px; gap: 16px; }
   .art.hero { width: 160px; }
-  .menu { left: 8px !important; right: 8px; bottom: calc(8px + var(--safe-bottom, env(safe-area-inset-bottom))); top: auto !important; max-width: none; border-radius: 18px; padding: 8px; }
+  .menu { left: 8px !important; right: 8px; bottom: calc(8px + var(--safe-bottom, env(safe-area-inset-bottom))); top: auto !important; max-width: none; border-radius: 18px; padding: 8px;
+    max-height: min(84dvh, calc(100dvh - 40px - var(--safe-top, 0px) - var(--safe-bottom, 0px))); overscroll-behavior: contain; }
   .menu-item { min-height: 50px; font-size: 16px; }
   .np-tool span { font-size: 11px; }
   .qrow [data-act="Play now"] { display: none; }

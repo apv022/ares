@@ -478,7 +478,7 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		if err := js("{ const r = document.getElementById('s-cf'); r.value = '3'; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')) }"); err != nil {
 			return err
 		}
-		if err := wait("document.getElementById('s-cf-out').textContent === '3 s'"); err != nil {
+		if err := wait("document.getElementById('s-cf-out').textContent === '3 s' && document.getElementById('s-cf').getAttribute('aria-valuetext') === '3 seconds'"); err != nil {
 			return err
 		}
 		if err := click("#s-private"); err != nil {
@@ -534,7 +534,7 @@ mkdir -p "$(dirname "$p")" && cp "`+found+`" "$p"
 		if err := js("{ const r = document.getElementById('s-cf'); r.value = '0'; r.dispatchEvent(new Event('change')) }"); err != nil {
 			return err
 		}
-		if err := wait("document.getElementById('s-cf-out').textContent === 'Off'"); err != nil {
+		if err := wait("document.getElementById('s-cf-out').textContent === 'Off' && document.getElementById('s-cf').getAttribute('aria-valuetext') === 'Off'"); err != nil {
 			return err
 		}
 		if err := js("document.getElementById('settings').close()"); err != nil {

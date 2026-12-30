@@ -330,7 +330,9 @@ def crossfade_check():
     else:
         raise RuntimeError("Crossfade slider not found " + repr(on_screen()))
     shell("input", "tap", str(x + (r-x)//3), str((y+bottom)//2))
-    wait("set crossfade in Settings", find_label(".*[345] s.*"), 20)
+    # WebView can omit the read-only output from the enabled nodes.
+    # Check the actual fade duration below, not just the slider label.
+    wait("Settings after setting four seconds", find_label("Done"), 20)
     (out / "phone-crossfade.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     tap("Done")
     tap("Library")
@@ -344,6 +346,10 @@ def crossfade_check():
                          adb("logcat", "-d", "-s", "chromium:I"))
     ramp = wait("both WebView decoders advanced with nonzero gain", fading, 24)
     print("WebView overlap window %s s, incoming at %s s, gain fraction %s" % ramp.groups(), flush=True)
+    duration, incoming, fraction = map(float, ramp.groups())
+    if not (3.70 <= duration <= 4.05 and incoming > 0 and 0 < fraction < 1):
+        raise RuntimeError("WebView did not use the four-second crossfade selected in Settings")
+    print("PASS four-second setting reached the WebView mixer", flush=True)
     playing("Signal 2", 12)
     shell("cmd", "media_session", "dispatch", "pause")
     tap("Open player")
