@@ -275,10 +275,6 @@ def radio_check(log):
     shell("cmd", "media_session", "dispatch", "next")
     playing("Circuit One", 60)
     print("PASS first skip plays the radio queue", flush=True)
-    # Check what Android actually painted in the very same evidence frames.
-    sp.run(["go", "run", str(Path(__file__).parent / "test/queue_pixels.go"),
-            str(out / "phone-queue.png"), str(out / "phone-radio.png")], check=True)
-    print("PASS no repeated queue tiles", flush=True)
     shell("cmd", "media_session", "dispatch", "pause")
     tap("More for this track")
     wait("radio track menu", find_label("Start radio"), 20)
@@ -286,6 +282,11 @@ def radio_check(log):
     edge_back(right=True)
     wait("Back dismissed the menu only", lambda: not find_label("Start radio")() and find_label("Back to player.*")(), 20)
     (out / "phone-back-queue.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+    # A menu tile can repeat above the menu even when the queue is clean.
+    frames = ("phone-queue.png", "phone-radio.png", "phone-menu.png", "phone-back-queue.png")
+    sp.run(["go", "run", str(Path(__file__).parent / "test/queue_pixels.go"),
+            *(str(out / frame) for frame in frames)], check=True)
+    print("PASS no repeated queue tiles or menu fragments", flush=True)
     edge_back()
     wait("Back returned from queue to cover", find_label("Shuffle"), 20)
     edge_back(right=True)

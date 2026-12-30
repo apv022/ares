@@ -49,7 +49,9 @@
 - The fourth emulator passed those controls, skip, restart, and paired
   checks. The Android screenshots still repeated tiles of the old view.
   Isolated panel painting and added a PNG check that rejects both affected
-  images. Confirm the screenshots on the candidate head.
+  images. On `c49583c` a menu row repeated two tiles above itself
+  despite the queue check passing. Isolate the menu too and check
+  all four frames for copies one or two tiles away.
 - Linux `make check`, installer checks and Android arm64 Go builds ran locally.
   [Reproduction, screenshots and limits](docs/player-review.md). See Android
   APK checks for native emulator results on the review branch. Physical

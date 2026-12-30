@@ -1,6 +1,5 @@
-// Check the rendered Android CI queue, including what accessibility cannot
-// see. A WebView regression painted strips of the previous page over the
-// controls and duplicated text exactly one 512-pixel raster tile below it.
+// Check what Android actually painted in the player queue and its menu.
+// The CI WebView has repeated strips one or two raster tiles away.
 package main
 
 import (
@@ -11,31 +10,44 @@ import (
 	"os"
 )
 
-// Neither fixture has two lines a tile apart. Look for multiple scanlines
-// with matching bright glyphs, ignoring the dark gradient and sparse noise.
+// These fixtures have no repeated glyphs a tile apart. A partial copy can
+// appear above or below the original, so measure the smaller bright run.
+// A 512-pixel tile can have a one-pixel overlap on both edges.
 func repeatedLines(im image.Image) int {
 	b := im.Bounds()
-	const tile = 512
-	bright := func(x, y int) bool {
-		_, g, _, _ := im.At(x, y).RGBA()
-		return g >= 192*257
+	w, h := b.Dx(), b.Dy()
+	mask := make([]bool, w*h)
+	counts := make([]int, h)
+	for y := h / 6; y < h; y++ {
+		for x := 0; x < w; x++ {
+			_, g, _, _ := im.At(x+b.Min.X, y+b.Min.Y).RGBA()
+			if g >= 192*257 {
+				mask[y*w+x] = true
+				counts[y]++
+			}
+		}
 	}
-	lines := 0
-	for y := b.Min.Y + b.Dy()/6 + tile; y < b.Max.Y; y++ {
-		count, same := 0, 0
-		for x := b.Min.X; x < b.Max.X; x++ {
-			if bright(x, y) {
-				count++
-				if bright(x, y-tile) {
+	worst := 0
+	for _, delta := range []int{510, 512, 1020, 1024} {
+		lines := 0
+		for y := h/6 + delta; y < h; y++ {
+			count := min(counts[y], counts[y-delta])
+			if count < 12 {
+				continue
+			}
+			same := 0
+			for x := 0; x < w; x++ {
+				if mask[y*w+x] && mask[(y-delta)*w+x] {
 					same++
 				}
 			}
+			if same*100 > 88*count {
+				lines++
+			}
 		}
-		if count >= 12 && same*100 > 88*count {
-			lines++
-		}
+		worst = max(worst, lines)
 	}
-	return lines
+	return worst
 }
 
 func main() {
@@ -52,7 +64,7 @@ func main() {
 		n := repeatedLines(im)
 		fmt.Printf("%s at %dx%d, repeated lines %d\n", path, im.Bounds().Dx(), im.Bounds().Dy(), n)
 		if n >= 8 {
-			log.Fatal("repeated queue rendering in ", path)
+			log.Fatal("repeated player rendering in ", path)
 		}
 	}
 }
