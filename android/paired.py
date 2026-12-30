@@ -612,9 +612,15 @@ def album_on_anchor(sol, drive, trace, restart):
     control("Albums")
     reveal("Play Signal 2 by Test Lab")
     control("Play Signal 2 by Test Lab")
-    playback(3, minimum=500, title="Signal 2")
+    # A playing MediaSession publishes a base position and a speed. Wait
+    # for pause to publish a second position before measuring progress.
+    start = playback(3, minimum=1, title="Signal 2")
+    if start > 15000:
+        raise RuntimeError("unheard song did not start near the beginning")
+    time.sleep(2.5)
     shell("cmd", "media_session", "dispatch", "pause")
-    playback(2, title="Signal 2")
+    stopped = playback(2, minimum=start + 1000, title="Signal 2")
+    print("PASS unheard Signal 2 advanced from %d to %d ms after Anchor restart" % (start, stopped), flush=True)
     capture("anchor-album-restart")
     if check_album(sol, drive, trace) != ids:
         raise RuntimeError("unheard song changed the saved album")
