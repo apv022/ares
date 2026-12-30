@@ -121,6 +121,16 @@ after a restart, then exposed a swipe that snapped back. The test now
 requires both a visible timed marker from the local fixture and a
 return control near the top, then checks Back, radio and a system skip.
 
+The fourth run passed those actions, but the saved Android screens
+showed repeated parts of the queue. A separate paint layer now isolates
+the second page while it is visible. The native test also checks the
+two queue images for text repeated exactly one 512-pixel tile away.
+It detected 126 repeated scanlines before Radio and 16 afterwards on
+those two original screenshots. The same screens in desktop Chromium
+with software GPU rendering had zero. To check an extracted CI artifact
+locally, run `go run android/test/queue_pixels.go acceptance/phone-{queue,radio}.png`
+from the checkout, adjusting the paths to the two files as needed.
+
 The Android APK checks workflow builds a test APK with disposable keys.
 Its API 35 emulator uses the app's own WebView, yt-dlp and media session,
 and exercises both This device and paired mode. Inspect the specific

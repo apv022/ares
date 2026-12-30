@@ -16,7 +16,9 @@ The Android notification keeps its wake lock during buffering and
 starts the timeline only when playback actually advances.
 Check the lyrics screenshot, too. Native snap could roll a deliberate
 slow pull back to the artwork. Complete that scroll on release and keep
-the inactive sheet out of the focus order.
+the inactive sheet out of the focus order. Keep the second page on its own
+paint layer. Inspect both Android queue screenshots. The fourth emulator
+run had correct controls but repeated raster tiles, now checked from PNGs.
 The session fields for radio replacement are optional. Read legacy sessions,
 but do not allow stale autosaves to undo a replacement. Check the Android APK
 checks run for the specific head, then verify hardware output and lock-screen

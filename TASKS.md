@@ -19,6 +19,10 @@
   Reproduced it with a slow touch drag in Chromium, then verified the fix.
   The emulator now requires a visible timed line and a return control
   near the top of the screen.
+- The fourth emulator passed those controls, skip, restart, and paired
+  checks. The Android screenshots still repeated tiles of the old view.
+  Isolated panel painting and added a PNG check that rejects both affected
+  images. Confirm the screenshots on the candidate head.
 - Linux `make check`, installer checks and Android arm64 Go builds ran locally.
   [Reproduction, screenshots and limits](docs/player-review.md). See Android
   APK checks for native emulator results on the review branch. Physical

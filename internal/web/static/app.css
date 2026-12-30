@@ -791,7 +791,7 @@ input[type="search"], .openlink input, .lib-controls select { border-radius: 999
 @media (prefers-reduced-motion: reduce) { .trow-main:active, .tile-main:active { transform: none; } }
 
 /* Full player as a sheet that follows the finger (see verticalDrag in app.js). */
-dialog.np { will-change: transform; }
+dialog.np.moving { will-change: transform; }
 dialog.np .np-panel { touch-action: pan-y; }
 dialog.np.drag[open] { animation: none; }
 dialog.np.moving::backdrop { background: transparent; }
@@ -819,6 +819,9 @@ html:has(dialog.np[open]), body:has(dialog.np[open]) { overflow: hidden; }
 .np-main, .np-sheet { height: 100%; box-sizing: border-box; scroll-snap-align: start; scroll-snap-stop: always; }
 .np-main { padding-inline: clamp(20px, 4vw, 52px); }
 .np-sheet { display: flex; flex-direction: column; max-width: 760px; margin: auto; padding-inline: clamp(14px, 4vw, 32px); }
+/* Keep the active second page on its own layer. Android WebView can
+   otherwise reuse tiles of the cover when the queue replaces lyrics. */
+.np-sheet:not([inert]) { contain: paint; transform: translateZ(0); }
 .np-strip { display: flex; align-items: center; gap: 8px; min-height: 60px; }
 .np-strip .icon-btn { width: 44px; flex: none; }
 .np-strip button { min-height: 44px; height: 44px; color: white; }

@@ -266,6 +266,10 @@ def radio_check(log):
     shell("cmd", "media_session", "dispatch", "next")
     playing("Circuit One", 60)
     print("PASS first skip plays the radio queue", flush=True)
+    # Check what Android actually painted in the very same evidence frames.
+    sp.run(["go", "run", str(Path(__file__).parent / "test/queue_pixels.go"),
+            str(out / "phone-queue.png"), str(out / "phone-radio.png")], check=True)
+    print("PASS no repeated queue tiles", flush=True)
 
 
 if __name__ == "__main__":
