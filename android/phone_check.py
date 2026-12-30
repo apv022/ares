@@ -303,6 +303,42 @@ def edge_back(right=False):
     shell("input", "swipe", str(x), str(y), str(width // 2), str(y), "280")
 
 
+def tap_signal_album(width, height):
+    """WebView can expose Play underneath the fixed player or the Home tab."""
+    find = find_label("Play album Calibration")
+    last = [None]
+
+    def visible():
+        bounds = find()
+        if bounds:
+            x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
+            print("Calibration Play", bounds, flush=True)
+            # Aim at the middle of the list, clear of the header and bottom chrome.
+            if height * .16 < y and b < height * .79 and b - y > 40:
+                same = last[0] == bounds
+                last[0] = bounds
+                return ((x+r)//2, (y+b)//2) if same else None
+            if last[0] is None:
+                (out / "phone-album-covered.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+        last[0] = None
+        start, end = (.40, .65) if bounds and y <= height * .16 else (.68, .41)
+        shell("input", "swipe", str(width//2), str(int(height*start)),
+              str(width//2), str(int(height*end)), "550")
+
+    x, y = wait("album button clear of player and Home", visible, 45)
+    (out / "phone-album-target.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+    adb("logcat", "-c")
+    shell("input", "tap", str(x), str(y))
+
+    def restored():
+        bounds = find()
+        if not bounds:
+            return False
+        _, top, _, bottom = map(int, re.findall(r"-?\d+", bounds))
+        return abs((top+bottom)//2 - y) < height * .02
+    return restored
+
+
 def crossfade_check():
     """WebView playheads and MediaSession only. CI has no audio sink."""
     shell("am", "force-stop", "io.solarae.ares")
@@ -337,9 +373,7 @@ def crossfade_check():
     tap("Done")
     tap("Library")
     tap("Albums")
-    wait("local signal album", find_label("Play album Calibration"), 30)
-    adb("logcat", "-c")
-    tap("Play album Calibration")
+    album_restored = tap_signal_album(width, height)
     playing("Signal 1", 12)
     def fading():
         return re.search(r"Ares: crossfade active ([0-9.]+) ([0-9.]+) ([0-9.]+)",
@@ -361,12 +395,12 @@ def crossfade_check():
         raise RuntimeError("expanded player still open over album")
     (out / "phone-go-album.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     edge_back()
-    wait("system Back restored Library albums", find_label("Play album Calibration"), 20)
+    wait("system Back restored album list and scroll position", album_restored, 25)
     tap("Open player")
     tap("Generator")
     wait("artist visible outside player", find_label("Play Signal 1 by Generator"), 20)
     edge_back(right=True)
-    wait("system Back restored albums from artist", find_label("Play album Calibration"), 20)
+    wait("system Back restored album scroll position from artist", album_restored, 25)
     print("PASS WebView crossfade and Android album/artist navigation", flush=True)
 
 
