@@ -2,6 +2,17 @@
 
 ## This device startup review, Dec 30, 2026
 
+- Reproduced a startup pause during the save transition. The player
+  discarded its scheduled retry when the pending row was replaced,
+  even with the same audio source. The retry now follows the same tap.
+  `TestTappedSongStartsWhenPausedBeforeItPlays` and
+  `TestLocalStartRecoversAcrossSave` passed four consecutive runs each.
+  Re-ran `ARES_REQUIRE_PAYLOAD=1 GOFLAGS=-p=2 make check` successfully.
+- [API 35 baseline retry](https://github.com/apv022/ares/actions/runs/52691779692/attempts/2)
+  passed unchanged, including both screen-off resumes. The origin saw
+  the first request 12.86 s after input, Android advanced by 15.47 s
+  and the server finished at 15.52 s. Replay advanced within 1.09 s.
+  Treat the first attempt’s paired resume failure as intermittent.
 - [Reproduction, measurements and commands](docs/local-start.md). Reproduced
   a stalled opening holding back real audio for another 2 s and an empty
   file being called ready. Covered both winners of the race, cancellation,
@@ -15,7 +26,6 @@
   confirmed progress at 37.74 s with the last 35,998 bytes held back,
   then replay after restart within 1.35 s. The later paired check failed
   at the second screen-off resume. The session stayed paused at 100,634 ms.
-- The staged helper passed `ARES_REQUIRE_PAYLOAD=1 GOFLAGS=-p=2 make check` without concurrent benchmarks.
 - Baseline on v0.1.61, commit `c068532`. The Linux player rendered
   nonzero PCM in 6.96 s with 65,536 of 101,534 bytes released by the
   local test origin. The library entry appeared at 8.27 s. Replay took

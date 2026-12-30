@@ -1508,10 +1508,13 @@
   // with the play button showing, until the player bar was tapped). Unless the person paused
   // it, a song that can play and hasn't started a moment after it could is started.
   function nudgeSoon(why) {
-    const m = startClock, cur = P.current;
+    const m = startClock, cur = P.current, serial = loadSerial, source = audio;
     if (delayedSeek != null || audio !== media || !m || !cur || !audio.paused || pausedByPerson || !audio.getAttribute('src')) return;
     setTimeout(() => {
-      if (startClock !== m || P.current !== cur || !audio.paused || pausedByPerson || audio.readyState < 3) return;
+      // A completed save replaces the pending row while the same tap
+      // and source are still starting. A skip or a new tap changes serial.
+      if (startClock !== m || serial !== loadSerial || audio !== source || delayedSeek != null ||
+          !P.current || !audio.paused || pausedByPerson || audio.readyState < 3) return;
       console.warn('Ares: ' + cur.title + ' ' + why + ' before it started; starting it');
       m.nudged = true;
       audio.play().catch((err) => console.warn('Ares: starting ' + cur.title + ': ' + err.message));

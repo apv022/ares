@@ -14,6 +14,24 @@ import (
 	"github.com/apv022/ares/internal/browsertest"
 )
 
+// A held media response may not appear in Chromium's Resource Timing
+// entries. Observe the first successful body write at the actual route.
+type partialTimingWriter struct {
+	http.ResponseWriter
+	tap   time.Time
+	first *atomic.Int64
+}
+
+func (w *partialTimingWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	if n > 0 {
+		w.first.CompareAndSwap(0, time.Since(w.tap).Microseconds())
+	}
+	return n, err
+}
+
+func (w *partialTimingWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
+
 // Same helper, local node and player as a Linux This device start. The
 // synthetic search never reaches an outside service. The server cannot
 // finish sending the CC0 fragmented AAC tone until Chromium renders it.
@@ -91,7 +109,16 @@ esac
 	if err = os.WriteFile(n.bundled, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Token: "test"}))
+	var request, first atomic.Int64
+	handler := n.PrivateHandler(PrivateOptions{Token: "test"})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/partial/fixtureAAAA" {
+			<-tapped
+			request.CompareAndSwap(0, time.Since(tap).Microseconds())
+			w = &partialTimingWriter{w, tap, &first}
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 	u := browserPlayer(t, meterURL(t, srv.URL+"/login?token=test"), 412, 864, true)
 	u.watchAudio()
@@ -109,6 +136,12 @@ esac
 		t.Fatal("save preceded rendered audio")
 	}
 	u.audioTiming("in progress")
+	if request.Load() == 0 || first.Load() < request.Load() {
+		t.Fatal("missing local stream request or first body write")
+	}
+	// The Go clock starts before dispatch to Chromium. Use the route's
+	// own clock for its latency and the browser clock for tap to PCM.
+	t.Logf("partial GET to first body write %v", time.Duration(first.Load()-request.Load())*time.Microsecond)
 	early := n.StartTimes()
 	if len(early) != 1 || early[0].Saved || early[0].Download == nil {
 		t.Fatalf("missing live timings %+v", early)
