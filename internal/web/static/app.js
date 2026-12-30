@@ -669,12 +669,15 @@
   // YouTube and fetches its opening seconds, so a tap plays at once (APV, Dec 25: 8 to 9
   // seconds from a tap). Only the likeliest few: the first two results or songs of a page,
   // and a row being pressed. The host keeps its own limit on how many it looks up.
-  const prepared = new Set(), prepAsked = new Set();
+  // Only a short-lived UI hint. The serving node owns the actual opening
+  // and may already have expired it on a long-lived player page.
+  const prepared = new Map(), prepAsked = new Set();
+  const hasOpening = id => (prepared.get(id) || 0) > Date.now();
   function prepareAhead(entries) {
     const list = (entries || []).filter(e => e && e.pending && !e.failed && (e.yt || e.idx) && !savedEntry(e));
     if (!list.length) return;
     Promise.all(list.map(e => e.yt ? e : findVideo(e).then(() => e))).then((found) => {
-      const ids = found.filter(e => !savedEntry(e)).map(e => e.yt).filter(id => id && !prepAsked.has(id) && !prepared.has(id));
+      const ids = found.filter(e => !savedEntry(e)).map(e => e.yt).filter(id => id && !prepAsked.has(id) && !hasOpening(id));
       if (!ids.length) return;
       ids.forEach(id => prepAsked.add(id));
       // Asked without waiting, then checked a few seconds later: a request held open would
@@ -682,12 +685,16 @@
       // queue behind it.
       const finish = () => ids.forEach(id => prepAsked.delete(id));
       const ask = async left => {
-        const waiting = ids.filter(id => !prepared.has(id) && found.some(e => e.yt === id && !savedEntry(e)));
+        const waiting = ids.filter(id => !hasOpening(id) && found.some(e => e.yt === id && !savedEntry(e)));
         if (!waiting.length) return finish();
         try {
           const r = await act('ares.song_prepare', { ids: waiting, wait_ms: 0 });
-          for (const id of r?.ready || []) prepared.add(id);
-          if (left && waiting.some(id => !prepared.has(id))) return setTimeout(() => ask(left - 1), 1500);
+          for (const id of r?.ready || []) {
+            prepared.delete(id);
+            prepared.set(id, Date.now() + 60 * 60 * 1000);
+            if (prepared.size > 72) prepared.delete(prepared.keys().next().value);
+          }
+          if (left && waiting.some(id => !hasOpening(id))) return setTimeout(() => ask(left - 1), 1500);
         } catch (_) { /* optional */ }
         finish();
       };
@@ -758,8 +765,7 @@
       renderQueues(); saveSoon();
     }).catch(() => {});
   }
-  // How long a song takes to start, from the tap to the first sound (starttime.go): kept on
-  // the host and shown in Settings, since only a real connection to YouTube can measure it.
+  // From the tap to the player's first playing event (starttime.go).
   let startClock = null;
   const sinceTap = () => startClock ? Math.round(performance.now() - startClock.t0) : 0;
   function startReported() {
@@ -768,7 +774,7 @@
     act('ares.start_time', { title: m.title, video: m.video || '', find_ms: m.find || 0, ready_ms: m.ready || 0, sound_ms: Math.round(performance.now() - m.t0),
       saved: !!m.saved, ahead: !!m.ahead, nudged: !!m.nudged, through: state && state.listener ? 'anchor' : '' }).catch(() => {});
   }
-  function load(e, autoplay, position = 0, overlap = null) {
+  function load(e, autoplay, position = 0, overlap = null, previousStart = null) {
     if (startingMix && !sameSong(e, mixSeed)) { ++mixRequest; startingMix = false; autoplayNote = ''; }
     if (e?.pending) e = savedEntry(e) || e;
     if (!P.restoring) refreshEntryLabels(e);
@@ -778,9 +784,9 @@
     if (!warm) stopFade();
     delayedSeek = null; retryCount = 0; clearTimeout(retryTimer); clearTimeout(stallTimer);
     setBuffering('');
-    // A song found, then loaded again as its saved copy, keeps the clock of its tap.
-    const again = startClock && startClock.title === (e && e.title) && startClock.pending;
-    if (autoplay && e && !again) startClock = { t0: performance.now(), title: e.title, video: e.yt || '', saved: !e.pending, pending: !!e.pending };
+    // Only an explicit handoff keeps the clock. Two taps can have the same title.
+    startClock = autoplay && e ? previousStart || { t0: performance.now(), video: e.yt || '', saved: !e.pending } : null;
+    if (startClock) { startClock.title = e.title; startClock.serial = serial; }
     pausedByPerson = !autoplay;
     if (e && e.pending) {
       flushListen(P.current);
@@ -825,13 +831,16 @@
         if (serial !== loadSerial) return;
         if (startClock && e.idx) { startClock.find = sinceTap(); startClock.video = e.yt || ''; }
         const known = savedEntry(e);
-        if (known) return load(known, autoplay && !pausedByPerson, position);
+        if (known) {
+          if (startClock) startClock.saved = true;
+          return load(known, autoplay && !pausedByPerson, position, null, startClock);
+        }
         const saved = resolveEntry(e);
         const stream = e.yt && !e.noStream ? streamWhenReady(e.yt, saved, serial) : Promise.resolve(null);
         // Looked up ahead: the opening seconds are on the host already. The page asks for
         // them at the same moment as it asks the host to start (one round trip, not two);
         // if the host can't stream after all, the player moves to the saved copy.
-        if (e.yt && !e.noStream && prepared.has(e.yt)) {
+        if (state?.listener && e.yt && !e.noStream && hasOpening(e.yt)) {
           if (startClock) { startClock.ready = sinceTap(); startClock.ahead = true; }
           return playStream(e, '/api/partial/' + e.yt, autoplay, saved, fail);
         }
@@ -839,7 +848,7 @@
           if (serial !== loadSerial) return;
           if (startClock && s && s.url) { startClock.ready = sinceTap(); startClock.ahead = !!s.ahead; }
           if (s && s.url) return playStream(e, s.url, autoplay, saved, fail);
-          return saved.then((r) => { if (serial === loadSerial) return load(r, autoplay && !pausedByPerson, position); });
+          return saved.then((r) => { if (serial === loadSerial) return load(r, autoplay && !pausedByPerson, position, null, startClock); });
         });
       }).catch(fail);
     }
@@ -1515,7 +1524,7 @@
     checkStreamStall();
   });
   onAudio('seeked', () => { if (delayedSeek == null && audio.paused) setBuffering(''); });
-  onAudio('playing', () => { setBuffering(''); if (startClock && P.current && startClock.title === P.current.title) startReported(); else startClock = null;
+  onAudio('playing', () => { setBuffering(''); if (P.current && startClock?.serial === loadSerial) startReported(); else startClock = null;
     if (P.current) console.info('Ares: playing ' + P.current.title); failStreak = 0; lastFailure = ''; if (P.current) delete P.current.failed; P.started = true; markPlaying(); });
   onAudio('play', () => { renderPlaying(); positionState(); listenAt = performance.now(); tick(); });
   onAudio('pause', () => { if (mixing) stopFade(); renderPlaying(); saveSoon(); countListen(); listenAt = 0; });
@@ -4739,33 +4748,81 @@
     toast('Your library is now shared through Sol Drive');
     loadSettings();
   }));
-  // The last starts, step by step, as a list and as text to copy (APV's numbers from a real
-  // phone and Anchor are the only real ones there are).
-  let startRows = [];
-  const startParts = (r) => {
-    const secs = (ms) => (ms / 1000).toFixed(1) + ' s';
+  // Page times begin at the tap. Keep the helper's clock separate, since
+  // prefetch can start before the tap and lookup can finish afterwards.
+  let startRows = [], startRequest = 0;
+  const durationText = ms => ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(2) + ' s';
+  const milestones = [
+    ['spawn_ms', 'Process launched'], ['helper_ms', 'Helper responded'],
+    ['format_ms', 'Format selected'], ['transfer_ms', 'Transfer requested'],
+    ['bytes_ms', 'First file bytes'], ['complete_ms', 'Download finished'],
+    ['imported_ms', 'Library saved']
+  ];
+  function startParts(r) {
     const where = r.through === 'anchor' ? 'My Anchor' : 'this device';
-    const parts = [r.saved ? 'Saved on ' + where : 'Saving on ' + where];
-    if (r.ahead) parts.push('ready ahead');
-    if (r.find_ms) parts.push('found ' + secs(r.find_ms));
-    if (r.ready_ms) parts.push('host ready ' + secs(r.ready_ms));
-    if (!r.saved && r.ytdlp_ms) parts.push('yt-dlp ' + secs(r.ytdlp_ms) + (r.warm ? '' : ', first of the day'));
-    if (r.nudged) parts.push('started by Ares after it loaded');
+    const status = r.saved ? 'Saved' : r.download?.failed ? 'Save failed' : r.download?.imported_ms ? 'New save' : 'Saving';
+    const parts = [status + ' on ' + where];
+    if (r.ahead) parts.push('opening prepared');
+    if (r.find_ms) parts.push('found in ' + durationText(r.find_ms));
+    if (r.ready_ms) parts.push('stream selected at ' + durationText(r.ready_ms));
+    if (!r.saved && !r.download && r.ytdlp_ms) parts.push('yt-dlp ' + durationText(r.ytdlp_ms));
+    if (r.nudged) parts.push('restarted after loading');
     return parts;
-  };
-  $('s-starts').addEventListener('toggle', async () => {
-    if (!$('s-starts').open) return;
+  }
+  function downloadDetails(d) {
+    const details = el('details'), dl = el('dl');
+    details.append(el('summary', null, 'Download timing'));
+    if (d.join_ms) details.append(el('p', 'hint', 'Wait for the earlier lookup before launch · ' + durationText(d.join_ms)));
+    const info = ['Time from helper start'];
+    if (d.attempt > 1) info.push('attempt ' + Number(d.attempt));
+    if (d.reused) info.push('reused lookup');
+    details.append(el('p', 'hint', info.join(' · ')), dl);
+    for (const [key, name] of milestones) {
+      if (d[key]) dl.append(el('dt', null, name), el('dd', null, durationText(d[key])));
+    }
+    if (!d.imported_ms && !d.failed) details.append(el('p', 'hint', 'Refresh after the save finishes to see the final times.'));
+    return details;
+  }
+  async function showStartTimes() {
+    const request = ++startRequest;
     const list = $('s-start-list');
-    const secs = (ms) => (ms / 1000).toFixed(1) + ' s';
-    let rows = [];
+    let rows;
     try { rows = await act('ares.start_times'); } catch (_) {}
-    startRows = rows;
-    $('s-start-copy').hidden = !rows.length;
-    list.replaceChildren(...(rows.length ? rows.map(r => {
+    if (request !== startRequest || !$('s-starts').open) return;
+    startRows = rows || [];
+    for (const id of ['s-start-copy', 's-start-latest', 's-start-privacy']) $(id).hidden = !startRows.length;
+    list.replaceChildren(...(startRows.length ? startRows.map(r => {
       const li = el('li');
-      li.append(el('strong', null, secs(r.sound_ms)), document.createTextNode(' ' + r.title), el('span', 'hint', startParts(r).join(' · ')));
+      li.append(el('strong', null, durationText(r.sound_ms)), el('span', null, r.title), el('span', 'hint', startParts(r).join(' · ')));
+      if (!r.saved && r.download) li.append(downloadDetails(r.download));
       return li;
-    }) : [el('li', 'hint', 'Play a song, then look here.')]));
+    }) : [el('li', 'hint', rows ? 'Play a song, then look here.' : 'Couldn’t load timings. Try Refresh.')]));
+  }
+  $('s-starts').addEventListener('toggle', () => { if ($('s-starts').open) showStartTimes(); });
+  $('s-start-refresh').addEventListener('click', showStartTimes);
+  // Copy only known numeric fields and flags. Never include the title,
+  // track ID, clock time, raw console output or a URL from either node.
+  function timingText(r) {
+    const d = !r.saved && r.download;
+    const lines = ['Ares · ' + (r.through === 'anchor' ? 'My Anchor' : 'This device') + (r.saved ? ' · saved' : ' · new')];
+    const add = (name, v) => { if (Number.isFinite(v)) lines.push(name + ' ' + v + ' ms'); };
+    lines.push('From tap');
+    add('Found', r.find_ms);
+    add('Stream selected', r.ready_ms);
+    add('Player started', r.sound_ms);
+    if (r.ahead) lines.push('Opening prepared');
+    if (r.nudged) lines.push('Restarted after loading');
+    if (d) {
+      add('Wait before launch', d.join_ms);
+      lines.push('From helper start · attempt ' + Number(d.attempt));
+      if (d.reused) lines.push('Lookup reused');
+      for (const [key, name] of milestones) add(name, d[key]);
+      if (d.failed) lines.push('Save failed');
+    } else if (!r.saved) add('yt-dlp', r.ytdlp_ms);
+    return lines.join('\n');
+  }
+  $('s-start-latest').addEventListener('click', () => {
+    if (startRows.length) copyStartText(timingText(startRows[0]));
   });
   $('s-start-copy').addEventListener('click', async () => {
     const about = (state && state.about) || {};
@@ -4774,25 +4831,28 @@
     const when = (t) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
     let lk = null;
     try { lk = await act('ares.lookups'); } catch (_) {}
-    const lines = ['Ares ' + (about.version || '?') + (app ? ', phone app ' + app : '') + (lk && lk.cores ? ', host with ' + lk.cores + (lk.cores === 1 ? ' core' : ' cores') + (lk.js ? ' and ' + lk.js + ' for YouTube\'s challenges' : '') : '') + ': how fast songs started, from the tap to the first sound']
-      .concat(startRows.map(r => when(r.at) + '  ' + (r.sound_ms / 1000).toFixed(1) + ' s  ' + r.title + '  (' + startParts(r).join(', ') + ')'));
+    const lines = ['Ares ' + (about.version || '?') + (app ? ', phone app ' + app : '') + (lk && lk.cores ? ', host with ' + lk.cores + (lk.cores === 1 ? ' core' : ' cores') + (lk.js ? ' and ' + lk.js + ' for YouTube\'s challenges' : '') : '') + ' · playback start times']
+      .concat(startRows.map(r => when(r.at) + '  ' + (r.sound_ms / 1000).toFixed(1) + ' s  ' + r.title + '  (' + startParts(r).join(', ') + ')\n' + timingText(r)));
     // yt-dlp's last lookups, each step with its time from the start (where the seconds go).
     for (const l of (lk && lk.lookups) || []) {
       lines.push('', when(l.at) + '  yt-dlp ' + l.kind + ': ' + (l.title || l.video) + ', ' + (l.ms / 1000).toFixed(1) + ' s' + (l.head_ms ? ', opening seconds ' + (l.head_ms / 1000).toFixed(1) + ' s' : '') + (l.error ? ', ' + l.error : ''));
       for (const st of l.steps || []) lines.push('   ' + st);
     }
-    const text = lines.join('\n');
+    copyStartText(lines.join('\n'));
+  });
+  async function copyStartText(text) {
     let done = false;
     try { await navigator.clipboard.writeText(text); done = true; } catch (_) {}
     if (!done) {
-      const t = el('textarea'); t.value = text; document.body.append(t); t.select();
+      const t = el('textarea'); t.value = text; t.readOnly = true; $('settings').append(t); t.select();
       try { done = document.execCommand('copy'); } catch (_) {}
       t.remove();
     }
     toast(done ? 'Copied. Paste it in a message.' : 'Couldn’t copy here. Long-press the list to select it instead.');
-  });
+  }
   async function loadSettings() {
     state = await api('/api/state'); applyAppearance(state.appearance);
+    if ($('s-starts').open) showStartTimes();
     const c = state.config;
     // Which Ares this page talks to: this phone's own, or the computer's it is connected to.
     const about = state.about || {};

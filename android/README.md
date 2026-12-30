@@ -15,7 +15,7 @@ When moving from This device to My Anchor, the optional **Bring this phone’s m
 
 On the review branch, **Save album to My Anchor** stores files there. Playing a saved song streams its existing file with temporary buffers. An initial play can begin while the Anchor is saving the file. For an offline copy, wait for **Saved on My Anchor**, choose **Download to this phone**, then **Download** in the Android dialog. Wait for **Available offline on this phone** and switch to **This device**. Cancel leaves the album on the Anchor.
 
-See the [illustrated guide](../docs/listening.md) for album states, gestures and playback settings. This branch is under review. Installing the stable release does not install the candidate.
+See the [illustrated guide](../docs/listening.md) for album states, gestures and playback settings. The new [startup breakdown](../docs/listening.md#read-startup-times) is on the review branch. Existing signed installations keep their current behavior.
 
 ## Background playback and Back
 
@@ -26,6 +26,8 @@ The [API 35 emulator run](https://github.com/apv022/ares/actions/runs/5268068870
 ## Build for development
 
 The APK bundles CPython 3.13 for Android and yt-dlp 2026.12.12. [Licenses](licenses/README.md) lists the components. `android/python.sh` verifies the pinned inputs and builds the launcher.
+
+To match the CI and release builds, first run `scripts/stage-audio-helper.sh` on Linux x86_64. The APK build uses that isolated CPython to precompile shared helper modules from the verified sources. It checks the Android interpreter’s bytecode version, keeps the sources in the ZIP and includes hash-checked bytecode. A standalone APK build without the staged compiler still uses the source modules. This cache holds code only and makes no runtime network requests.
 
 Use Go from `go.mod`, JDK 21, and Android SDK packages `platforms;android-35`,
 `build-tools;35.0.0`, and `ndk;28.2.13676358`. From repo root:

@@ -2,6 +2,19 @@
 
 ## This device startup review, Dec 30, 2026
 
+- [Reproduction, measurements and commands](docs/local-start.md). Reproduced
+  a stalled opening holding back real audio for another 2 s and an empty
+  file being called ready. Covered both winners of the race, cancellation,
+  interrupted transfers, replacement attempts and saved replay.
+- The candidate passed `ARES_REQUIRE_PAYLOAD=1 GOFLAGS=-p=2 make check`,
+  `GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build ./internal/phone ./internal/listener`
+  and headless Chromium `TestListenerFlowsInBrowser`. Verified the new
+  Settings panel, its title-free copy, a prepared Anchor start and three
+  Anchor replays. The APK module cache preserves all original ZIP entries.
+- [First API 35 baseline](https://github.com/apv022/ares/actions/runs/52691779692/attempts/1)
+  confirmed progress at 37.74 s with the last 35,998 bytes held back,
+  then replay after restart within 1.35 s. The later paired check failed
+  at the second screen-off resume. The session stayed paused at 100,634 ms.
 - The staged helper passed `ARES_REQUIRE_PAYLOAD=1 GOFLAGS=-p=2 make check` without concurrent benchmarks.
 - Baseline on v0.1.61, commit `c068532`. The Linux player rendered
   nonzero PCM in 6.96 s with 65,536 of 101,534 bytes released by the

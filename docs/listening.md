@@ -86,12 +86,21 @@ Open **Settings → Playback** on the serving device.
 
 | Symptom | What to check |
 | --- | --- |
-| A saved song starts slowly | Open **Settings → How fast songs start**. Compare **Saved on My Anchor** with **Saving on My Anchor** and the device-local rows. **Host ready** and **found** are stages measured from the tap. Do not add those times to the total. A saved replay omits past yt-dlp timings. |
+| A saved song starts slowly | Open **Settings → How fast songs start**. Check for **Saved on this device** or **Saved on My Anchor**. A saved replay omits earlier download timings. |
+| A new song takes a while | Expand **Download timing** to see when the helper responded, chose a format and first wrote audio. **Refresh** after the save finishes. [Read the timings](#read-startup-times). |
 | My Anchor shows as offline | Check that Sol and Ares are running on the Anchor and retry **My Anchor**. Choose **This device** for music already stored locally. No library reset is needed. |
 | An album has no phone download button | Check that this is the Android app connected to My Anchor and that every track has finished saving there. Check **Library** for failed songs. |
 | The artist looks like part of the title | Open **Now Playing → ⋯ → Check track labels**. Review the proposed change and use **Use file name** only if the suggestion is right. This changes that entry without rewriting the audio or the lyric sidecar. |
 
-The app’s timing display measures playback startup in software. Speakers, Bluetooth and network latency can change what you hear. **Copy as text** can include song titles. Remove anything private before sharing a diagnostic.
+### Read startup times
+
+On **This device**, the phone handles the lookup, transfer and file save. Ares can play a compatible file while it grows. Some formats need the end of the file before the player can decode them. Once the file is in the library, a replay can skip the lookup and transfer. **My Anchor** runs those steps on the Anchor.
+
+The large number measures from the tap to the player’s first playback event. **Stream selected** is when the player chose a stream. Speaker and Bluetooth delay can come later. **Download timing** shows elapsed times from the start of that helper attempt. Ares may prepare the next song before you tap it. Read the two clocks separately. A long wait for an earlier lookup appears above the helper times.
+
+**First file bytes** means Ares saw data in the growing file. **Download finished** means the helper finished successfully. **Library saved** appears after import. The earlier **Host ready** and **yt-dlp** figures in v0.1.61 alone cannot tell you whether the download finished before playback.
+
+For help with one slow start, open **Settings → How fast songs start** before playing another song. Tap **Refresh**, then **Copy latest timing**. This copies timings and status without names, IDs, links or logs. **Copy full report with titles** includes listening history and diagnostic details. Review it before sharing. [How we tested first play](local-start.md)
 
 ## About the pictures
 

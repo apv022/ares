@@ -236,6 +236,7 @@ def song_end_to_end():
     tap("Library")
     wait("saved in the Library", find_label("Play Fixture Song - Part Two by Fixture Artist"), 60)
     print("PASS downloaded, saved and played one song", flush=True)
+    check_local_timing()
     shell("am", "force-stop", "io.solarae.ares")
     shell("am", "start", "-n", "io.solarae.ares/.MainActivity")
     wait("Ares page after restart", find_label("Home|Search|Library"), 90)
@@ -251,6 +252,37 @@ def song_end_to_end():
     except RuntimeError:
         print("On screen:", on_screen(), flush=True)
         raise
+
+
+def check_local_timing():
+    """Read the same Settings breakdown a phone user can see, before restart."""
+    shell("cmd", "media_session", "dispatch", "pause")
+    tap("Settings")
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
+
+    def scroll_to(label):
+        for _ in range(9):
+            bounds = find_label(label)()
+            if bounds:
+                _, y, _, bottom = map(int, re.findall(r"-?\d+", bounds))
+                if bottom - y > 18 and bottom < height * 96 // 100:
+                    return
+            shell("input", "swipe", str(width // 2), str(height * 82 // 100),
+                  str(width // 2), str(height * 29 // 100), "450")
+        raise RuntimeError("Missing timing control " + label)
+
+    for label in ("How fast songs start.*", "Download timing.*"):
+        scroll_to(label)
+        tap(label)
+    scroll_to("Library saved")
+    labels = on_screen()
+    if "First file bytes" not in labels or "Download finished" not in labels:
+        raise RuntimeError("Missing first file or completion timing")
+    # Keep CI logs to the fixed stages and numbers from the synthetic song.
+    shown = [x for x in labels if re.fullmatch(
+        r"Process launched|Helper responded|Format selected|Transfer requested|First file bytes|Download finished|Library saved|[0-9.]+ (?:ms|s)", x)]
+    print("PASS This device timing in Settings", " ".join(shown), flush=True)
+    (out / "phone-starts.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
 
 
 def radio_check(log):

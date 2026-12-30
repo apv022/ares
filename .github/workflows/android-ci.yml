@@ -26,6 +26,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: android/setup-ci-sdk.sh 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+      # Use the same pinned compiler for the APK's startup cache as release builds.
+      - run: scripts/stage-audio-helper.sh
       # The test APK searches and downloads from android/song_fixture.py on the runner, so a
       # song can go all the way through the phone's own yt-dlp, import and player.
       - run: android/build.sh 0.1.13 build/ares-unsigned.apk
@@ -41,6 +43,8 @@ jobs:
           unzip -l build/ares-unsigned.apk | grep 'lib/arm64-v8a/libpylaunch.so'
           unzip -l build/ares-unsigned.apk | grep 'lib/arm64-v8a/libqjs.so'
           unzip -l build/ares-unsigned.apk | grep 'assets/python/yt-dlp.zip'
+          unzip -p build/ares-unsigned.apk assets/python/yt-dlp.zip > "$RUNNER_TEMP/yt-dlp.zip"
+          unzip -l "$RUNNER_TEMP/yt-dlp.zip" | grep 'yt_dlp/__init__.pyc'
           ls -l build/ares-unsigned.apk
       - name: Build isolated Sol test peers from go.mod
         run: bash android/build-test-peer.sh

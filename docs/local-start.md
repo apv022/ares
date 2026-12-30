@@ -1,0 +1,44 @@
+# How This device starts a song
+
+## What the old numbers meant
+
+The Android app runs its own Ares node in **This device** mode. The WebView uses an authenticated loopback connection to that node. Its “host” is the phone. **My Anchor** uses a different serving node.
+
+In v0.1.61, **Host ready** timed the page selecting a stream. A prepared opening could even be selected optimistically. **yt-dlp** in a start row measured when the watcher found an audio path. That path could still be empty. The older lookup report also printed the total duration of the helper process. These values have different starting points. A 13.3 s ready time and 13.4 s player time put most of the observed delay before the player started. Those numbers cannot establish how much of the file arrived, or how much time went to the helper, network or source.
+
+## What changes
+
+- The same job supplies the growing stream and saves the finished file. A ready opening can win, or the real file can win as soon as it contains data. The latter cancels the redundant opening request. On `c068532` the real file waited another 2.004 s behind a stalled opening. Another test caught an empty file being announced as ready.
+- A stream response still has a 25 s deadline. A slow job stays alive and the next check joins it. The watcher finishes before a failed attempt can restart. An interrupted transfer never becomes a saved file. A format with its index at the end may still need the complete file.
+- The Android build adds checked bytecode for 75 shared Python modules beside all 1,049 original ZIP entries. The inner ZIP grew by 1,084,183 bytes in the offline comparison. There is no new audio cache. The interpreter still runs in isolation. Only the original sources and the build interpreter already used by the project are needed.
+- Existing preparation reuses metadata for up to one hour. It fetches at most 192 KiB of opening data per candidate, one at a time, with three waiting slots and up to twelve starts per ten minutes. The player keeps at most 72 matching readiness hints for an hour. The separate Up next save retains its existing cancellation and priority rules.
+- The [private timing display](listening.md#read-startup-times) keeps up to 20 starts in memory. Tap and helper clocks are independent. The process launch, first version message, format selection and transfer request are observations of helper progress. Network activity can occur before format selection. The file watcher polls every 50 ms. Completion includes helper exit and the last file check. A prepared lookup wait is reported separately. A saved replay has no helper stages.
+
+## Controlled comparison
+
+The only media was the repository’s original 12-second fragmented AAC signal, served over loopback. The test server held the last 35,998 of 101,534 bytes until playback was observed. The generic extractor can probe and then transfer the file in two requests. The test verifies that replay sends no more media requests.
+
+On v0.1.61 Linux Chromium made its first fixture request after 6.25 s. The transfer supplied the opening at 6.89 s. An AudioWorklet observed nonzero PCM at 6.96 s, before the test released the tail. The library entry appeared at 8.27 s and saved replay rendered after 119 ms. This proves progressive playback for this fixture. Loudspeaker output is outside the measurement.
+
+A separate comparison used the same Linux CPython 3.13 runner with isolated module paths pointing at the Android standard library and helper ZIPs. The first column used the original Android sources. The second included the checked bytecode. Each playback used a fresh temporary library.
+
+| Linux measurement | Original ZIP | Cached ZIP |
+| --- | ---: | ---: |
+| Helper version command, median of four | 1.82 s | 0.84 s |
+| First nonzero PCM, three runs | 5.92, 5.98, 5.05 s | 3.34, 3.42, 3.90 s |
+| Saved replay, three runs | 110, 53, 96 ms | 57, 163, 124 ms |
+
+Machine load varies. The figures show the cost of module startup in a controlled setup. They cannot predict the gain on a physical phone or time spent resolving a particular source.
+
+## Repeat the checks
+
+Run from the repository root on Linux with Go, Chromium, FFmpeg and the [helper build prerequisites](payload.md). The test builds use isolated temporary stores.
+
+```sh
+scripts/stage-audio-helper.sh
+ARES_REQUIRE_PAYLOAD=1 GOFLAGS=-p=2 make check
+ARES_CHROMIUM=/usr/bin/chromium go test -count=1 -v -timeout=9m \
+  -run '^Test(LocalProgressiveStartInBrowser|StreamUsesGrowingFileDuringStalledPreparation|TapJoinsItsLookupAhead|StreamDoesNotReportEmptyPart|StartTimingIsPrivateAndPerSave|CutOffDownloadLeavesNothing|StreamOfARefusedTryEndsCleanly|StreamingInBrowser|StagedTransport|TapToSoundThroughMyAnchor|SavedAnchorStreaming|AnchorFirstAndReplay|ListenerFlowsInBrowser)$' ./internal/node
+```
+
+Android APK checks start a disposable API 35 emulator, install a test-signed APK and run `android/phone_check.py` with `android/song_fixture.py` behind ADB reverse. The fixture overrides online search and media for the test and disables speculative source preparation. Separate Go and Chromium tests exercise both orders of the preparation race. The phone test checks positive MediaSession position before releasing the tail and replays after force-stop. ADB input and polling add delay. Emulator audio output is disabled. Never replace a user's signed installation with the test APK.

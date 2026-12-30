@@ -20,17 +20,17 @@ import (
 // file into a private temporary folder, and /api/partial/<id> serves the bytes written so
 // far, waiting for more when the player reads ahead. Nothing reaches the library or Sol
 // Drive until the download has finished and been imported, exactly as before; a download
-// that fails or is cut off leaves nothing behind. When the size of the file isn't known
-// up front, the player waits for the saved copy as it always did.
+// that fails or is cut off leaves nothing behind. A growing file has no advertised length.
 
 // songJob is one song's download, shared by everyone waiting for that song.
 type songJob struct {
+	note  *startNote
 	id    string
 	ctx   context.Context
 	stop  context.CancelFunc
 	ahead bool          // fetched ahead for Up next, not asked for by someone waiting (under songs.jm)
 	done  chan struct{} // closed when the download and import have ended
-	ready chan struct{} // closed when the file is being written and its size is known
+	ready chan struct{} // closed on an opening, nonempty media file or job end
 	res   map[string]string
 	err   error
 
@@ -73,7 +73,7 @@ func (n *Node) songJobFor(id string, ahead bool) *songJob {
 		return j
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	j := &songJob{id: id, ctx: ctx, stop: stop, ahead: ahead, done: make(chan struct{}), ready: make(chan struct{})}
+	j := &songJob{note: new(startNote), id: id, ctx: ctx, stop: stop, ahead: ahead, done: make(chan struct{}), ready: make(chan struct{})}
 	n.songs.jobs[id] = j
 	go n.runSongJob(j)
 	return j
@@ -123,20 +123,46 @@ func (j *songJob) close() {
 	}
 }
 
+// A watcher belongs to a single helper attempt. Its caller supplies
+// success so a fast, complete file can be observed between polling ticks.
+type songWatch func(dir string, trace *dlTrace, stages downloadStages) func(success bool)
+
 func (n *Node) runSongJob(j *songJob) {
 	defer j.stop()
-	res, err := n.downloadSong(j.ctx, j.id, func() bool { return n.isAhead(j) }, func(dir string) func() {
+	res, err := n.downloadSong(j.ctx, j.id, func() bool { return n.isAhead(j) }, func(dir string, trace *dlTrace, stages downloadStages) func(bool) {
 		// A new try (after YouTube refused a link) starts from an empty folder: forget the
 		// file of the try before, so a stream never mixes two downloads.
 		j.close()
 		n.songs.jm.Lock()
 		n.songs.streams[j.id] = j
 		n.songs.jm.Unlock()
-		stop := make(chan struct{})
-		began, warm := n.now(), n.ytCacheWarm()
-		go j.watch(dir, stop, func() { n.noteYTDLPStart(j.id, n.now().Sub(began), warm) })
-		return func() { close(stop) }
+		j.note.begin(trace.began, n.ytCacheWarm(), stages)
+		trace.note = j.note
+		stop := make(chan bool, 1)
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			j.watch(dir, stop, func() {
+				j.note.mark(&j.note.stages.Bytes)
+				n.cancelOpening(j.id)
+			})
+		}()
+		// A late watcher must not reopen a failed attempt during retry.
+		return func(success bool) {
+			stop <- success
+			<-stopped
+			if success {
+				j.note.mark(&j.note.stages.Complete)
+			}
+		}
 	})
+	if err == nil {
+		j.note.mark(&j.note.stages.Imported)
+	} else {
+		j.note.mu.Lock()
+		j.note.stages.Failed = true
+		j.note.mu.Unlock()
+	}
 	if err != nil && j.ctx.Err() != nil {
 		err = sol.Errorf("busy", "Put off for the song you picked; it downloads when its turn comes.")
 	}
@@ -161,102 +187,124 @@ var streamTypes = map[string]string{".m4a": "audio/mp4", ".mp4": "audio/mp4", ".
 
 // watch waits for the audio file yt-dlp writes, then opens it. The file is kept open, so
 // it stays readable when yt-dlp renames it at the end and Ares moves it into the library.
-func (j *songJob) watch(dir string, stop <-chan struct{}, found func()) {
+func (j *songJob) watch(dir string, stop <-chan bool, found func()) {
 	t := time.NewTicker(50 * time.Millisecond)
 	defer t.Stop()
 	for {
 		select {
-		case <-stop:
+		case success := <-stop:
+			if success {
+				j.openGrowingFile(dir, found)
+			}
 			return
 		case <-t.C:
-		}
-		var media string
-		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && streamTypes[filepath.Ext(strings.TrimSuffix(d.Name(), ".part"))] != "" {
-				media = p
+			if j.openGrowingFile(dir, found) {
+				return
 			}
-			return nil
-		})
-		if media == "" {
-			continue
 		}
-		f, err := os.Open(media)
-		if err != nil {
-			continue
-		}
-		j.mu.Lock()
-		j.file, j.mime = f, streamTypes[filepath.Ext(strings.TrimSuffix(media, ".part"))]
-		j.mu.Unlock()
-		j.readyOne.Do(func() { close(j.ready) })
-		if found != nil {
-			found()
-		}
-		return
 	}
 }
 
-// StreamSong starts saving a recent result and returns an address that plays it while it
-// downloads, or no address when the player should wait for the saved copy instead.
+func (j *songJob) openGrowingFile(dir string, found func()) bool {
+	var media string
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() && streamTypes[filepath.Ext(strings.TrimSuffix(d.Name(), ".part"))] != "" {
+			media = p
+		}
+		return nil
+	})
+	if media == "" {
+		return false
+	}
+	f, err := os.Open(media)
+	if err != nil {
+		return false
+	}
+	// A new .part may be empty while the helper buffers the first chunk.
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		f.Close()
+		return false
+	}
+	j.mu.Lock()
+	j.file, j.mime = f, streamTypes[filepath.Ext(strings.TrimSuffix(media, ".part"))]
+	j.mu.Unlock()
+	if found != nil {
+		found()
+	}
+	j.readyOne.Do(func() { close(j.ready) })
+	return true
+}
+
+// The preparation is finished. Offer its opening only to the original
+// job, and only while the file can't supply the same bytes itself.
+func (n *Node) offerOpening(j *songJob) {
+	e := n.preparedSong(j.id)
+	if e == nil || len(e.head) == 0 {
+		return
+	}
+	n.songs.jm.Lock()
+	defer n.songs.jm.Unlock()
+	if n.songs.jobs[j.id] != j {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.file != nil || j.head != nil {
+		return
+	}
+	j.head, j.headMime = e.head, e.mime
+	n.songs.streams[j.id] = j
+	// Also wake a partial request that raced the save.
+	j.readyOne.Do(func() { close(j.ready) })
+}
+
+// StreamSong starts or joins the same durable save as song_save. The
+// prepared opening and the growing file compete to supply the first
+// bytes. A slow speculative request must never hold up the real file.
 func (n *Node) StreamSong(ctx context.Context, id string) (map[string]string, error) {
 	if !songID.MatchString(id) {
 		return nil, sol.Errorf("bad_request", "Not a Songs result.")
 	}
-	// A song looked up ahead plays its opening seconds at once, while yt-dlp downloads the
-	// rest from the same address (prepare.go). A lookup still running for it is waited for
-	// a moment: it is further on than a new one would be.
 	n.tapPriority(id)
-	e := n.waitPrepared(ctx, id, prepareTapWait)
-	if e != nil {
-		select { // its opening seconds come a moment after its details
-		case <-e.done:
-		case <-time.After(2 * time.Second):
-		}
+	j := n.songJobFor(id, false) // ytDownload already joins this song's metadata lookup.
+	n.prep.mu.Lock()
+	var prepared <-chan struct{}
+	if e := n.prep.entries[id]; e != nil {
+		prepared = e.done
 	}
-	if e != nil && len(e.head) > 0 {
-		j := n.songJobFor(id, false)
-		j.mu.Lock()
-		if j.head == nil && j.file == nil {
-			j.head, j.headMime = e.head, e.mime
-		}
-		ok := j.head != nil || j.file != nil
-		j.mu.Unlock()
-		select {
-		case <-j.done:
-			ok = false
-		default:
-		}
-		if ok {
-			n.songs.jm.Lock()
-			n.songs.streams[id] = j
-			n.songs.jm.Unlock()
-			return map[string]string{"url": "/api/partial/" + id, "ahead": "1"}, nil
-		}
-	}
-	j := n.songJobFor(id, false)
+	n.prep.mu.Unlock()
 	wait := time.NewTimer(25 * time.Second)
 	defer wait.Stop()
-	select {
-	case <-j.ready:
-	case <-wait.C:
-		// Keep each response inside the paired listener's header timeout.
-		// A cold extractor may still be starting. It has no audio yet,
-		// which is different from a finished job with no need to stream.
-		return map[string]string{"pending": "1"}, nil
-	case <-ctx.Done():
-		return map[string]string{}, nil
+	for {
+		select {
+		case <-prepared:
+			prepared = nil
+			n.offerOpening(j)
+			continue
+		case <-wait.C:
+			// Return headers within the listener deadline. The next
+			// check will join this job, even on a very cold start.
+			return map[string]string{"pending": "1"}, nil
+		case <-ctx.Done():
+			return map[string]string{}, nil
+		case <-j.ready:
+		}
+		break
 	}
 	select {
 	case <-j.done:
 		if j.err != nil {
 			return nil, j.err
 		}
-		return map[string]string{}, nil // already saved: play the library copy
+		return map[string]string{}, nil
 	default:
 	}
 	j.mu.Lock()
-	ok := j.file != nil
-	j.mu.Unlock()
-	if !ok {
+	defer j.mu.Unlock()
+	if j.head != nil {
+		return map[string]string{"url": "/api/partial/" + id, "ahead": "1"}, nil
+	}
+	if j.file == nil {
 		return map[string]string{}, nil
 	}
 	return map[string]string{"url": "/api/partial/" + id}, nil

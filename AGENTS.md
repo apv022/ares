@@ -13,6 +13,8 @@ Read README.md and TASKS.md first. Build M1 before federation or polish. Keep cr
 
 ## Repository map
 
+- [This device startup checks](docs/local-start.md) cover a held transfer with the bundled helper. Use the original fragmented test signal. Android CI checks MediaSession progress with audio output disabled. Linux Chromium checks nonzero PCM.
+
 - [Listening guide](docs/listening.md) and [playback checks](docs/player-review.md). The current Android labels are **This device** and **My Anchor**. Save album uses the selected node. **Download to this phone** is a separate confirmed copy from My Anchor. The guide distinguishes paired Chromium captures from installed Android screenshots.
 - `cmd/ares`: the binary. `ares serve` runs the node (under Sol, with isolated standalone fixtures only in tests); every other command is a CLI client over `<dir>/admin.sock` with `--json` output.
 - `internal/record`: canonical signed records (catalog, withdrawal), IDs, validation, sequence rules. Change the wire format only with a version bump.

@@ -440,9 +440,14 @@
     </details>
     <details class="s-group" id="s-starts">
       <summary>How fast songs start</summary>
-      <p class="hint">The last songs you played, from the tap to the first sound. Found: the song’s upload looked up. Host ready: the first audio on its way. Ready ahead: looked up before you tapped it.</p>
+      <p class="hint">From your tap until the player reports playback. A song can start while it’s still saving.</p>
+      <div class="row-actions">
+        <button type="button" class="tinted" id="s-start-latest" hidden>Copy latest timing</button>
+        <button type="button" class="plain" id="s-start-refresh">Refresh</button>
+      </div>
+      <p class="hint" id="s-start-privacy" hidden>Latest timing excludes song names, links and logs.</p>
       <ol class="start-list" id="s-start-list"></ol>
-      <button type="button" class="plain" id="s-start-copy" hidden>Copy as text</button>
+      <button type="button" class="plain" id="s-start-copy" hidden>Copy full report with titles</button>
     </details>
   </div>
 </dialog>

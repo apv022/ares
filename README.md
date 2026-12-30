@@ -27,6 +27,8 @@ Switch in **Settings → Where your music lives**. With **My Anchor** selected, 
 
 For offline listening, open a saved album in the Android app, choose **Download to this phone** and confirm. Wait for completion, then select **This device**. [See the storage and playback walkthrough](docs/listening.md#save-an-album-on-my-anchor).
 
+With **This device** on Android, the phone can play compatible audio while saving it. A saved replay reads the library file. [How to check where a slow first start spent time](docs/listening.md#read-startup-times)
+
 ## Install a release
 
 ### Android

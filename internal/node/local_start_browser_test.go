@@ -109,7 +109,16 @@ esac
 		t.Fatal("save preceded rendered audio")
 	}
 	u.audioTiming("in progress")
-	t.Logf("held after %d/%d bytes; starts %+v", opening, len(tone), n.StartTimes())
+	early := n.StartTimes()
+	if len(early) != 1 || early[0].Saved || early[0].Download == nil {
+		t.Fatalf("missing live timings %+v", early)
+	}
+	d := early[0].Download
+	t.Logf("held after %d/%d bytes, tap to ready %d ms, playing %d ms, helper %+v", opening, len(tone), early[0].Ready, early[0].Sound, *d)
+	if d.Attempt != 1 || d.Reused || d.Spawn <= 0 || d.Helper < d.Spawn || d.Format < d.Helper ||
+		d.Transfer < d.Format || d.Bytes < d.Transfer || d.Complete != 0 || d.Imported != 0 || d.Failed {
+		t.Fatalf("inconsistent helper timings %+v", d)
+	}
 	select {
 	case <-time.After(600 * time.Millisecond):
 	case <-t.Context().Done():
@@ -125,10 +134,28 @@ esac
 		t.Fatal("no complete track")
 	}
 	t.Logf("saved at %v after %d origin requests", time.Since(tap), requests.Load())
+	done := n.StartTimes()[0].Download
+	if done == nil || done.Bytes != d.Bytes || done.Complete < done.Bytes || done.Imported < done.Complete || done.Failed || d.Imported != 0 {
+		t.Fatalf("inconsistent saved timing %+v, earlier %+v", done, d)
+	}
+	t.Logf("completed helper %+v", *done)
 	count := requests.Load()
 	u.js(`aresNativeControl("pause")`)
 	u.wait(`document.querySelector('#audio').paused`)
-	u.js("new Promise(resolve=>setTimeout(resolve,150))")
+	u.click("#open-settings-top")
+	u.wait(`document.querySelector('#settings').open`)
+	u.click("#s-starts > summary")
+	u.wait(`document.querySelector('#s-start-list details')?.textContent.includes('Library saved')`)
+	u.click("#s-start-list summary")
+	u.js(`document.querySelector('#s-starts').scrollIntoView({block:'end'})`)
+	u.wait(`document.querySelector('#settings').scrollWidth <= document.querySelector('#settings').clientWidth`)
+	u.shot("local-start")
+	u.js(`Object.defineProperty(navigator, "clipboard", {configurable:true,value:{writeText:async text=>window.copied=text}})`)
+	u.click("#s-start-latest")
+	u.wait(`window.copied?.includes('This device') && copied.includes('Player started') && copied.includes('First file bytes') &&
+		copied.includes('Library saved') && !/fixtureAAAA|Opening signal|Test Lab|https?:|127\.0\.0\.1|\.m4a|\[debug\]/i.test(copied)`)
+	u.click("#settings .sheet-head button")
+	u.wait(`!document.querySelector('#settings').open`)
 	u.js(`begin(); document.querySelector('` + row + `').click()`)
 	u.wait(`marks.pcm>0 && document.querySelector('#audio').currentTime>.1 && document.querySelector('#audio').src.includes('/api/draft/')`)
 	u.audioTiming("saved")
@@ -136,7 +163,7 @@ esac
 		t.Fatal("replay downloaded again")
 	}
 	rows := n.StartTimes()
-	if len(rows) != 2 || !rows[0].Saved || rows[0].YTDLP != 0 || rows[1].Saved || rows[1].Through != "" {
+	if len(rows) != 2 || !rows[0].Saved || rows[0].YTDLP != 0 || rows[0].Download != nil || rows[1].Saved || rows[1].Through != "" {
 		t.Fatalf("wrong diagnostics %+v", rows)
 	}
 	if n.Locals()[0].Source != "youtube:fixtureAAAA" {

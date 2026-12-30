@@ -348,7 +348,9 @@ func TestAnchorFirstAndReplay(t *testing.T) {
 	if len(n.Locals()) != 1 || len(phone.Locals()) != 0 {
 		t.Fatal("wrong store after first play")
 	}
-	n.noteYTDLPStart("streamaaaaa", 12700*time.Millisecond, true)
+	if starts := n.StartTimes(); len(starts) != 1 || starts[0].YTDLP == 0 || starts[0].Download == nil || starts[0].Download.Imported == 0 {
+		t.Fatal("first start lacks completed transfer timings", starts)
+	}
 	replay.Store(true)
 	for i := 1; i <= 3; i++ {
 		u.js(`aresNativeControl("pause")`)
@@ -374,7 +376,7 @@ func TestAnchorFirstAndReplay(t *testing.T) {
 		t.Fatal("first acquisition timings missing", starts)
 	}
 	for _, s := range starts[:3] {
-		if !s.Saved || s.Through != "anchor" || s.YTDLP != 0 || s.Warm {
+		if !s.Saved || s.Through != "anchor" || s.YTDLP != 0 || s.Warm || s.Download != nil {
 			t.Error("wrong saved-file diagnostics", s)
 		}
 	}

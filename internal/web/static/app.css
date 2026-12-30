@@ -954,9 +954,15 @@ html:has(dialog.np[open]), body:has(dialog.np[open]) { overflow: hidden; }
 #yt-follows .artist-grid { margin-bottom: 18px; }
 
 .start-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
-.start-list li { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: baseline; }
+.start-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; align-items: baseline; padding-block: 8px; overflow-wrap: anywhere; }
+.start-list li + li { border-top: 1px solid var(--surface-2); }
 .start-list li strong { font-variant-numeric: tabular-nums; }
 .start-list li .hint { grid-column: 2; margin: 0; }
+.start-list details { grid-column: 1 / -1; font-size: 14px; }
+.start-list summary { color: var(--tint-text); padding-block: 12px; cursor: pointer; }
+.start-list dl { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin: 10px 0 2px; }
+.start-list dt { color: var(--label-2); }
+.start-list dd { text-align: right; margin: 0; font-variant-numeric: tabular-nums; }
 
 /* Motion: the cover settles in when the song changes, and buttons give under a finger. */
 .np-art img { transition: opacity .35s ease-out, transform .45s cubic-bezier(.22,1,.36,1); transform: scale(.96); }

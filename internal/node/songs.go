@@ -137,7 +137,13 @@ func (n *Node) songToolTrace(ctx context.Context, dir string, trace *dlTrace, ar
 	if trace != nil && slices.Contains(args, "--skip-download") {
 		cmd.WaitDelay = 350 * time.Millisecond
 	}
-	err = cmd.Run()
+	err = cmd.Start()
+	if err == nil {
+		if trace != nil && trace.note != nil {
+			trace.note.mark(&trace.note.stages.Spawn)
+		}
+		err = cmd.Wait()
+	}
 	var stderr []byte
 	if trace != nil {
 		stderr = trace.errorLines()
@@ -252,7 +258,7 @@ func (n *Node) saveSongAs(ctx context.Context, id string, ahead bool) (map[strin
 // Up to two songs download at once, so the song you tap starts while the one you left
 // finishes; a song fetched ahead waits until nothing else is downloading. Checking the
 // library and importing take the songs lock, briefly, one song at a time.
-func (n *Node) downloadSong(ctx context.Context, id string, ahead func() bool, watch func(dir string) (stop func())) (map[string]string, error) {
+func (n *Node) downloadSong(ctx context.Context, id string, ahead func() bool, watch songWatch) (map[string]string, error) {
 	release, err := n.takeSlot(ctx, ahead)
 	if err != nil {
 		return nil, err
@@ -407,7 +413,7 @@ var fixtureMediaURL string
 // own retries reuse that link, so a refusal is tried again with a fresh lookup, then with
 // another player client. With QuickJS bundled, yt-dlp uses its usual clients; the last
 // try uses clients that ask for no proof-of-origin token in yt-dlp 2026.12.12.
-func (n *Node) ytDownload(ctx context.Context, dir, id string, upload bool, watch func(dir string) (stop func())) ([]byte, error) {
+func (n *Node) ytDownload(ctx context.Context, dir, id string, upload bool, watch songWatch) ([]byte, error) {
 	// The last try uses other clients that need no proof-of-origin token: tv_downgraded
 	// (with the JavaScript runtime) and ios_producer.
 	last := "youtube:player_client=ios_producer"
@@ -417,7 +423,9 @@ func (n *Node) ytDownload(ctx context.Context, dir, id string, upload bool, watc
 	attempts := [][]string{nil, nil, {"--extractor-args", last}}
 	// A song looked up ahead (prepare.go) downloads from its details without a second
 	// lookup; if YouTube refuses that address, the next try looks it up as usual.
+	joining := time.Now()
 	n.waitPrepared(ctx, id, prepareTapWait) // tapped while its lookup ran: that's further on
+	joined := time.Since(joining).Milliseconds()
 	info := n.usePrepared(id, dir)
 	report := n.newDownloadReport(id)
 	var err error
@@ -442,14 +450,20 @@ func (n *Node) ytDownload(ctx context.Context, dir, id string, upload bool, watc
 		}
 		args = append(args, out...)
 		var data []byte
-		stop := func() {}
-		if watch != nil {
-			stop = watch(dir)
-		}
 		trace := report.try(i+1, extra)
+		var stop func(bool)
+		if watch != nil {
+			stages := downloadStages{Attempt: i + 1}
+			if i == 0 {
+				stages.Reused, stages.Join = info != "", joined
+			}
+			stop = watch(dir, trace, stages)
+		}
 		began := time.Now()
 		data, err = n.songToolTrace(ctx, dir, trace, args...)
-		stop()
+		if stop != nil {
+			stop(err == nil && strings.TrimSpace(string(data)) == id)
+		}
 		report.result(trace, err)
 		// Each try's steps, timed, for Settings > How fast songs start.
 		n.songs.om.Lock()
