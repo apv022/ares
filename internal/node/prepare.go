@@ -78,7 +78,7 @@ type LookupNote struct {
 	Video  string    `json:"video"`
 	Title  string    `json:"title"`
 	Kind   string    `json:"kind"`    // "ahead" or "tap"
-	MS     int64     `json:"ms"`      // yt-dlp start to its end (ahead) or to the first audio bytes (tap)
+	MS     int64     `json:"ms"`      // whole helper invocation, including transfer for a tap
 	HeadMS int64     `json:"head_ms"` // fetching the opening seconds (ahead)
 	Error  string    `json:"error,omitempty"`
 	Steps  []string  `json:"steps,omitempty"`
@@ -412,8 +412,10 @@ func (n *Node) prepareSong(id string, e *prepEntry) error {
 	head, err := fetchHead(ctx, meta.URL, meta.Headers)
 	note.HeadMS = time.Since(headBegan).Milliseconds()
 	if err != nil {
-		note.Error = "opening seconds: " + err.Error()
-		n.logf("ares: %s: opening seconds: %v", id, err)
+		if ctx.Err() != context.Canceled {
+			// Network errors can contain the ephemeral media address.
+			note.Error = "opening seconds unavailable"
+		}
 		return nil
 	}
 	e.head, e.mime = head, mime
@@ -500,6 +502,17 @@ func (n *Node) tapPriority(id string) {
 		}
 	}
 	p.queue = nil
+}
+
+// The real download has bytes. Stop a redundant prefix transfer while
+// leaving its metadata available. Never cancel an unfinished lookup here.
+func (n *Node) cancelOpening(id string) {
+	p := &n.prep
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if e := p.entries[id]; e != nil && e.info != "" && e.at.IsZero() && e.stop != nil {
+		e.stop()
+	}
 }
 
 // waitPrepared joins a lookup of the tapped song that is under way: a new lookup would

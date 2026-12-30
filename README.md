@@ -4,6 +4,8 @@ Ares is a private music player for desktop and Android. Play your own files, bui
 
 [Install](#install-a-release) · [Listening guide](docs/listening.md) · [Android](android/README.md) · [Try a demo](#try-a-disposable-demo) · [Playback review](docs/player-review.md)
 
+**Playback changes.** Library opens your listening history. Select Saved for the entire collection. In the expanded player, Lyrics and Up next sit on the right. [Startup checks](docs/local-start.md) explain how to read the playback and download timings.
+
 **Playing in [0.1.61](https://github.com/apv022/ares/releases/tag/v0.1.61).** Open Library, choose a track and expand the player. The desktop and phone-width browser views use the original demo tone *Saltwater Static* by the fictional Glass Harbor.
 
 <p align="center">
@@ -29,6 +31,8 @@ The covers, library and history are synthetic. See the [Android emulator walkthr
 Switch in **Settings → Where your music lives**. With **My Anchor** selected, an authorized first play saves on the Anchor and can stream while the file is growing. Replays read the existing file there. **Save album to My Anchor** stores every completed track in that library, including songs you have never played. Neither action makes a permanent phone copy.
 
 For offline listening, open a saved album in the Android app, choose **Download to this phone** and confirm. Wait for completion, then select **This device**. [See the storage and playback walkthrough](docs/listening.md#save-an-album-on-my-anchor).
+
+With **This device** on Android, the phone can play compatible audio while saving it. A saved replay reads the library file. [How to check where a slow first start spent time](docs/listening.md#read-startup-times)
 
 ## Install a release
 

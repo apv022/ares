@@ -37,6 +37,13 @@ tar -xzf "$work/yt_dlp-2026.12.12.tar.gz" -C "$work"
 (cd "$work/yt_dlp-2026.12.12" && find yt_dlp -name '*.py' ! -path '*/__pyinstaller/*' | LC_ALL=C sort | zip -q -X -@ "$out/assets/python/yt-dlp.zip")
 mkdir "$work/ejs" && (cd "$work/ejs" && unzip -q "$work/yt_dlp_ejs-0.9.0-py3-none-any.whl")
 (cd "$work/ejs" && find yt_dlp_ejs -type f \( -name '*.py' -o -name '*.js' \) | LC_ALL=C sort | zip -q -X -@ "$out/assets/python/yt-dlp.zip")
+# Release and CI builds already have the pinned, isolated Linux interpreter.
+# A standalone APK build without that tool still runs the original sources.
+compiler="$root/cmd/ares/audio/runtime"
+if [[ -x $compiler/python ]]; then
+  (cd "$compiler" && sha256sum --quiet -c SHA256SUMS)
+  "$compiler/python" -I -S -B "$root/android/cache_modules.py" "$out/assets/python"
+fi
 { printf '\n\n==== yt-dlp-ejs ====\n'; cat "$work/ejs/yt_dlp_ejs-0.9.0.dist-info/licenses/LICENSE"; } >> "$out/assets/python/NOTICES"
 tar -xzf "$work/v0.18.0.tar.gz" -C "$work"
 qjs=$work/quickjs-0.18.0

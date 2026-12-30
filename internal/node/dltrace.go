@@ -17,6 +17,7 @@ import (
 
 // dlTrace collects one yt-dlp run's useful stderr lines.
 type dlTrace struct {
+	note    *startNote
 	mu      sync.Mutex
 	partial []byte
 	lines   []string
@@ -61,6 +62,9 @@ func (t *dlTrace) Write(p []byte) (int, error) {
 }
 
 func (t *dlTrace) add(line string) {
+	if t.note != nil {
+		t.note.observe(line)
+	}
 	line = strings.TrimRight(line, "\r")
 	if strings.Contains(line, "ERROR:") || strings.Contains(line, "WARNING:") {
 		t.errs = append(t.errs, line)

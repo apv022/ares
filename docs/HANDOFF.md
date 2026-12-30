@@ -1,5 +1,9 @@
 # Handoff: where Ares stands
 
+## Playback integration
+
+The release candidate combines playback history, movement credits and timed lyrics, full player toolbar changes and the This device startup work. See [combined checks](../TASKS.md#combined-playback-release-checks). The isolated review instructions below are historical. A code push to master starts the signed release workflow, which increments the patch version. Verify both APK and Linux checks on the combined commit before promoting it.
+
 ## Playback review, Dec 29–30, 2026
 
 APV requested an isolated candidate on `ci/player-review` based on

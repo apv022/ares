@@ -8,33 +8,28 @@ import (
 	"time"
 )
 
-// How long a tapped song takes to start (APV, Dec 25: "as soon as I click, I want to be
-// able to hear something"). YouTube can't be reached from the machines that test Ares, so
-// each start is measured where it happens: the page reports how long it waited to find the
-// song's upload, for the host to start the download and for the first sound, and the host
-// adds how long yt-dlp took to the first audio bytes. The last few are kept in memory and
-// shown in Settings, and each is logged.
-
-// StartTime is one tapped song's wait, in milliseconds from the tap.
+// StartTime reports the page's milestones from a tap and, separately,
+// progress from the serving node. The page sees playback events, not
+// samples leaving a speaker. These private rows live only in memory.
 type StartTime struct {
-	At      time.Time `json:"at"`
-	Title   string    `json:"title"`
-	Find    int64     `json:"find_ms,omitempty"`  // the song's upload found (index songs)
-	Ready   int64     `json:"ready_ms,omitempty"` // the host had audio bytes to send
-	Sound   int64     `json:"sound_ms"`           // the first sound in the player
-	YTDLP   int64     `json:"ytdlp_ms,omitempty"` // yt-dlp started to the first audio bytes, on the host
-	Saved   bool      `json:"saved,omitempty"`    // played from a saved copy
-	Warm    bool      `json:"warm,omitempty"`     // yt-dlp's cache of YouTube's player was filled
-	Ahead   bool      `json:"ahead,omitempty"`    // looked up ahead: its opening seconds were ready (prepare.go)
-	Nudged  bool      `json:"nudged,omitempty"`   // it loaded but didn't start until the page started it
-	Through string    `json:"through,omitempty"`  // "anchor" when played through My Anchor
+	At       time.Time       `json:"at"`
+	Title    string          `json:"title"`
+	Find     int64           `json:"find_ms,omitempty"`  // the song's upload found (index songs)
+	Ready    int64           `json:"ready_ms,omitempty"` // the page selected a progressive source
+	Sound    int64           `json:"sound_ms"`           // first player playing event
+	YTDLP    int64           `json:"ytdlp_ms,omitempty"` // first nonempty file observed (legacy clients)
+	Saved    bool            `json:"saved,omitempty"`    // played from a saved copy
+	Warm     bool            `json:"warm,omitempty"`     // the helper cache directory was nonempty
+	Ahead    bool            `json:"ahead,omitempty"`    // looked up ahead: its opening seconds were ready (prepare.go)
+	Nudged   bool            `json:"nudged,omitempty"`   // it loaded but didn't start until the page started it
+	Through  string          `json:"through,omitempty"`  // "anchor" when played through My Anchor
+	Download *downloadStages `json:"download,omitempty"`
+	live     *startNote
 }
 
 type startTimes struct {
-	mu   sync.Mutex
-	list []StartTime
-	// ytdlp: the last yt-dlp start-to-first-bytes time for each video, for the page's report.
-	ytdlp map[string]startNote
+	mu    sync.Mutex
+	list  []StartTime
 	found map[string]foundAt // index songs' uploads found lately
 }
 
@@ -60,22 +55,72 @@ func (n *Node) foundVideo(recording string) (YTSong, bool) {
 	return f.y, ok && n.now().Sub(f.at) < time.Hour
 }
 
-type startNote struct {
-	ms   int64
-	warm bool
+// Times on the node doing the save. Join measures a wait before launch.
+// Other times run from the start of this helper attempt, which can be
+// earlier than the tap when a song is next in the queue.
+type downloadStages struct {
+	Attempt  int   `json:"attempt"`
+	Reused   bool  `json:"reused,omitempty"`
+	Join     int64 `json:"join_ms,omitempty"`
+	Spawn    int64 `json:"spawn_ms,omitempty"`
+	Helper   int64 `json:"helper_ms,omitempty"`
+	Format   int64 `json:"format_ms,omitempty"`
+	Transfer int64 `json:"transfer_ms,omitempty"`
+	Bytes    int64 `json:"bytes_ms,omitempty"`
+	Complete int64 `json:"complete_ms,omitempty"`
+	Imported int64 `json:"imported_ms,omitempty"`
+	Failed   bool  `json:"failed,omitempty"`
 }
 
-func (n *Node) noteYTDLPStart(video string, d time.Duration, warm bool) {
-	n.starts.mu.Lock()
-	defer n.starts.mu.Unlock()
-	if n.starts.ytdlp == nil {
-		n.starts.ytdlp = map[string]startNote{}
+// Each retained row holds only numeric progress for its own save, never
+// the job's file, request, prepared bytes, private URL or command output.
+type startNote struct {
+	mu     sync.Mutex
+	began  time.Time
+	warm   bool
+	stages downloadStages
+}
+
+func (s *startNote) begin(at time.Time, warm bool, stages downloadStages) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.began, s.warm = at, warm
+	s.stages = stages
+}
+
+func (s *startNote) mark(field *int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if *field == 0 && !s.began.IsZero() {
+		*field = max(1, time.Since(s.began).Milliseconds())
 	}
-	if len(n.starts.ytdlp) > 200 {
-		n.starts.ytdlp = map[string]startNote{}
+}
+
+// Output markers describe the tool's progress, not exact network times.
+// Recognize only known events, even for lines discarded by the log filter.
+func (s *startNote) observe(line string) {
+	switch {
+	case strings.HasPrefix(line, "[debug] yt-dlp version "):
+		s.mark(&s.stages.Helper)
+	case strings.HasPrefix(line, "[info] ") && strings.Contains(line, " format(s):"):
+		s.mark(&s.stages.Format)
+	case strings.HasPrefix(line, "[debug] Invoking ") && strings.Contains(line, " downloader on "):
+		s.mark(&s.stages.Transfer)
 	}
-	n.starts.ytdlp[video] = startNote{d.Milliseconds(), warm}
-	n.logf("ares: %s: yt-dlp had audio %.1fs after it started (player cache %s)", video, d.Seconds(), map[bool]string{true: "warm", false: "cold"}[warm])
+}
+
+func (t StartTime) snapshot() StartTime {
+	if s := t.live; s != nil {
+		s.mu.Lock()
+		stages := s.stages
+		if stages.Attempt > 0 {
+			t.Download = &stages
+			t.YTDLP, t.Warm = stages.Bytes, s.warm
+		}
+		s.mu.Unlock()
+		t.live = nil
+	}
+	return t
 }
 
 // AddStartTime keeps one start the page measured.
@@ -87,30 +132,27 @@ func (n *Node) AddStartTime(t StartTime, video string) StartTime {
 		t.Through = ""
 	}
 	t.At = n.now().UTC()
-	n.starts.mu.Lock()
-	// An earlier acquisition is unrelated to the latency of a saved play.
-	t.YTDLP, t.Warm = 0, false
-	if s, ok := n.starts.ytdlp[video]; ok && video != "" && !t.Saved {
-		t.YTDLP, t.Warm = s.ms, s.warm
+	// Ignore client-supplied helper data. A saved play never inherits
+	// an old extraction, even if the earlier stream is still open.
+	t.YTDLP, t.Warm, t.Download, t.live = 0, false, nil, nil
+	if video != "" && !t.Saved {
+		n.songs.jm.Lock()
+		j := n.songs.jobs[video]
+		if j == nil {
+			j = n.songs.streams[video]
+		}
+		if j != nil {
+			t.live = j.note
+		}
+		n.songs.jm.Unlock()
 	}
+	n.starts.mu.Lock()
 	n.starts.list = append(n.starts.list, t)
 	if len(n.starts.list) > 20 {
 		n.starts.list = n.starts.list[len(n.starts.list)-20:]
 	}
 	n.starts.mu.Unlock()
-	how := "from its download"
-	if t.Saved {
-		how = "saved"
-	}
-	if t.Ahead {
-		how += ", ready ahead"
-	}
-	if t.Nudged {
-		how += ", started by the page after it loaded"
-	}
-	n.logf("ares: %q started %.1fs after the tap (%s; found %.1fs, host ready %.1fs, yt-dlp %.1fs)", t.Title, float64(t.Sound)/1000, how,
-		float64(t.Find)/1000, float64(t.Ready)/1000, float64(t.YTDLP)/1000)
-	return t
+	return t.snapshot()
 }
 
 // StartTimes lists the last starts, newest first.
@@ -119,7 +161,7 @@ func (n *Node) StartTimes() []StartTime {
 	defer n.starts.mu.Unlock()
 	out := make([]StartTime, 0, len(n.starts.list))
 	for i := len(n.starts.list) - 1; i >= 0; i-- {
-		out = append(out, n.starts.list[i])
+		out = append(out, n.starts.list[i].snapshot())
 	}
 	return out
 }

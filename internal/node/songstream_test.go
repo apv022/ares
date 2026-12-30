@@ -141,6 +141,7 @@ func TestCutOffDownloadLeavesNothing(t *testing.T) {
 	if err != nil || got["url"] == "" {
 		t.Fatal(got, err)
 	}
+	n.AddStartTime(StartTime{}, "streamaaaaa")
 	resp, body, err := partialGet(t, http.HandlerFunc(n.servePartial), "")
 	if err == nil && len(body) == len(audio) {
 		t.Fatal("a cut-off download was served as complete")
@@ -153,6 +154,9 @@ func TestCutOffDownloadLeavesNothing(t *testing.T) {
 	}
 	if len(n.Locals()) != 0 {
 		t.Fatal("a cut-off song reached the library")
+	}
+	if d := n.StartTimes()[0].Download; d == nil || !d.Failed || d.Bytes == 0 || d.Complete != 0 || d.Imported != 0 {
+		t.Errorf("interrupted timing %+v", d)
 	}
 	if left, _ := filepath.Glob(filepath.Join(n.dir, ".song-*")); len(left) != 0 {
 		t.Fatal(left)
@@ -276,6 +280,7 @@ esac
 	if err != nil || got["url"] == "" {
 		t.Fatal(got, err)
 	}
+	before := n.AddStartTime(StartTime{}, "refuseAAAAA")
 	srv := httptest.NewServer(http.HandlerFunc(n.servePartial))
 	defer srv.Close()
 	resp, err := http.Get(srv.URL + "/api/partial/refuseAAAAA")
@@ -289,6 +294,11 @@ esac
 	}
 	if _, err := n.saveSong(ctx, "refuseAAAAA"); err != nil {
 		t.Fatal(err)
+	}
+	after := n.StartTimes()[0]
+	if before.Download == nil || before.Download.Attempt != 1 || before.Download.Complete != 0 ||
+		after.Download == nil || after.Download.Attempt != 2 || after.Download.Imported == 0 || after.Download.Failed {
+		t.Fatalf("wrong attempt timings before %+v after %+v", before.Download, after.Download)
 	}
 	if l := n.Locals(); len(l) != 1 || l[0].Size != int64(len(audio)) {
 		t.Fatalf("%+v", l)
@@ -428,5 +438,31 @@ func TestStagedTransport(t *testing.T) {
 				t.Fatalf("got %d saved files", len(got))
 			}
 		})
+	}
+}
+
+func TestStreamDoesNotReportEmptyPart(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "signal.m4a.part")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	j := &songJob{ready: make(chan struct{})}
+	stop := make(chan bool)
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); j.watch(dir, stop, nil) }()
+	defer func() { close(stop); <-stopped; j.close() }()
+	select {
+	case <-j.ready:
+		t.Fatal("an empty file was announced as audio")
+	case <-time.After(180 * time.Millisecond):
+	}
+	if err := os.WriteFile(file, []byte("first bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-j.ready:
+	case <-time.After(2 * time.Second):
+		t.Fatal("missed first bytes")
 	}
 }

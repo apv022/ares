@@ -347,3 +347,38 @@ func TestTappedSongStartsWhenPausedBeforeItPlays(t *testing.T) {
 		t.Fatal("the person's pause didn't hold")
 	}
 }
+
+// A pause from the platform can precede canplay. Completing the save
+// between canplay and the player's retry replaces the pending entry but
+// leaves the very same media element and playback attempt on screen.
+func TestLocalStartRecoversAcrossSave(t *testing.T) {
+	if browsertest.Executable() == "" || testing.Short() {
+		t.Skip("set ARES_CHROMIUM")
+	}
+	tone, _ := filepath.Abs("../../fixtures/audio/youtube-style.m4a")
+	n, _ := streamFixtureFile(t, false, "0.26", tone)
+	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Token: "test"}))
+	t.Cleanup(srv.Close)
+	u := browserPlayer(t, srv.URL+"/login?token=test", 390, 844, true)
+	u.js(`document.querySelector('#bottom-nav [data-tab=search]').click(); document.querySelector('#q').value='Stream'; document.querySelector('#search-form').requestSubmit()`)
+	const row = "#results .trow.result[data-source=yt] .trow-main"
+	u.wait(`document.querySelector('` + row + `')`)
+	// Delay only the UI's receipt of the save result. Do not hold back
+	// any audio, or manufacture media readiness events.
+	u.js(`(()=>{
+	  const a = document.querySelector('#audio'), fetch = window.fetch;
+	  const ready = new Promise(resolve => a.addEventListener('canplay', () => setTimeout(resolve, 80), {once:true}));
+	  window.fetch = async (path, ...args) => {
+	    const res = await fetch(path, ...args);
+	    if (path === '/api/action/ares.song_save') await ready;
+	    return res;
+	  };
+	  a.addEventListener('play', () => a.pause(), {once:true});
+	})()`)
+	u.click(row)
+	u.wait(`document.querySelector('#p-like').dataset.like.startsWith(` + jsq(n.ArtistID()+"/") + `)`)
+	u.wait(`document.querySelector('#audio').src.includes('/api/partial/') && document.querySelector('#audio').currentTime > 0.2 && !document.querySelector('#audio').paused`)
+	if rows := n.StartTimes(); len(rows) != 1 || !rows[0].Nudged || rows[0].Saved || rows[0].Through != "" {
+		t.Fatalf("missing recovery of the original local tap %+v", rows)
+	}
+}

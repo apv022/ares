@@ -1,15 +1,68 @@
 # Ares tasks
 
-## Library playback history (review)
+## Combined playback release checks
+
+Run `ARES_CHROMIUM=/path/to/chromium go test -count=1 -v ./internal/node -run 'Test(IntegratedDelayedHistory|ToolbarPositions|Movement|LocalProgressiveStartInBrowser|AnchorFirstAndReplay|ListenerFlowsInBrowser)'` after staging the Linux helper. Check for skips. The delayed history test holds A until B plays, checks B then A, replays A and reopens the library. Unheard C stays out of History. Repeat on the local node and My Anchor. Check the full player at four sizes, including keyboard navigation.
+
+The Android job uses generated audio and checks MediaSession progress, restart history and saved replay. Use the Actions results for the specific commit. Speaker output, a physical Pixel and live music providers remain unverified.
+
+## Library playback history
 
 - The Library button opens History. Saved and Downloads remain separate. Only advancing playback contributes a play. A stream waits for its saved ID and reports the delay so a late save can’t move above a newer play or undo an erase. Existing history is retained.
 - Headless Chromium checks passed for local and paired Radio → Next → Library, replay order, a progressive local stream, first Anchor play and replay, and an unheard album saved on the Anchor before restart. The delayed stream test reopens the host data and verifies order after restart. Android CI checks the played row before and after force-stop. No personal library or hardware used.
 
-## Radio movement labels and lyric retry (review)
+## Radio movement labels and lyric retry
 
 - On d5ba63c a split downloader sidecar with no album artist reproduced both reversed credits and both LRCLIB misses. See [listening guide](docs/listening.md) for upgrade behavior.
 - Run `ARES_CHROMIUM=/path/to/chromium go test -v ./internal/node -run TestMovement`. Synthetic 526 s and 602 s saves and tagged M4A checks passed. Local and paired headless Chromium Radio → Next advanced the active line on both old saves. The provider and media are fixtures. No private phone data or real recordings were used.
 - Local `make check` reached race tests. Both e2e process tests require Unix sockets unavailable here. See branch CI for host and Android checks. The emulator fixture uses Circuit One with a movement suffix and checks its canonical media-session title. Physical hardware and actual provider availability remain unverified.
+
+## This device startup review, Dec 30, 2026
+
+- [Final host and API 35 checks](https://github.com/apv022/ares/actions/runs/52696531175)
+  passed on `e570b515128a0803cb48b1c373e28ea6a892337f`. The phone
+  advanced before the server released the last 35,998 bytes. Restart
+  and saved replay made no new media requests. Verified the test APK
+  digest and the cached modules. [Android timing capture](docs/listening/start-android.png).
+  Android Drive interruption was too fast to inject. The host covered it.
+  Physical Pixel timing, speaker output and real-network costs remain open.
+- Application `e570b51` passed all 21 selected Go and headless Chromium
+  checks with 18 subtests and no skips. The interrupted stream recovered
+  with 75 ms of silence and no further drift. Linux Chromium rendered
+  the held AAC signal at 9.32 s, then replayed the saved file in 246 ms.
+  A separate check compared identical audio with front and end MP4 indexes.
+  See the [report and exact test selection](docs/local-start.md).
+- Reproduced a startup pause during the save transition. The player
+  discarded its scheduled retry when the pending row was replaced,
+  even with the same audio source. The retry now follows the same tap.
+  `TestTappedSongStartsWhenPausedBeforeItPlays` and
+  `TestLocalStartRecoversAcrossSave` passed four consecutive runs each.
+  Re-ran `ARES_REQUIRE_PAYLOAD=1 GOFLAGS=-p=2 make check` successfully.
+- [API 35 baseline retry](https://github.com/apv022/ares/actions/runs/52691779692/attempts/2)
+  passed unchanged, including both screen-off resumes. The origin saw
+  the first request 12.86 s after input, Android advanced by 15.47 s
+  and the server finished at 15.52 s. Replay advanced within 1.09 s.
+  Treat the first attempt’s paired resume failure as intermittent.
+- [Reproduction, measurements and commands](docs/local-start.md). Reproduced
+  a stalled opening holding back real audio for another 2 s and an empty
+  file being called ready. Covered both winners of the race, cancellation,
+  interrupted transfers, replacement attempts and saved replay.
+- The candidate passed `ARES_REQUIRE_PAYLOAD=1 GOFLAGS=-p=2 make check`,
+  `GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build ./internal/phone ./internal/listener`
+  and headless Chromium `TestListenerFlowsInBrowser`. Verified the new
+  Settings panel, its title-free copy, a prepared Anchor start and three
+  Anchor replays. The APK module cache preserves all original ZIP entries.
+- [First API 35 baseline](https://github.com/apv022/ares/actions/runs/52691779692/attempts/1)
+  confirmed progress at 37.74 s with the last 35,998 bytes held back,
+  then replay after restart within 1.35 s. The later paired check failed
+  at the second screen-off resume. The session stayed paused at 100,634 ms.
+- Baseline on v0.1.61, commit `c068532`. The Linux player rendered
+  nonzero PCM in 6.96 s with 65,536 of 101,534 bytes released by the
+  local test origin. The library entry appeared at 8.27 s. Replay took
+  119 ms. The input was the original fragmented AAC tone.
+- The API 35 test now withholds the tail until Android reports playback
+  at a positive position. Its clock measures playback
+  progress. Physical Pixel audio and timing remain open.
 
 ## Player and radio review, Dec 29–30, 2026
 

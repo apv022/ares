@@ -76,7 +76,9 @@ def tap(label):
         return now if same else None
     bounds = wait("tap " + label, settled)
     x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
+    started = time.monotonic()
     shell("input", "tap", str((x + r) // 2), str((y + b) // 2))
+    return started
 
 
 def main():
@@ -179,7 +181,7 @@ def search_and_play():
     time.sleep(2)  # the keyboard closes and the page takes the whole screen
     label = "Play Fixture Song - Part Two by Fixture Artist"
     try:
-        tap(label)
+        started = tap(label)
     except RuntimeError:
         print("On screen:", on_screen(), flush=True)
         raise
@@ -194,7 +196,8 @@ def search_and_play():
         wait("tap started the song", landed, 12)
     except RuntimeError:
         print("WARNING: the first tap on the song did not land; row now at", find_label(label)(), flush=True)
-        tap(label)
+        started = tap(label)
+    return started
 
 
 def song_end_to_end():
@@ -204,12 +207,26 @@ def song_end_to_end():
     stopped, it plays again from the library without another download."""
     log = Path(os.environ["ARES_SONG_FIXTURE_LOG"])
     adb("reverse", "tcp:8971", "tcp:8971")
-    search_and_play()
+    Path(str(log) + ".hold").touch()
+    tapped = search_and_play()
     playing("Fixture Song - Part Two")
-    # A saved-only start still lets us check replay and radio. Keep the
-    # progressive-source gate mandatory and report it at the end.
-    streaming = "Ares: streaming Fixture Song - Part Two" in adb("logcat", "-d", "-s", "chromium:I")
-    print(("PASS" if streaming else "FAIL"), "started playing while downloading", flush=True)
+    advanced = time.monotonic()
+    events = log.read_text().splitlines()
+    openings = [line.split() for line in events if line.startswith("opening ")]
+    if not openings or any(line.startswith("complete ") for line in events):
+        raise RuntimeError("expected an incomplete local stream")
+    if "Ares: streaming Fixture Song - Part Two" not in adb("logcat", "-d", "-s", "chromium:I"):
+        raise RuntimeError("the local player did not use the partial source")
+    Path(str(log) + ".resume").touch()
+    complete = wait("fixture sent the remaining bytes", lambda: next(
+        (float(line.split()[1]) for line in log.read_text().splitlines() if line.startswith("complete ")), None), 15)
+    requested = next(float(line.split()[1]) for line in events if line.startswith("media "))
+    if not tapped <= requested <= float(openings[-1][1]) <= advanced < complete:
+        raise RuntimeError("local playback timing out of order")
+    print("PASS This device advanced with only %s bytes. From tap, origin request %.2fs, "
+          "opening %.2fs, Android position %.2fs, transfer complete %.2fs" %
+          (openings[-1][2], requested - tapped, float(openings[-1][1]) - tapped,
+           advanced - tapped, complete - tapped), flush=True)
     (out / "phone-song.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     downloads = log.read_text().count("media") if log.exists() else 0
     if downloads == 0:
@@ -219,14 +236,16 @@ def song_end_to_end():
     tap("Library")
     wait("stream in Library playback history", find_label("Play Fixture Song - Part Two by Fixture Artist"), 60)
     print("PASS downloaded, saved and played one song", flush=True)
+    check_local_timing()
     shell("am", "force-stop", "io.solarae.ares")
     shell("am", "start", "-n", "io.solarae.ares/.MainActivity")
     wait("Ares page after restart", find_label("Home|Search|Library"), 90)
     tap("Library")
     wait("history controls after restart", find_label("Clear history"), 30)
     wait("played song persisted after restart", find_label("Play Fixture Song - Part Two by Fixture Artist"), 30)
-    search_and_play()
+    tapped = search_and_play()
     playing("Fixture Song - Part Two")
+    print("Saved local replay reached a positive position within %.2fs" % (time.monotonic() - tapped), flush=True)
     again = log.read_text().count("media")
     if again != downloads:
         raise RuntimeError("replay downloaded the song again (%d requests, was %d)" % (again, downloads))
@@ -236,8 +255,37 @@ def song_end_to_end():
     except RuntimeError:
         print("On screen:", on_screen(), flush=True)
         raise
-    if not streaming:
-        raise RuntimeError("the song did not start while it was downloading")
+
+
+def check_local_timing():
+    """Read the same Settings breakdown a phone user can see, before restart."""
+    shell("cmd", "media_session", "dispatch", "pause")
+    tap("Settings")
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
+
+    def scroll_to(label):
+        for _ in range(9):
+            bounds = find_label(label)()
+            if bounds:
+                _, y, _, bottom = map(int, re.findall(r"-?\d+", bounds))
+                if bottom - y > 18 and bottom < height * 96 // 100:
+                    return
+            shell("input", "swipe", str(width // 2), str(height * 82 // 100),
+                  str(width // 2), str(height * 29 // 100), "450")
+        raise RuntimeError("Missing timing control " + label)
+
+    for label in ("How fast songs start.*", "Download timing.*"):
+        scroll_to(label)
+        tap(label)
+    scroll_to("Library saved")
+    labels = on_screen()
+    if "First file bytes" not in labels or "Download finished" not in labels:
+        raise RuntimeError("Missing first file or completion timing")
+    # Keep CI logs to the fixed stages and numbers from the synthetic song.
+    shown = [x for x in labels if re.fullmatch(
+        r"Process launched|Helper responded|Format selected|Transfer requested|First file bytes|Download finished|Library saved|[0-9.]+ (?:ms|s)", x)]
+    print("PASS This device timing in Settings", " ".join(shown), flush=True)
+    (out / "phone-starts.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
 
 
 def radio_check(log):
