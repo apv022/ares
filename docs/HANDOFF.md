@@ -1,10 +1,16 @@
 # Handoff: where Ares stands
 
-## Playback review, Dec 29, 2026
+## Playback review, Dec 29–30, 2026
 
 APV requested an isolated candidate on `ci/player-review` based on
 `1457673` (0.1.60). Leave master, releases, signing and user libraries alone.
 Review the [evidence and reproduction steps](player-review.md) first.
+Keep My Anchor playback and Save album on that node. The only Android
+library copy from that view is the separate, confirmed offline action.
+The phone always retains its own This device path. Check saved starts
+and crossfade with a held response and actual rendered audio. The native
+test image has no audio sink. Android 13+ handles internal Back only
+while there is an overlay or a previous route.
 `sequence.js` schedules bounded saved audio. The existing media element
 continues progressive playback, with recovery from the saved copy only when
 needed. Both paths use the same controls, lyrics and private listening state.

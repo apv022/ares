@@ -27,6 +27,8 @@ public final class MainActivity extends Activity {
     private static native String startAres(String dir, String api, String token);
     private static native String startLocal(String dir, String library, String nativeDir, String pythonHome);
     private static native String helperVersion();
+    private static native int copyOffline(String dir, String hashes);
+    private boolean offlineBusy;
     private static native String helperTLS();
     private static native String helperJS();
 
@@ -67,6 +69,7 @@ public final class MainActivity extends Activity {
                 if (reply != null && reply.startsWith("http://127.0.0.1:")) {
                     String name = Uri.decode(reply.contains("#anchor=") ? reply.substring(reply.indexOf("#anchor=") + 8) : "");
                     boolean moved = prefs.contains("host");
+                    DriveSync.stopPulling();
                     prefs.edit().putString("mode", "anchor").putString("anchor_name", name).remove("host").apply();
                     showAres(reply.contains("#") ? reply.substring(0, reply.indexOf('#')) : reply);
                     if (moved) Toast.makeText(this, "Ares now plays from your Anchor" + (name.isEmpty() ? "" : ", " + name) + ".", Toast.LENGTH_LONG).show();
@@ -209,7 +212,7 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 28) w.getAttributes().layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
     }
 
-    private int insetTop, insetBottom;
+    private int insetTop, insetBottom, gestureLeft, gestureRight;
     private boolean pageMounted;
 
     /** Tells the page the bars' heights; the bar about sending songs, when shown, takes the top. */
@@ -222,11 +225,14 @@ public final class MainActivity extends Activity {
         float d = getResources().getDisplayMetrics().density;
         boolean bar = sendBar != null && sendBar.getVisibility() == android.view.View.VISIBLE;
         String js = "(function(s){s.setProperty('--safe-top','" + Math.round((bar ? 0 : insetTop) / d) + "px');"
+            + "s.setProperty('--gesture-left','" + Math.ceil(gestureLeft / d) + "px');"
+            + "s.setProperty('--gesture-right','" + Math.ceil(gestureRight / d) + "px');"
             + "s.setProperty('--safe-bottom','" + Math.round(insetBottom / d) + "px');})(document.documentElement.style)";
         view.evaluateJavascript(js, null);
     }
 
     private void syncDrive() {
+        if (!"phone".equals(prefs.getString("mode", ""))) return;
         final java.io.File lib = library();
         new Thread(() -> {
             int copied = DriveSync.run(getApplicationContext(), lib);
@@ -472,8 +478,52 @@ public final class MainActivity extends Activity {
         view.loadUrl(url);
     }
 
+    // Save album uses the selected node. Only this separate, confirmed
+    // action may put files from My Anchor into this phone's Music folder.
+    private void confirmOffline(WebView page, String json, int count) {
+        if (page != view || isDestroyed() || isFinishing() || offlineBusy
+                || !"anchor".equals(prefs.getString("mode", ""))) return;
+        offlineBusy = true;
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Download to this phone?")
+            .setMessage("Copy " + count + (count == 1 ? " track" : " tracks")
+                + " from My Anchor for offline playback in This device. Your current player stays on My Anchor.")
+            .setOnCancelListener(dialog -> offlineBusy = false)
+            .setNegativeButton("Cancel", (dialog, which) -> offlineBusy = false)
+            .setPositiveButton("Download", (dialog, which) -> {
+                if (view != page) { offlineBusy = false; return; }
+                page.evaluateJavascript("window.aresOfflineState?.(" + json + ", 'copying')", null);
+                new Thread(() -> {
+                    int done = copyOffline(library().getAbsolutePath(), json);
+                    runOnUiThread(() -> {
+                        offlineBusy = false;
+                        if (page != view || isDestroyed()) return;
+                        String state = done == count ? "ready" : "retry";
+                        page.evaluateJavascript("window.aresOfflineState?.(" + json + ", '" + state + "')", null);
+                        String message = done == count ? "Available offline in This device." :
+                            Math.max(0, done) + " of " + count + " downloaded. Check the connection and storage, then retry.";
+                        Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                    });
+                }, "ares-offline").start();
+            }).show();
+    }
+
     /** Called by app.js on a WebView binder thread. */
     private final class MediaBridge {
+        private final WebView page = view;
+        @JavascriptInterface public void setBackEnabled(boolean enabled) {
+            runOnUiThread(() -> { if (page == view && !isDestroyed()) handleBack(enabled); });
+        }
+        @JavascriptInterface public void downloadAlbum(String selection) {
+            if (selection == null || selection.length() > 24000) return;
+            try {
+                org.json.JSONArray ids = new org.json.JSONArray(selection);
+                if (ids.length() < 1 || ids.length() > 300) return;
+                for (int i = 0; i < ids.length(); i++)
+                    if (!ids.getString(i).matches("sha256:[0-9a-f]{64}")) return;
+                runOnUiThread(() -> confirmOffline(page, ids.toString(), ids.length()));
+            } catch (org.json.JSONException ignored) {}
+        }
         /** Settings' "Where your music lives": opens the choice. */
         @JavascriptInterface public void chooseHost() { runOnUiThread(() -> { if (view != null) { PlaybackService.end(); view.destroy(); view = null; } choose(null); }); }
         /** Settings' two choices, straight from the page. */
@@ -573,6 +623,7 @@ public final class MainActivity extends Activity {
     }
 
     private void mount(android.view.View child) {
+        handleBack(false);
         FrameLayout content = new FrameLayout(this);
         content.setBackgroundColor(0xff09090b);
         final boolean page = child instanceof WebView;
@@ -582,6 +633,10 @@ public final class MainActivity extends Activity {
             // screens before it (connecting, choosing) stay inside them.
             insetTop = insets.getSystemWindowInsetTop();
             insetBottom = insets.getSystemWindowInsetBottom();
+            if (Build.VERSION.SDK_INT >= 29) {
+                gestureLeft = insets.getSystemGestureInsets().left;
+                gestureRight = insets.getSystemGestureInsets().right;
+            }
             container.setPadding(insets.getSystemWindowInsetLeft(), page ? 0 : insetTop,
                                  insets.getSystemWindowInsetRight(), page ? 0 : insetBottom);
             if (page) pushInsets();
@@ -637,19 +692,45 @@ public final class MainActivity extends Activity {
         }
     }
 
+    // Leave root Back and its predictive animation to Android. While a
+    // page has something to dismiss, handle only the committed gesture.
+    private Runnable removeBack;
+    private void handleBack(boolean enabled) {
+        if (Build.VERSION.SDK_INT < 33 || enabled == (removeBack != null)) return;
+        if (enabled) removeBack = Back33.install(this);
+        else { removeBack.run(); removeBack = null; }
+    }
+
+    @android.annotation.TargetApi(33)
+    private static final class Back33 {
+        static Runnable install(MainActivity activity) {
+            android.window.OnBackInvokedDispatcher dispatcher = activity.getOnBackInvokedDispatcher();
+            android.window.OnBackInvokedCallback callback = activity::backInPage;
+            dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            return () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+        }
+    }
+
     /** Back closes what is open in the app, then returns to the page before; it leaves the
      *  app (keeping playback running) only from the first screen. */
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
         if (view == null) { super.onBackPressed(); return; }
-        view.evaluateJavascript("(window.aresBack && window.aresBack()) ? 'handled' : 'leave'", new android.webkit.ValueCallback<String>() {
+        backInPage();
+    }
+
+    private void backInPage() {
+        WebView page = view;
+        if (page == null) return;
+        page.evaluateJavascript("(window.aresBack && window.aresBack()) ? 'handled' : 'leave'", new android.webkit.ValueCallback<String>() {
             @Override public void onReceiveValue(String value) {
-                if (value == null || !value.contains("handled")) moveTaskToBack(true);
+                if (page == view && (value == null || !value.contains("handled"))) moveTaskToBack(true);
             }
         });
     }
 
     @Override protected void onDestroy() {
+        handleBack(false);
         PlaybackService.sink = null;
         PlaybackService.end();
 

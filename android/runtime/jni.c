@@ -18,6 +18,16 @@ JNIEXPORT jstring JNICALL Java_io_solarae_ares_MainActivity_startAres(JNIEnv *en
     return result;
 }
 
+JNIEXPORT jint JNICALL Java_io_solarae_ares_MainActivity_copyOffline(JNIEnv *env, jclass cls, jstring dir, jstring hashes) {
+    const char *d = (*env)->GetStringUTFChars(env, dir, 0);
+    if (!d) return -1;
+    const char *h = (*env)->GetStringUTFChars(env, hashes, 0);
+    int count = h ? aresOffline((char *)d, (char *)h) : -1;
+    if (h) (*env)->ReleaseStringUTFChars(env, hashes, h);
+    (*env)->ReleaseStringUTFChars(env, dir, d);
+    return count;
+}
+
 JNIEXPORT jstring JNICALL Java_io_solarae_ares_MainActivity_startLocal(JNIEnv *env, jclass cls, jstring dir, jstring library, jstring native_dir, jstring home) {
     const char *d = (*env)->GetStringUTFChars(env, dir, 0);
     const char *l = (*env)->GetStringUTFChars(env, library, 0);

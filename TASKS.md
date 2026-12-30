@@ -1,6 +1,16 @@
 # Ares tasks
 
-## Player and radio review, Dec 29, 2026
+## Player and radio review, Dec 29–30, 2026
+
+- Verified overlapping 400 and 1,100 Hz tones with one- and three-second
+  crossfades in Chromium. Delaying the next response preserves the tail.
+- Through a paired listener, measured first rendered audio with the
+  rest of the file held back. Checked range seek, one acquisition,
+  three replays, saved timing labels and both Save album destinations.
+  Checked offline-copy verification, cancellation, collision and retry.
+- Verified nested Back, saved album and artist drill-down, Search filters,
+  Library scroll restoration and the untouched queue in phone-size
+  Chromium. See APK checks for the native API 35 gestures and storage test.
 
 - Reproduced four gaps on 0.1.60 with generated audio. A healthy progressive
   download was continuous. Separate tests exposed stalls and lost seeks.

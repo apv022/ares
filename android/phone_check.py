@@ -1,6 +1,9 @@
 """Disposable Android CI only: phone-only mode starts Ares on the device, and its bundled
 yt-dlp runs there. Run after the APK is installed on a booted emulator."""
+import math
 import os
+import struct
+import wave
 import re
 import shlex
 import subprocess as sp
@@ -77,6 +80,11 @@ def tap(label):
 
 
 def main():
+    if shell("getprop", "ro.kernel.qemu") != "1":
+        raise RuntimeError("Disposable emulator required")
+    if shell("settings", "get", "secure", "navigation_mode") != "2":
+        shell("cmd", "overlay", "enable-exclusive", "--category", "com.android.internal.systemui.navbar.gestural")
+    print("Android navigation mode", shell("settings", "get", "secure", "navigation_mode"), flush=True)
     shell("pm", "clear", "io.solarae.ares")
     adb("logcat", "-c")
     shell("am", "start", "-n", "io.solarae.ares/.MainActivity")
@@ -126,6 +134,7 @@ def main():
     (out / "phone-mode.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     print("PASS phone-only mode", flush=True)
     song_end_to_end()
+    crossfade_check()
     shell("am", "force-stop", "io.solarae.ares")
     shell("pm", "clear", "io.solarae.ares")
 
@@ -247,8 +256,8 @@ def radio_check(log):
     wait("scroll down to lyrics", at_lyrics, 25)
     wait("visible timed line", find_label("Second marker"), 35)
     (out / "phone-lyrics.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
-    shell("input", "keyevent", "KEYCODE_BACK")
-    wait("Back returned to the cover", find_label("More for this track"), 20)
+    edge_back()
+    wait("edge Back returned from lyrics to cover", find_label("Shuffle"), 20)
     for action in ("Add to queue", "Play next"):
         tap("More for this track")
         tap(action)
@@ -270,6 +279,83 @@ def radio_check(log):
     sp.run(["go", "run", str(Path(__file__).parent / "test/queue_pixels.go"),
             str(out / "phone-queue.png"), str(out / "phone-radio.png")], check=True)
     print("PASS no repeated queue tiles", flush=True)
+    shell("cmd", "media_session", "dispatch", "pause")
+    tap("More for this track")
+    wait("radio track menu", find_label("Start radio"), 20)
+    edge_back(right=True)
+    wait("Back dismissed the menu only", lambda: not find_label("Start radio")() and find_label("Back to player.*")(), 20)
+    edge_back()
+    wait("Back returned from queue to cover", find_label("Shuffle"), 20)
+    edge_back(right=True)
+    wait("Back minimized the player", find_label("Open player"), 20)
+    wait("returned to search", find_label("Play Fixture Song - Part Two by Fixture Artist"), 20)
+    shell("cmd", "media_session", "dispatch", "play")
+    playing("Circuit One", 25)
+    shell("cmd", "media_session", "dispatch", "pause")
+    print("PASS successive system gestures preserved the song", flush=True)
+
+
+def edge_back(right=False):
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
+    x, y = width - 2 if right else 1, height * 37 // 100
+    shell("input", "swipe", str(x), str(y), str(width // 2), str(y), "280")
+
+
+def crossfade_check():
+    """WebView playheads and MediaSession only. CI has no audio sink."""
+    shell("am", "force-stop", "io.solarae.ares")
+    for i, hz in enumerate((400, 1100), 1):
+        path = Path(os.environ["RUNNER_TEMP"]) / ("signal%d.wav" % i)
+        with wave.open(str(path), "wb") as audio:
+            audio.setparams((1, 2, 48000, 0, "NONE", ""))
+            tone = b"".join(struct.pack("<h", int(7000 * math.sin(x * math.tau * hz / 48000))) for x in range(48000))
+            audio.writeframes(tone * (14 + i))
+        dest = "/data/local/tmp/" + path.name
+        adb("push", str(path), dest)
+        shell("chmod", "644", dest)
+        shell("run-as", "io.solarae.ares", "sh", "-c",
+              "mkdir -p files/Music/Generator/Calibration && cp %s 'files/Music/Generator/Calibration/0%d Signal %d.wav'" % (dest, i, i))
+    shell("am", "start", "-W", "-n", "io.solarae.ares/.MainActivity")
+    tap("Settings")
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
+    for _ in range(5):
+        bounds = find_label("", "android.widget.SeekBar")()
+        if bounds:
+            x, y, r, bottom = map(int, re.findall(r"-?\d+", bounds))
+            if bottom - y > 25 and bottom < height * 95 // 100:
+                break
+        shell("input", "swipe", str(width // 2), str(height*70//100), str(width // 2), str(height*49//100), "550")
+    else:
+        raise RuntimeError("Crossfade slider not found " + repr(on_screen()))
+    shell("input", "tap", str(x + (r-x)//3), str((y+bottom)//2))
+    wait("set crossfade in Settings", find_label(".*[345] s.*"), 20)
+    tap("Done")
+    tap("Library")
+    tap("Albums")
+    wait("local signal album", find_label("Play album Calibration"), 30)
+    adb("logcat", "-c")
+    tap("Play album Calibration")
+    playing("Signal 1", 12)
+    wait("both WebView decoders advanced with nonzero gain",
+         lambda: "Ares: crossfade active" in adb("logcat", "-d", "-s", "chromium:I"), 24)
+    playing("Signal 2", 12)
+    shell("cmd", "media_session", "dispatch", "pause")
+    tap("Open player")
+    tap("More for this track")
+    tap("Go to album")
+    wait("album visible outside player", find_label("Play album Calibration"), 20)
+    drop = find_label("Open player")()
+    if not drop:
+        raise RuntimeError("expanded player still open over album")
+    (out / "phone-go-album.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+    edge_back()
+    wait("system Back restored Library albums", find_label("Play album Calibration"), 20)
+    tap("Open player")
+    tap("Generator")
+    wait("artist visible outside player", find_label("Play Signal 1 by Generator"), 20)
+    edge_back(right=True)
+    wait("system Back restored albums from artist", find_label("Play album Calibration"), 20)
+    print("PASS WebView crossfade and Android album/artist navigation", flush=True)
 
 
 if __name__ == "__main__":

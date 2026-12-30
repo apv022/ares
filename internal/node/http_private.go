@@ -156,6 +156,17 @@ func (n *Node) PrivateHandler(opt PrivateOptions) http.Handler {
 	})
 	mux.HandleFunc("/api/owned/", func(w http.ResponseWriter, r *http.Request) {
 		hash := n.currentHash("sha256:" + strings.TrimPrefix(r.URL.Path, "/api/owned/"))
+		// Library-folder files are private listener imports. Resolve just the
+		// requested one, including any previous hash, without statting every
+		// track and looking up its metadata again on each seek.
+		if f, lt, err := n.openLocal(hash); err == nil {
+			defer f.Close()
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+			serveSeeker(w, r, lt.Type, lt.Size, f)
+			return
+		}
+		// Keep the existing authorization check for other owned sources
+		// (including imports held by another device). Never serve arbitrary drafts.
 		for _, it := range n.Library() {
 			if it.Available && it.LocalImport && it.Track != nil && it.Track.Media.Hash == hash {
 				r.URL.Path = "/api/draft/" + strings.TrimPrefix(hash, "sha256:")

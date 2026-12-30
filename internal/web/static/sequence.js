@@ -15,10 +15,15 @@ class AresSequence extends EventTarget {
 
   // Only decode bounded local files with a known length. Avoid allocating
   // both buffers on low-memory devices for a pair of long tracks.
-  accepts(entry, item) {
+  accepts(entry, item, remote) {
     if (!window.AudioContext || !entry?.draftHash || entry.pending || !item?.local_file || item.elsewhere) return false;
     const seconds = (entry.durationMs || item.quality?.duration_ms || 0) / 1000;
     const size = item.track_record?.media?.size;
+    // Never fetch a whole remote album track just to start a tap. Only
+    // short lossless clips with a streamable first block use this clock.
+    // Music-length media and MP4 go straight to the browser's range reader.
+    if (remote && (!(seconds > 0 && seconds <= 30) || size > 2 * 1024 * 1024 ||
+        !['flac', 'wav'].includes(item.quality?.container))) return false;
     return (seconds > 0 || item.quality?.container === 'mp4') && seconds <= this.maxLength &&
       size > 0 && size <= 32 * 1024 * 1024 && !(item.quality?.channels > 2);
   }
@@ -59,15 +64,44 @@ class AresSequence extends EventTarget {
     }
   }
 
+  // A short remote clip can start on the first complete frames while the
+  // same, bounded request continues. Never schedule the next track against
+  // a prefix, or treat a stalled prefix as the natural end of the song.
+  async readClip(slot, response, size) {
+    const bytes = new Uint8Array(size);
+    const reader = response.body.getReader();
+    let used = 0, started = false;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes.set(value, used);
+      used += value.byteLength;
+      if (!started && slot === this.track && used < size && used >= Math.min(48 * 1024, size / 2)) {
+        started = true;
+        this.ctx.decodeAudioData(bytes.slice(0, used).buffer).then(head => {
+          if (slot !== this.track || slot.buffer || head.duration < .15 || head.numberOfChannels > 2) return;
+          slot.partial = true;
+          slot.buffer = head;
+          clearTimeout(this.timeout);
+          this.emit('loadedmetadata');
+          this.start();
+        }).catch(() => { /* only some browser decoders can open a prefix */ });
+      }
+    }
+    if (used !== size) throw new Error('Incomplete clip');
+    return bytes.buffer;
+  }
+
   async decode(slot) {
     const { signal } = slot.controller;
     const response = await fetch(slot.url, { signal, credentials: 'same-origin' });
     const size = Number(response.headers.get('Content-Length'));
-    if (!response.ok || !(size > 0 && size <= 32 * 1024 * 1024)) {
+    const remote = slot.url.startsWith('/api/owned/');
+    if (!response.ok || !(size > 0 && size <= (remote ? 2 : 32) * 1024 * 1024)) {
       slot.controller.abort();
       throw new Error('Use streaming playback');
     }
-    const data = await response.arrayBuffer();
+    const data = remote ? await this.readClip(slot, response, size) : await response.arrayBuffer();
     if (signal.aborted) return;
     if (!slot.entry.durationMs) {
       const length = await this.measure(data, signal);
@@ -77,6 +111,17 @@ class AresSequence extends EventTarget {
     const buffer = await this.ctx.decodeAudioData(data);
     if (signal.aborted) return;
     if (buffer.numberOfChannels > 2 || buffer.length * buffer.numberOfChannels > 32 * 1024 * 1024) throw new Error('Use streaming playback');
+    if (slot.partial && slot.node) {
+      const offset = slot.buffer.duration;
+      if (offset >= buffer.duration || slot.start + offset <= this.ctx.currentTime) throw new Error('Clip ran out');
+      slot.head = slot.node;
+      slot.buffer = buffer;
+      slot.partial = false;
+      this.run(slot, slot.start + offset, offset);
+      this.schedule();
+      return;
+    }
+    slot.partial = false;
     slot.buffer = buffer;
     if (slot === this.track) {
       clearTimeout(this.timeout);
@@ -112,7 +157,7 @@ class AresSequence extends EventTarget {
   }
 
   emit(name) { this.dispatchEvent(new Event(name)); }
-  get duration() { return this.track?.buffer?.duration || NaN; }
+  get duration() { return this.track?.partial ? this.track.entry.durationMs / 1000 : this.track?.buffer?.duration || NaN; }
   get currentTime() {
     if (!this.track?.node) return this.offset || 0;
     const elapsed = Math.max(0, this.ctx.currentTime - this.track.start);
@@ -133,7 +178,7 @@ class AresSequence extends EventTarget {
       this.track.start = this.ctx.currentTime - this.currentTime;
     }
     this.looping = on;
-    if (this.track?.node) this.track.node.loop = on;
+    if (this.track?.node && !this.track.partial) this.track.node.loop = on;
     if (on) this.stop(this.ahead);
     else this.schedule();
   }
@@ -188,6 +233,7 @@ class AresSequence extends EventTarget {
     const track = this.track;
     if (this.paused || !track?.buffer || this.ctx.state !== 'running') return;
     if (!track.node) {
+      if (this.offset >= track.buffer.duration && track.partial) return this.fallback();
       if (this.offset >= track.buffer.duration) this.offset = 0;
       this.run(track, this.ctx.currentTime + 0.025, this.offset);
     }
@@ -196,20 +242,24 @@ class AresSequence extends EventTarget {
   }
   schedule() {
     const a = this.ahead;
-    if (!this.track?.node || !a?.buffer || a.node || this.looping || this.paused) return;
+    if (!this.track?.node || this.track.partial || !a?.buffer || a.node || this.looping || this.paused) return;
     this.run(a, this.track.start + this.duration, 0);
   }
   run(slot, at, offset) {
     const node = this.ctx.createBufferSource();
     slot.node = node;
-    slot.gain = this.ctx.createGain();
+    if (!slot.gain) {
+      slot.gain = this.ctx.createGain();
+      slot.gain.connect(this.ctx.destination);
+    }
     slot.gain.gain.value = slot.level;
     node.buffer = slot.buffer;
-    node.loop = slot === this.track && this.looping;
-    node.connect(slot.gain).connect(this.ctx.destination);
+    node.loop = slot === this.track && !slot.partial && this.looping;
+    node.connect(slot.gain);
     slot.start = at - offset;
     node.onended = () => {
       if (this.track !== slot || slot.node !== node) return;
+      if (slot.partial) return this.fallback();
       this.offset = this.duration;
       this.stop(slot);
       clearInterval(this.timer);
@@ -227,6 +277,12 @@ class AresSequence extends EventTarget {
   }
   stop(slot) {
     if (!slot?.node) return;
+    if (slot.head) {
+      slot.head.onended = null;
+      slot.head.stop();
+      slot.head.disconnect();
+      slot.head = null;
+    }
     slot.node.onended = null;
     slot.node.stop();
     slot.node.disconnect();

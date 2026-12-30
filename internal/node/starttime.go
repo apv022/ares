@@ -88,7 +88,9 @@ func (n *Node) AddStartTime(t StartTime, video string) StartTime {
 	}
 	t.At = n.now().UTC()
 	n.starts.mu.Lock()
-	if s, ok := n.starts.ytdlp[video]; ok && video != "" {
+	// An earlier acquisition is unrelated to the latency of a saved play.
+	t.YTDLP, t.Warm = 0, false
+	if s, ok := n.starts.ytdlp[video]; ok && video != "" && !t.Saved {
 		t.YTDLP, t.Warm = s.ms, s.warm
 	}
 	n.starts.list = append(n.starts.list, t)

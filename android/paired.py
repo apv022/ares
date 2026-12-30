@@ -7,6 +7,9 @@ import os
 from pathlib import Path
 import re
 import shlex
+import socket
+import socketserver
+import threading
 import struct
 import subprocess as sp
 import sys
@@ -89,6 +92,11 @@ def seed(sol):
     with wave.open(str(work / "original.wav"), "wb") as f:
         f.setparams((1, 2, 8000, 0, "NONE", ""))
         f.writeframes(tone * 90)
+    for i, hz in enumerate((400, 1100), 1):
+        with wave.open(str(work / ("signal%d.wav" % i)), "wb") as audio:
+            audio.setparams((1, 2, 8000, 0, "NONE", ""))
+            data = b"".join(struct.pack("<h", int(2000*math.sin(x*math.tau*hz/8000))) for x in range(8000))
+            audio.writeframes(data * (10+i))
     conn = http.client.HTTPConnection("127.0.0.1", 18952, timeout=30)
     conn.request("POST", "/api/upload?name=Low%20Tide.wav", buf.getvalue(), {
         "Host": "ares.localhost:18952", "Origin": "http://ares.localhost:18952",
@@ -246,6 +254,53 @@ def playback(state, minimum=0, title="Low Tide"):
         raise
 
 
+class MeteredLink(socketserver.BaseRequestHandler):
+    """Count encrypted bytes, never inspect them. During a saved replay hold
+    the Anchor link after a fraction of the WAV until the player advances."""
+    release = threading.Event()
+    release.set()
+    count = 0
+    lock = threading.Lock()
+
+    @classmethod
+    def hold(cls):
+        with cls.lock:
+            cls.count = 0
+            cls.release.clear()
+
+    @classmethod
+    def copy(cls, source, target, downstream):
+        try:
+            while buf := source.recv(8192):
+                if downstream:
+                    with cls.lock:
+                        blocked = not cls.release.is_set() and cls.count >= 384 * 1024
+                    if blocked:
+                        cls.release.wait(40)
+                    with cls.lock:
+                        cls.count += len(buf)
+                target.sendall(buf)
+        except OSError:
+            pass
+        finally:
+            try:
+                target.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+    def handle(self):
+        with socket.create_connection(("127.0.0.1", 18951), timeout=15) as anchor:
+            anchor.settimeout(None)
+            write = threading.Thread(target=self.copy, args=(self.request, anchor, False), daemon=True)
+            write.start()
+            self.copy(anchor, self.request, True)
+
+
+def phone_files():
+    return shell("run-as", "io.solarae.ares", "sh", "-c",
+                 "if [ -d files/Music ]; then find files/Music -type f; fi").splitlines()
+
+
 def device(sol, drive):
     if shell("getprop", "ro.kernel.qemu") != "1" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise RuntimeError("Disposable CI emulator required")
@@ -259,7 +314,10 @@ def device(sol, drive):
     control("My Anchor.*", False)
     control("This device.*", False)
     capture("clean")
-    adb("reverse", "tcp:18951", "tcp:18951")
+    link = socketserver.ThreadingTCPServer(("127.0.0.1", 0), MeteredLink)
+    link.daemon_threads = True
+    threading.Thread(target=link.serve_forever, daemon=True).start()
+    adb("reverse", "tcp:18951", "tcp:%d" % link.server_address[1])
     adb("install", str(work / "mobile/build/sol.apk"))
     shell("pm", "grant", "app.sol", "android.permission.POST_NOTIFICATIONS")
     binary = shell("pm", "path", "app.sol").removeprefix("package:").replace("base.apk", "lib/x86_64/libsol.so")
@@ -343,17 +401,41 @@ def device(sol, drive):
     control("Play Harbor by Fixture Singer")
     # My Anchor: the new song starts from its own start while the Anchor fetches it,
     # never at Low Tide's position.
-    first = playback(3, title="Harbor")
-    print("Harbor heard %.1fs after the tap, at %d ms (Low Tide was at %d ms)" % (time.monotonic() - tapped, first, playing_at), flush=True)
+    first = playback(3, minimum=1, title="Harbor")
+    if list((drive / "Ares" / "Music").rglob("*.wav")) or phone_files():
+        raise RuntimeError("first play did not precede the saved copy")
+    (work / "finish-audio").touch()
+    print("PASS paired progressive playhead advanced while the Anchor had half the WAV", flush=True)
+    print("Harbor MediaSession advanced %.1fs after the tap, at %d ms (Low Tide was at %d ms)" % (time.monotonic() - tapped, first, playing_at), flush=True)
     if first > 15000:
         raise RuntimeError("Harbor started at %d ms, not from its start" % first)
-    copies = list((drive / "Ares" / "Music").rglob("*.wav"))
+    copies = wait("Anchor finalized WAV", lambda: list((drive / "Ares" / "Music").rglob("*.wav")), 30)
     if len(copies) != 1 or copies[0].read_bytes() != (work / "original.wav").read_bytes():
         raise RuntimeError("Expected one byte-identical SolDrive recording")
     print("PASS verified private SolDrive audio")
     capture("imported")
     reveal("Play Harbor by Fixture Singer")
-    control("Play Harbor by Fixture Singer")
+    shell("cmd", "media_session", "dispatch", "pause")
+    playback(2, title="Harbor")
+    control("Play Harbor by Fixture Singer", False)
+    bounds = next(b for t, b in screen_labels() if t == "Play Harbor by Fixture Singer")
+    x, y, r, b = map(int, re.findall(r"-?\d+", bounds))
+    MeteredLink.hold()
+    try:
+        began = time.monotonic()
+        shell("input", "tap", str((x+r)//2), str((y+b)//2))
+        at = playback(3, minimum=1, title="Harbor")
+        total = (work / "original.wav").stat().st_size
+        sent = MeteredLink.count
+        print("Saved replay MediaSession advanced to %d ms after %.2fs, %d encrypted bytes for %d-byte WAV"
+              % (at, time.monotonic()-began, sent, total), flush=True)
+        if not 0 < sent < total:
+            raise RuntimeError("saved replay did not start on a partial transfer")
+    finally:
+        MeteredLink.release.set()
+    if phone_files():
+        raise RuntimeError("paired play created files on phone")
+    print("PASS partial transfer, no Ares phone media files", flush=True)
     time.sleep(2)
     if trace.read_text().splitlines().count("audio") != 1:
         raise RuntimeError("Duplicate retrieval")
@@ -457,7 +539,49 @@ def device(sol, drive):
     if trace.read_text().splitlines().count("audio") != 1:
         raise RuntimeError("Library replay fetched audio again")
     print("PASS one host-only query, one authorized audio request, local replay")
+    album_on_anchor(drive, trace)
     move(drive)
+    link.shutdown()
+    link.server_close()
+
+
+def album_on_anchor(drive, trace):
+    # A dedicated, synthetic search with two entries in one album.
+    shell("cmd", "media_session", "dispatch", "pause")
+    control("Search music field")
+    shell("input", "keyevent", "KEYCODE_MOVE_END")
+    shell("input", "keyevent", *(["KEYCODE_DEL"] * 12))
+    shell("input", "text", "Calibration")
+    shell("input", "keyevent", "KEYCODE_ENTER")
+    time.sleep(2)
+    reveal("More for Signal 1")
+    control("More for Signal 1")
+    control("Go to album")
+    reveal("Save album to My Anchor")
+    capture("anchor-album")
+    control("Save album to My Anchor")
+    wait("album saved on My Anchor", lambda: any(t == "Saved on My Anchor" for t, _ in screen_labels()), 50)
+    capture("anchor-album-saved")
+    runs = trace.read_text().splitlines()
+    copies = list((drive / "Ares" / "Music").rglob("*.wav"))
+    if runs.count("signal1") != 1 or runs.count("signal2") != 1 or len(copies) != 3 or phone_files():
+        raise RuntimeError("wrong album destination or duplicate recording")
+    print("PASS Save album created two Anchor tracks and zero phone files", flush=True)
+    reveal("Download to this phone")
+    control("Download to this phone")
+    control("Cancel")
+    if phone_files():
+        raise RuntimeError("cancel created a local copy")
+    control("Download to this phone")
+    control("Download")
+    wait("confirmed offline copy", lambda: any("Available offline on this phone" in t for t, _ in screen_labels()), 60)
+    capture("anchor-album-offline")
+    import hashlib
+    digests = shell("run-as", "io.solarae.ares", "sh", "-c", r"find files/Music -type f -name '*.wav' -exec sha256sum {} \;")
+    expected = sorted(hashlib.sha256((work / ("signal%d.wav" % i)).read_bytes()).hexdigest() for i in (1, 2))
+    if sorted(line.split()[0] for line in digests.splitlines()) != expected:
+        raise RuntimeError("explicit offline files do not match the selected album")
+    print("PASS separate confirmation, two verified copies, no extra phone recording", flush=True)
 
 
 # Seconds lost to uiautomator reads that failed, so a timing check measures Ares, not them.

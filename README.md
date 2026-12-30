@@ -55,6 +55,15 @@ The previous executable stays beside it as `ares.previous`. Restart running CLI 
 
 ## Reviewing playback changes
 
+In this candidate, **My Anchor** streams existing files from that node.
+First play saves there and streams while saving when the file supports
+it. **Save album** shows which node will store the tracks. On Android,
+use **Download to this phone** on a saved album and confirm for an
+offline copy. Choose **This device** to use the phone library. While
+using My Anchor, playing or saving an album leaves the phone library
+alone. A configured This device Drive sync remains separate.
+
+
 See the [player review](docs/player-review.md) for paired phone and desktop screenshots, the generated audio continuity test, fallback conditions and device checks.
 
 ## Earlier desktop screenshots

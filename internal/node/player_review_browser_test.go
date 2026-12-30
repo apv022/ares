@@ -74,6 +74,13 @@ type playerPage struct {
 
 func openPlayerPage(t *testing.T, url string, w, h int, mobile bool) *playerPage {
 	t.Helper()
+	u := browserPlayer(t, url, w, h, mobile)
+	u.wait(`document.querySelector('[aria-label="Play playlist Night Waves"]')`)
+	return u
+}
+
+func browserPlayer(t *testing.T, url string, w, h int, mobile bool) *playerPage {
+	t.Helper()
 	if browsertest.Executable() == "" {
 		t.Skip("set ARES_CHROMIUM")
 	}
@@ -92,7 +99,7 @@ func openPlayerPage(t *testing.T, url string, w, h int, mobile bool) *playerPage
 		t.Fatal(err)
 	}
 	u := &playerPage{t, ctx, p, fmt.Sprintf("%dx%d", w, h)}
-	u.wait(`document.querySelector('[aria-label="Play playlist Night Waves"]')`)
+	u.wait(`document.querySelector("#bottom-nav [data-tab=search]")`)
 	return u
 }
 func (u *playerPage) js(q string) {
@@ -613,4 +620,85 @@ func TestSavedQueueFallback(t *testing.T) {
 	u.wait(`!activeNodes.size && a.currentTime>=10 && !a.paused && trackName()==='Quiet Hours'`)
 	u.js(`document.querySelector('#settings').close();aresNativeControl('next')`)
 	u.wait(`trackName()==='Skyline - Part Two' && !a.paused && a.currentTime>0.3 && a.currentTime<5 && !activeNodes.size`)
+}
+
+// Follow the same Back callback the Android WebView receives. Exercise
+// nested dialogs in actual opening order, a system edge drag, then two
+// different destinations which deliberately share the #library URL.
+func TestBackStackInBrowser(t *testing.T) {
+	if browsertest.Executable() == "" || testing.Short() {
+		t.Skip("set ARES_CHROMIUM")
+	}
+	t.Setenv("SOL_FILES", t.TempDir())
+	n := openTestNode(t)
+	reviewLibrary(t, n)
+	n.editLocal(n.Locals()[0].ID, func(x *LocalTrack) bool { x.Source = ""; return true })
+	srv := httptest.NewServer(n.PrivateHandler(PrivateOptions{Token: "test", Listener: true}))
+	t.Cleanup(srv.Close)
+	u := openPlayerPage(t, srv.URL+"/login?token=test", 412, 733, true)
+	u.js(`window.el=id=>document.getElementById(id);window.enabled=false;
+ window.AresNative={setBackEnabled:on=>{window.enabled=on}};
+ window.back=()=>{if(!aresBack())throw Error('unexpected root')};
+ window.more=name=>[...el("menu").querySelectorAll('button')].find(b=>b.textContent===name).click();
+ window.pos=()=>el('main').scrollTop+scrollY;
+ window.track=()=>el("np-title").textContent;
+ window.player=()=>el("now-playing").open;`)
+	u.click(`[aria-label="Play playlist Night Waves"]`)
+	u.wait(`document.body.classList.contains('is-playing')`)
+	u.js(`aresNativeControl("pause")`)
+	u.click("#p-cover")
+	u.wait(`enabled&&player()&&track()==="After Midnight"`)
+	if err := u.page.Touch(u.ctx, 410, 254, 120, 254); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(360 * time.Millisecond)
+	u.wait(`track()==="After Midnight" && player()`)
+	u.click("#np-queue")
+	u.wait(`el("np-panel").querySelectorAll(".qrow").length===7`)
+	u.click("#np-more")
+	u.js(`more("Audio details")`)
+	u.wait(`el("quality-dialog").open`)
+	u.js("back()")
+	u.wait(`!el("quality-dialog").open && player() && el("np-queue").getAttribute("aria-pressed")==="true"`)
+	u.click("#np-more")
+	u.wait(`!el("menu").hidden`)
+	u.js("back()")
+	u.wait(`el("menu").hidden && player() && el("np-queue").getAttribute("aria-pressed")==="true"`)
+	u.js("back()")
+	u.wait(`player() && document.activeElement===el("np-queue")`)
+	u.js("back()")
+	u.wait(`!player() && !enabled && !aresBack() && track()==="After Midnight"`)
+	u.click(`#bottom-nav [data-tab="library"]`)
+	u.wait(`enabled && el("library-list").querySelectorAll(".trow").length===8`)
+	u.js(`el("main").scrollTop=280;scrollTo(0,280)`)
+	u.wait("pos()>50")
+	u.js("window.savedTop=pos()")
+	u.click("#p-cover")
+	u.click("#np-more")
+	u.js(`more("Go to album")`)
+	u.wait(`!player() && el("library-filter").value==="Night Drive" && el("library-list").querySelector(".album-head")`)
+	u.click("#p-cover")
+	u.click("#np-artist")
+	u.wait(`!player() && el("library-filter").value==="Glass Harbor"`)
+	u.js("back()")
+	u.wait(`el("library-filter").value==="Night Drive" && el("library-list").querySelector(".album-head")`)
+	u.js("back()")
+	u.wait(`el("library-filter").value==="" && el("library-list").querySelectorAll(".trow").length===8 && Math.abs(pos()-savedTop)<2`)
+	u.js("back()")
+	u.wait(`!enabled&&!el("home").hidden&&track()==="After Midnight"`)
+	u.click(`#bottom-nav [data-tab="search"]`)
+	u.js(`el("q").value="Glass Harbor";el("search-form").requestSubmit();document.querySelector('[data-filter=songs]').click()`)
+	u.wait(`el("results").querySelectorAll(".trow").length>=4 && !el("results").dataset.loading`)
+	u.click("#p-cover")
+	u.click("#np-more")
+	u.js(`more("Go to album")`)
+	u.wait(`el("library-list").querySelector(".album-head") && !el("library").hidden`)
+	u.js("back()")
+	u.wait(`!el("search").hidden && el("q").value==="Glass Harbor" && document.querySelector('[data-filter=songs]').getAttribute("aria-pressed")==="true" && el("results").querySelectorAll(".trow").length>=4`)
+	u.click("#p-cover")
+	u.click("#np-queue")
+	u.wait(`el("np-panel").querySelectorAll(".qrow").length===7 && track()==="After Midnight"`)
+	if len(u.page.Errors) > 0 {
+		t.Fatal(u.page.Errors)
+	}
 }

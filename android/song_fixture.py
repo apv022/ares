@@ -51,6 +51,22 @@ def station():
     return {"contents": {"singleColumnMusicWatchNextResultsRenderer": {"tabbedRenderer": tabs}}}
 
 
+def calibration(album):
+    tracks = []
+    for i in (1, 2):
+        columns = [[{"text": "Signal %d" % i}], [{"text": "Test Lab"},
+                   {"text": "Calibration", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREsignals"}}}]]
+        tracks.append({"musicResponsiveListItemRenderer": {
+            "playlistItemData": {"videoId": "signal0000%d" % i},
+            "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": r}}} for r in columns]}})
+    sections = {"sectionListRenderer": {"contents": [{"musicShelfRenderer": {"contents": tracks}}]}}
+    if album:
+        head = {"title": {"runs": [{"text": "Calibration"}]}, "subtitle": {"runs": [{"text": "Album"}]}}
+        return {"header": {"musicDetailHeaderRenderer": head},
+                "contents": {"twoColumnBrowseResultsRenderer": {"secondaryContents": sections}}}
+    return {"contents": {"tabbedSearchResultsRenderer": {"tabs": [{"tabRenderer": {"content": sections}}]}}}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -64,6 +80,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0")) or 0) or b"{}")
+        if self.path.startswith("/paired/"):
+            if body.get("browseId") == "MPREsignals":
+                return self.send(200, json.dumps(calibration(True)).encode(), "application/json")
+            if body.get("query", "").lower() == "calibration" and body.get("params") == SONGS:
+                return self.send(200, json.dumps(calibration(False)).encode(), "application/json")
+            return self.send(404, b"{}", "application/json")
         if self.path.startswith("/youtubei/v1/next"):
             return self.send(200, json.dumps(station()).encode(), "application/json")
         if self.path.startswith("/youtubei/v1/browse") and body.get("browseId") == "MPLYtest":

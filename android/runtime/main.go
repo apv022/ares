@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"github.com/apv022/ares/internal/listener"
+	"github.com/apv022/ares/internal/node"
 	"github.com/apv022/ares/internal/phone"
 	"github.com/apv022/sol/sdk/go/sol"
 	"net/url"
@@ -23,6 +24,8 @@ import (
 
 var mu sync.Mutex
 var stop func()
+var copyAlbum func(string, []string) int
+var copying bool
 
 //export aresStart
 func aresStart(device, apiURL, appToken *C.char) *C.char {
@@ -73,13 +76,44 @@ func aresStart(device, apiURL, appToken *C.char) *C.char {
 			state, detail := listener.AnchorProblem(err)
 			return reply(map[string]any{"state": state, "name": d.Name, "detail": detail})
 		}
-		stop = closeHost
+		online, cancelCopies := context.WithCancel(context.Background())
+		stop = func() { cancelCopies(); copyAlbum = nil; closeHost() }
+		copyAlbum = func(folder string, hashes []string) int {
+			ctx, cancel := context.WithTimeout(online, 30*time.Minute)
+			defer cancel()
+			done, err := node.CopyAlbumOffline(ctx, api, d.ID, folder, hashes)
+			if err != nil && done == 0 {
+				return -1
+			}
+			return done
+		}
 		return C.CString(origin + "#anchor=" + url.QueryEscape(d.Name))
 	}
 	if me.Device.Anchor {
 		return reply(map[string]any{"state": "this_is_anchor"})
 	}
 	return reply(map[string]any{"state": "no_anchor"})
+}
+
+// Called only by the native confirmation dialog. Switching nodes cancels
+// the active copy and invalidates the previous source.
+//
+//export aresOffline
+func aresOffline(dir, selection *C.char) C.int {
+	var hashes []string
+	if json.Unmarshal([]byte(C.GoString(selection)), &hashes) != nil {
+		return -1
+	}
+	mu.Lock()
+	run := copyAlbum
+	if run == nil || copying {
+		mu.Unlock()
+		return -1
+	}
+	copying = true
+	mu.Unlock()
+	defer func() { mu.Lock(); copying = false; mu.Unlock() }()
+	return C.int(run(C.GoString(dir), hashes))
 }
 
 var local *phone.Running

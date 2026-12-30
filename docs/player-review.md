@@ -34,7 +34,11 @@ The scheduled path requires a saved local file available on the serving
 host, a queue at selection, normal speed, gapless on and crossfade off.
 It is bounded to two mono/stereo buffers, files up to 32 MiB and durations
 up to 330 seconds (120 on browsers reporting 2 GiB of memory or less).
-A slow initial fetch or decode gets a 550 ms budget. Longer, unsupported
+For My Anchor only short FLAC/WAV clips of at most 30 seconds and
+2 MiB use this clock. They can start on the first decodable frames
+while the rest of that request arrives. Remote M4A and long tracks
+immediately use the native range player. A slow initial fetch or
+decode on the scheduled path gets a 550 ms budget. Longer, unsupported
 or late sources, downloads in progress, and queues first added to an
 already playing single use ordinary media playback. Those joins can gap.
 
@@ -50,6 +54,80 @@ take longer. A separate test returns HTTP 503, recovers, skips during
 retry and bounds persistent errors to three attempts. Another holds
 a whole-file fetch open, checks cancellation and fallback, then turns
 gapless off during a scheduled track and verifies the playhead.
+
+### Crossfade
+
+The previous transition opened a new request for the *outgoing* song.
+Refusing that second request while the original stream was healthy
+reproduced the missing tail. With a one-second fade the meter found no
+overlap and 820 ms below the expected level. Delaying the incoming file
+during a three-second fade left 2.14 seconds below that level.
+
+The candidate keeps the outgoing element playing. Only start the ramp
+when the incoming decoder has buffered the overlap and its play promise
+has resolved. The media playhead drives complementary gains. Seeking,
+skipping, pause, and queue replacement cancel stale preparation. Late
+sources get the ordinary transition at the end of the outgoing track.
+
+Two original eight-second FLAC tones, 400 and 1,100 Hz at 28,000 of
+32,768 peak, go through the app. Projection onto each frequency in
+20 ms blocks measures the time both exceed 4% of their original
+amplitude. This excludes the ends of a linear fade.
+
+| Setting | Measured overlap above 4% | Low-level time | Original requests |
+| --- | ---: | ---: | ---: |
+| 1 second | 0.92 s | 0 | 1 |
+| 3 seconds | 2.76 s | 0 | 1 |
+| 3 seconds, next source held back | 0 | 0 before the end | 1 |
+
+One run peaked at 28,001. The player promoted the new track near
+its own zero at the start of the overlap. A late source left the
+old track at full level through second eight. The Android test
+checks advancing playheads and both gain settings. The emulator uses
+`-no-audio`, so only Chromium supplies rendered-audio evidence.
+
+### Saved starts, first play and album destination
+
+The paired fixture uses the authenticated listener with a private
+Sol test sibling. It withholds the rest of the current file until the
+AudioWorklet sees output. On review commit `2d439a3` the scheduled
+decoder requested the start twice, once as a full fetch and again
+as a media element after a 550 ms timeout. M4A took 623 ms to render
+and a short FLAC took 605 ms. Both now start during the first response.
+One local run follows. Times are milliseconds since the UI action.
+Network timings come from Resource Timing and the first nonzero output
+comes from the worklet. Event delivery can reorder adjacent marks.
+
+| Case | Request | Response | Decoded data event | First PCM | Bytes at first output |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Saved 60 s M4A | 46 | 47 | 94 | 129 | 98,304 of 1,455,429 |
+| Saved 8 s FLAC | 5 | 6 | Web Audio | 58 | 98,304 of 612,813 |
+| Progressive M4A | 143 | 145 | 188 | 196 | First half only |
+| First saved replay | 33 | 46 | 91 | 95 | Normal response |
+| Two warm replays | Reused | Reused | 85, 68 | 88, 72 | Existing transient buffer |
+
+Seeking to second 47 while the M4A was held required a range request.
+The FLAC test compares decoded samples across the prefix boundary.
+The Search row previously repeated readiness calls on all three replays.
+The same test now observes one acquisition, one readiness call, one
+progressive response, no replay preparation or library wait, one file
+on the Anchor and none on the listener. The Anchor serves a matching
+library file directly without rebuilding the full library per seek.
+Settings identifies the serving node. A saved play ignores historical
+extractor times. These controlled timings do not predict Pixel latency
+or explain a particular 40-second outlier on a real network.
+
+Save album names the selected node. In the two-node browser test, both
+songs save on My Anchor. Reopening the album still shows Saved on My
+Anchor. Switching to This device through Settings changes the destination.
+The unrelated local file survives. The Android bridge blocks automatic
+Drive copy-down while on My Anchor. An explicit Download to this phone
+and native confirmation use the selected sibling's read-only library
+and owned-file routes, verify size, content hash and type, and publish
+only complete files. Switching nodes cancels the transfer. Retry skips
+matching files, even after a rename. The confirmation covers audio only.
+Switch to This device for offline playback. Existing This device Drive
+sync remains available when configured.
 
 ### Cold extractor startup
 
@@ -91,6 +169,29 @@ paired listener's response-header timeout. Skipping stops the checks.
   survived. A like synchronized, the laptop kept playing when the Anchor
   stopped, and it switched again after reconnecting.
 
+### Android navigation references
+
+[Android navigation principles](https://developer.android.com/guide/navigation/principles),
+[gesture navigation](https://developer.android.com/develop/ui/views/touch-and-input/gestures/gesturenav)
+and [predictive Back](https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture)
+inform the edge insets and conditional API 33+ callback. A committed
+gesture closes the most recent menu or dialog, leaves the queue or
+lyrics panel, minimizes the player, then retraces page history.
+The system owns root Back. In-page WebView transitions have no
+interactive predictive preview. Earlier Android versions use the
+activity callback. Page, filter and scroll state stay in memory.
+
+Spotify's public [Now Playing](https://support.spotify.com/us/article/now-playing/),
+[lyrics](https://support.spotify.com/us/article/lyrics/) and
+[queue](https://support.spotify.com/us/article/play-queue/) guides
+show a compact player above navigation, an upward gesture to lyrics and
+a queue action in the player. A [public support discussion](https://community.spotify.com/forum/en/discussion/5168660/how-to-play-the-rest-of-the-album)
+describes browsing the album without restarting playback. Community
+[reports on downward swipes](https://community.spotify.com/forum/en/discussion/5648062/android-swipe-down-current-playing-song-view-instead-of-tapping-the-arrow)
+vary by version. This is a comparison to public guidance, with no
+direct Spotify app test or claim about its current system Back stack.
+Ares keeps its own controls, layout and album and artist destinations.
+
 ## Reproduce locally
 
 Use a clean checkout, Go from go.mod, Chromium, FFmpeg and a test Sol
@@ -106,9 +207,9 @@ sh scripts/test-install.sh
 GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build ./internal/phone ./internal/listener
 export ARES_CHROMIUM=/usr/bin/chromium
 export ARES_SHOTS="$(mktemp -d)"
-go test -count=1 -v -run '^TestRenderedContinuity$' ./internal/node
+go test -count=1 -v -run '^Test(RenderedContinuity|RenderedCrossfade|SavedAnchorStreaming|AnchorFirstAndReplay)$' ./internal/node
 go test -count=1 -v -run '^Test(StagedTransport|MediaReconnect|SavedTransport|SavedQueueFallback|SongsInBrowser|RadioReplacesQueue|RadioQueueSyncOrder|StreamingInBrowser|SwitchSongsMidPlayback|RadioButton|TapToSoundThroughMyAnchor|TappedSongStartsWhenPausedBeforeItPlays)$' ./internal/node
-go test -count=1 -v -run '^Test(PlayerSurfaces|ResponsivePlayer|PlayerNavigation|ListenerFlowsInBrowser|PhoneListenerInBrowser|PairedLabelReviewInBrowser|FullPlayerLyricLineShowsInFull|KaraokeLyricsInBrowser|OpeningFullPlayerKeepsPosition|PlayerFillsPhoneScreen|IndexSearchPlayAndPagesInBrowser|FollowAndDiscographyInBrowser|SwipeToPlayNext|FingerTapPlaysSongRowsInBrowser)$' ./internal/node
+go test -count=1 -v -run '^Test(BackStackInBrowser|SaveAlbumDestinationInBrowser|OfflineAlbumCopy|PlayerSurfaces|ResponsivePlayer|PlayerNavigation|ListenerFlowsInBrowser|PhoneListenerInBrowser|PairedLabelReviewInBrowser|FullPlayerLyricLineShowsInFull|KaraokeLyricsInBrowser|OpeningFullPlayerKeepsPosition|PlayerFillsPhoneScreen|IndexSearchPlayAndPagesInBrowser|FollowAndDiscographyInBrowser|SwipeToPlayNext|FingerTapPlaysSongRowsInBrowser)$' ./internal/node
 ARES_TEST_SOL=/absolute/path/to/sol go test -count=1 -v -run '^Test(DesktopMyAnchor|SwitchMidSong)$' ./e2e
 ```
 

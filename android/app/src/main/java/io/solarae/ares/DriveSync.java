@@ -149,6 +149,7 @@ final class DriveSync {
         synchronized (LOCK) {
             if (stopPull) return -1;
             final SharedPreferences prefs = c.getSharedPreferences("sol", Context.MODE_PRIVATE);
+            if (!"phone".equals(prefs.getString("mode", ""))) return -1;
             String tree = prefs.getString("drive", "");
             if (tree.isEmpty() || !library.isDirectory()) return -1;
             ContentResolver r = c.getContentResolver();

@@ -188,6 +188,8 @@ body:has(#player:not([hidden])) main { padding-bottom: calc(var(--bar-h) + 40px)
 .library-group .trow-main:has(.trow-num) { min-height: 54px; }
 .library-group .album-head, .playlist-row { overflow-wrap: anywhere; scroll-margin-top: 72px; }
 .album-head .row-actions { margin-bottom: 0; }
+button:is([data-save-title], [data-offline]):disabled { color: var(--label-2); opacity: 1; cursor: default; }
+button[data-save-title] { white-space: normal; max-width: 100%; }
 .playlist-row .txt > strong { display: block; font-size: 19px; margin-bottom: 4px; line-height: 1.3; }
 .playlist-row > .icon-btn { flex: none; min-width: 44px; min-height: 44px; }
 @media (max-width: 760px) {
