@@ -1,8 +1,6 @@
 # Operator imports and the listener library
 
-**Listeners** use a selected Sol host. On desktop an owner can add their
-own audio in Library. Phone users can listen, search and follow, with no
-filesystem, downloader or transfer management access.
+**Listeners** choose **This device** or **My Anchor**. The selected Ares node handles authorized song acquisition and album saves. The phone can run its own node. A paired listener has no access to the operator’s filesystem or downloader settings. See the [storage and playback guide](listening.md).
 
 **Node operators** can prepare audio in **Studio → Operator imports** (creator
 or both mode). Only an authenticated owner can queue work on that node. Import
@@ -14,7 +12,7 @@ separately publish a signed catalog. The downloader does not prove rights.
 
 A staged Linux x86-64 host includes a [pinned helper](payload.md). Check
 `ares downloader show`. An existing explicit operator override takes priority.
-The listener Songs option below always uses the pinned host payload.
+When listener playback needs yt-dlp, it uses the pinned helper on the selected node.
 
 Paste a link and choose **Review** to see up to the first 24 playlist entries
 that expose usable web links, then choose the tracks to queue. **Import one link**
@@ -110,18 +108,10 @@ not sweep operator torrent/download folders.
 
 ## Live Songs on an authorized host
 
-Enter a query in Search. Normal submission searches your library and configured
-catalogs. **Search YouTube Music** also sends that query from the host to
-YouTube Music. The pinned yt-dlp YoutubeMusicSearchURL extractor uses
-`https://music.youtube.com/search?q=…#songs` with flat metadata for up to 20
-songs. Only the offered IDs are retained in memory for up to ten minutes.
-There is no background query, public index, upload or listening history sent.
+**Find in Library** filters saved music. Submitting a query in **Search** also requests online results, including YouTube Music songs, albums and artists. The selected node checks its music index and available catalogs alongside those requests. It can use yt-dlp’s flat search if song metadata is unavailable. The **YouTube** filter covers uploads beyond the music catalog. Use **Open in YouTube** where offered to open a result externally.
 
-Use **Open in YouTube** for playback there. Only if permitted, check permission
-for a single song and choose **Save & play**. The host requests original
-audio only, checks the returned ID, verifies the audio container and stores
-a private SolDrive copy. Replay reuses an exact source ID after hashing the
-copy. This explicit save is independent of automatic Keep. No publication or
-Studio draft is created. No cookies, optional runtimes or conversion tools are
-provided. Unsupported, restricted, timed-out or unavailable audio can fail.
-Search waits up to 15 seconds and saving up to 35 seconds on the host.
+Only choose material you have permission to save. Playing an unsaved online song can start an audio acquisition, and the node may prepare upcoming tracks. Supported Linux x86-64 builds and Android’s **This device** include the pinned helper. The listener uses that helper independently of any custom Studio override. Source restrictions, unavailable formats, matching errors or network problems can prevent playback. There is no conversion fallback.
+
+For **My Anchor**, the acquisition runs on the Anchor. Playback can begin from the growing file when its opening bytes can be decoded safely. Repeated requests for an active song use the same job. A matching saved file can be served directly by authenticated byte ranges. **Save album to My Anchor** writes completed tracks to the private library. This is separate from the bounded catalog cache and Studio drafts. See [offline copying](listening.md#make-a-separate-phone-copy) for the Android confirmation.
+
+The optional **Timed lyrics from LRCLIB** setting can send the track title, artist, album and length to LRCLIB. Turn it off in **Settings → Playback** if you prefer to use local lyrics or lyrics already supplied with the song. Listening through a private Sol connection still allows the serving node to contact external services for searches, covers, lyrics and recommendations.

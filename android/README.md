@@ -1,37 +1,38 @@
 # Ares for Android
 
-Choose **Use this phone** to run Ares on the phone itself: search, yt-dlp and the
-library all run inside the app, with no computer online. In Settings, choose Sol's
-folder in the file picker and saved songs are copied to `Ares/Music` there, so Sol
-syncs them to your other devices. The interpreter is CPython 3.13 for Android and
-yt-dlp 2026.12.12 (see [licenses](licenses/README.md)); `android/python.sh` fetches
-them pinned by SHA-256 and compiles the small launcher. This makes the APK larger.
+Install the official `ares.apk` from [Releases](https://github.com/apv022/ares/releases/latest). Upgrade a signed app in place. Uninstalling can erase its library. A CI test APK uses a disposable certificate and belongs on a disposable emulator.
 
-Or configure Sol Mobile and choose **Connect to Sol**. Approve access to your
-own devices and select a reachable host running Ares. The APK uses a
-random authenticated loopback origin to carry WebView requests over the
-selected Sol connection. A failed connection returns
-to host selection. Existing local profile data is left in app storage.
-Uninstalling can delete that data. Use a signed upgrade.
+## First launch
 
-**Playback in the background:** while a track plays, a foreground media service
-(`PlaybackService`) keeps the app alive with the screen off and mirrors the
-player into an Android MediaSession. That gives the media notification,
-lock-screen and quick-settings controls with cover art, Bluetooth and wired
-headphone buttons, and seek from the system. The audio still plays in the
-WebView; the page reports its state through a JavaScript bridge and the
-session sends button presses back. Pausing lets the notification be swiped
-away. Closing the app ends playback. The real
-Sol approval, public onion, and physical-device playback need verification.
+**Where your music lives** offers two choices. You can switch later in **Settings**.
+
+- **This device** runs the Ares node and yt-dlp inside the app. It saves to the phone’s library. No Sol host is required. To share that library, go to **Settings → Sol Drive folder → Choose folder** and grant access to the Sol Drive folder. This enables folder sync in both directions.
+- **My Anchor** requires Sol Mobile paired with your own Sol network and Ares running on the Anchor. Approve the connection in Sol Mobile. The WebView uses a random authenticated loopback origin to reach the Anchor over Sol. If the Anchor is offline, retry when it returns or select **This device** for music already on the phone.
+
+When moving from This device to My Anchor, the optional **Bring this phone’s music?** prompt concerns files already on the phone. **Switch without them** skips that transfer. With Drive configured, the phone can send existing music and listening state to Drive in the background.
+
+## Play, save and listen offline
+
+On the review branch, **Save album to My Anchor** stores files there. Playing a saved song streams its existing file with temporary buffers. An initial play can begin while the Anchor is saving the file. For an offline copy, wait for **Saved on My Anchor**, choose **Download to this phone**, then **Download** in the Android dialog. Wait for **Available offline on this phone** and switch to **This device**. Cancel leaves the album on the Anchor.
+
+See the [illustrated guide](../docs/listening.md) for album states, gestures and playback settings. This branch is under review. Installing the stable release does not install the candidate.
+
+## Background playback and Back
+
+The WebView plays the audio. A foreground service connects the player to Android’s MediaSession for the notification, lock screen, seeking and media buttons. Tap the mini player to expand. Swipe up from the cover to reach lyrics. Android Back closes the top layer, then returns through previous pages. At the root, Android handles Back. Closing the app ends playback.
+
+The [API 35 emulator run](https://github.com/apv022/ares/actions/runs/52680688704) exercised the test app, system edge gestures, screen-off playback state, system transport controls and a separate Sol peer. It ran with audio output disabled. Physical audio, Bluetooth, TalkBack, long background sessions and the real Sol Mobile approval dialog still need device checks. WebView page transitions do not offer an interactive predictive Back preview.
+
+## Build for development
+
+The APK bundles CPython 3.13 for Android and yt-dlp 2026.12.12. [Licenses](licenses/README.md) lists the components. `android/python.sh` verifies the pinned inputs and builds the launcher.
 
 Use Go from `go.mod`, JDK 21, and Android SDK packages `platforms;android-35`,
 `build-tools;35.0.0`, and `ndk;28.2.13676358`. From repo root:
 
     ANDROID_HOME=/path/to/sdk android/build.sh 0.1.0 build/ares-unsigned.apk
 
-Output ABIs: arm64-v8a and x86_64. Android CI signs only with a disposable test
-key and uses an emulator to smoke-test launch. Do not distribute test builds as
-upgrades to release builds.
+This builds arm64-v8a and x86_64. The Android checks workflow installs a test-signed APK on a fresh emulator. The checks exercise local playback through the bundled yt-dlp against a local fixture, then paired playback with an isolated test Anchor.
 
 ## One-time release setup
 
@@ -57,13 +58,4 @@ Documentation-only pushes do not start an Android release.
 
 ## Desktop
 
-The same release includes native Linux/macOS Sol packages for amd64 and arm64.
-With a running Sol and a recent authenticated GitHub CLI, run:
-
-    curl -fsSLO https://raw.githubusercontent.com/apv022/ares/master/install.sh && sh install.sh
-
-The installer verifies a GitHub build attestation pinned to this repository's
-master release workflow, installs the package into Sol, and checks the running
-Ares UI. It places the CLI at `~/.local/bin/ares`; if that folder isn't already
-on PATH, the installer prints the current-shell setup command. The installer
-does not change login files or use sudo.
+Follow [Install a release](../README.md#install-a-release) for the Sol desktop package. The installer checks the release digest and uses Sol’s signed bootstrap for the app. The standalone CLI’s self-update has [separate verification requirements](../README.md#update-the-standalone-cli).

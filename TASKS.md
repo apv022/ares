@@ -2,6 +2,10 @@
 
 ## Player and radio review, Dec 29–30, 2026
 
+- [Host and API 35 APK checks](https://github.com/apv022/ares/actions/runs/52680688704) passed on application revision `346dc5b`. Automatic Anchor reconnect succeeded. Four native frames had zero repeated lines. The Drive transfer finished before an interruption could be triggered on Android. A separate host test covered interruption.
+- [Current measurements](docs/player-review.md#verified-application-revision) include 44 selected Chromium and integration checks, the three-minute paired AAC join and four interruption runs. Hardware audio remains open.
+- [Listening guide](docs/listening.md) and README screenshots use original covers and tagged synthetic FLACs. Checked the eight-track scan, display, touch swipe and queue in desktop and paired mobile Chromium. The album destination images are from the installed API 35 test APK.
+
 - Verified overlapping 400 and 1,100 Hz tones with one- and three-second
   crossfades in Chromium. Delaying the next response preserves the tail.
 - Through a paired listener, measured first rendered audio with the
@@ -20,8 +24,7 @@
 - API 35 confirmed two durable Anchor files, no phone copies and a
   successful first play of the unheard second track after restart.
   A later restart showed a transient offline prompt. Verified the
-  bounded recheck, cancellation and changed selection in Go. See
-  the head APK run for whether native reconnect needed a retry.
+  bounded recheck, cancellation and changed selection in Go. The final app run reconnected without a tap.
 - A fast reopen could leave Now Playing off screen. Reproduced the
   queued close event in Chromium and verified three consecutive runs
   with a rapid reopen and an interrupted dismissal.
@@ -50,7 +53,7 @@
   checks. The Android screenshots still repeated tiles of the old view.
   Isolated panel painting and added a PNG check that rejects both affected
   images. On `c49583c` a menu row repeated two tiles above itself
-  despite the queue check passing. Isolate the menu too and check
+  despite the queue check passing. Isolated the menu too and checked
   all four frames for copies one or two tiles away.
 - Linux `make check`, installer checks and Android arm64 Go builds ran locally.
   [Reproduction, screenshots and limits](docs/player-review.md). See Android

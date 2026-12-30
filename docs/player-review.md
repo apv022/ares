@@ -5,6 +5,26 @@ It changes the private player and its session. It keeps the existing Sol,
 yt-dlp, playback settings, label review, and local file paths. No audio
 rewrite, library migration, new provider or runtime dependency is needed.
 
+## Verified application revision
+
+[`346dc5b`](https://github.com/apv022/ares/commit/346dc5b15057e51fda2f9f4dac53d8bdff887594) passed the [host and installed APK checks](https://github.com/apv022/ares/actions/runs/52680688704). The [listening guide](listening.md) illustrates that revision with an original library. The timings below use dedicated measurement fixtures instead of the gallery tracks.
+
+- Linux Chromium 156 passed 44 selected browser and integration checks. All seven continuity cases measured zero added samples at 48 kHz, including the healthy progressive save. A separate three-minute paired AAC test also joined without added samples.
+- In four forced interruptions of a progressive stream, the saved file was available when the buffer ran out. Silence lasted 45.4–194.7 ms. The later markers showed no further drift. An interrupted stream can still produce an audible pause.
+- On the API 35 emulator the paired playhead advanced with half of the first file still to arrive. On replay it advanced after 1.05 s, with 396,602 encrypted bytes transferred for a 1,440,044-byte WAV. The phone reconnected after the Anchor restarted. With the test origin disabled, the unheard second track advanced from 160 to 3,260 ms. There were no copies in either phone folder before the separate offline confirmation.
+- Four emulator frames passed the repeated-text check. The four-second crossfade showed two advancing WebView players with changing gains. The emulator had no audio sink. The Drive sender completed before the emulator could interrupt it on this run. The separate host test covers stopping midway.
+
+### First nonzero audio on a local paired connection
+
+| Path | Trials | Median | Range |
+| --- | ---: | ---: | ---: |
+| Saved M4A (AAC), cold | 3 | 105 ms | 72–128 ms |
+| Saved FLAC, cold | 3 | 67 ms | 63–123 ms |
+| First progressive play | 3 | 205 ms | 120–208 ms |
+| Saved replays from Search | 9 | 72 ms | 37–119 ms |
+
+For example, one M4A tap issued a request at 10 ms, received the response at 18 ms, decoded opening audio between 58 and 81 ms and produced nonzero PCM at 105 ms. The server held the rest after 96 KiB. These are synthetic loopback measurements before the hardware sink. The first-play source is controlled and does not measure a live extractor. They cannot establish start times on a real phone.
+
 ## Playback checks
 
 A generated four-second, 48 kHz non-musical signal feeds a real Ares folder
@@ -305,7 +325,7 @@ open menu, 1,020 pixels from the real item. Give the menu its own paint
 layer too. The revised check compares bright text in both directions,
 one and two tiles away, accounting for edge overlap. It rejects the old
 queue frames with 206 and 45 matching scanlines, and the faulty menu
-with 30. It found zero in the two corrected queue frames. To check the
+with 30. It found zero in all four corrected frames. To check the
 four actual CI images locally from the checkout, run
 `go run android/test/queue_pixels.go acceptance/phone-{queue,radio,menu,back-queue}.png`,
 adjusting the paths to the extracted artifact.
@@ -316,8 +336,7 @@ and exercises both This device and paired mode. The Settings check
 selects four seconds and checks the actual WebView ramp window and
 advancing playhead. An earlier assertion only checked a read-only
 value that was visible in the capture but missing from the list of
-enabled Android controls. Inspect the specific
-head's run and its `android-review-<sha>` artifact for native results.
+enabled Android controls. The [tested run](https://github.com/apv022/ares/actions/runs/52680688704) produced `android-review-346dc5b15057e51fda2f9f4dac53d8bdff887594`. The workflow retains its artifacts for 14 days.
 Chromium PCM measurements do not establish Android speaker, Bluetooth,
 lock-screen, TalkBack or OEM background behavior. A physical-device check
 should play a known split continuous signal, lock through the join, then

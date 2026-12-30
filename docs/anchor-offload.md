@@ -1,9 +1,16 @@
 # Keeping the Ares folder on the Anchor
 
-APV, Dec 22, 2026: "have a way to offload the folder to anchor if the user wishes". Off by
-default. This note is the design, what is built, and the one part that waits on Sol.
+## Which action do I need?
 
-## Built (Dec 22, 2026)
+- To **start with files on the Anchor**, select **My Anchor** before playing or saving. [Save album](listening.md#save-an-album-on-my-anchor) writes to that library. Streaming does not remove existing local files.
+- To **take an album offline on Android**, use [Download to this phone](listening.md#make-a-separate-phone-copy). This leaves the Anchor’s copy intact.
+- To **free existing desktop storage**, the separate **Free up space on this device** action uses Sol’s per-file offload API where supported. Use the local computer’s shared Sol Drive library. Choose a destination and review the files before confirming. Sol checks the destination’s copy before freeing a local copy. Ares reports files it could not move. See [the implementation](../internal/node/offload.go). This is a separate operation from choosing the playback source.
+
+## Original offload design from Dec 22, 2026
+
+The following historical proposal predates Sol’s per-file offload API. It describes a whole-folder switch that was left out. The current actions above supersede the proposed controls and plan.
+
+### Built (Dec 22, 2026)
 
 - `ares.has_songs {hashes}`: the Anchor's Ares answers which songs it holds, each found in its
   library index and its file hashed again at that moment (internal/node/anchor.go).
@@ -17,7 +24,7 @@ default. This note is the design, what is built, and the one part that waits on 
 Tests: internal/node/anchor_test.go, on the SDK's in-memory Sol with two devices (one an
 Anchor) and two Ares nodes.
 
-## Not built: removing local copies from Ares
+### Not built: removing local copies from Ares
 
 `files.keep {keep:false}` belongs to Sol Files, so when Ares calls it, Sol files it as an approval
 for the person (design/API.md, "Calling another app's actions"). It runs whenever the person
@@ -31,7 +38,7 @@ until Sol can do one of these:
 - let an app's `files.keep` run at once for a folder the person has already chosen to hand to
   that app, so Ares can check, switch and recheck in one step while it holds new saves.
 
-## What the listener gets
+### What the listener gets
 
 - A switch in Settings → Library, "Keep music on the Anchor", shown only when the person has an
   Anchor device in Sol. With no Anchor it is hidden; on a phone without Sol it says that an
@@ -42,12 +49,12 @@ until Sol can do one of these:
   songs still play; any other song says plainly that it is on the Anchor and the Anchor is
   offline.
 
-## The rule that matters
+### The rule that matters
 
 A local copy is removed only after the Anchor has confirmed, by hash, that it holds the same
 bytes. Nothing may be lost if the Anchor is offline, full, or behind.
 
-## Built on Sol, not beside it
+### Built on Sol, not beside it
 
 The library is already one folder in Sol Drive (`Ares/Music`, see "One library on every device"
 in the README). Sol Files already has the two pieces:
@@ -60,7 +67,7 @@ in the README). Sol Files already has the two pieces:
 Ares would not delete files itself: deleting a file in a kept Sol Drive folder is published as a
 deletion to every device, the Anchor included.
 
-## Why it is not switched on yet
+### Why it is not switched on yet
 
 Checked against sol-files at 96d25c5 and the Sol SDK in Ares's go.mod:
 
@@ -73,7 +80,7 @@ Checked against sol-files at 96d25c5 and the Sol SDK in Ares's go.mod:
 
 So the confirmation the rule needs can't be made through Sol today.
 
-## Plan
+### Plan
 
 1. **Ares on the Anchor answers for itself.** A listener action, `ares.has_songs {hashes}`, run on
    the Anchor's Ares over the existing device-to-device Dial: it hashes its own copies and answers

@@ -5,6 +5,9 @@
 APV requested an isolated candidate on `ci/player-review` based on
 `1457673` (0.1.60). Leave master, releases, signing and user libraries alone.
 Review the [evidence and reproduction steps](player-review.md) first.
+The [host and emulator run](https://github.com/apv022/ares/actions/runs/52680688704)
+passed on the last app change, `346dc5b`. The later [guide](listening.md)
+and screenshot update changes documentation only.
 Keep My Anchor playback and Save album on that node. The only Android
 library copy from that view is the separate, confirmed offline action.
 The phone always retains its own This device path. Check saved starts

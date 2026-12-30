@@ -1,5 +1,9 @@
 # Phone review
 
+For current setup and navigation, use the [Android guide](../android/README.md) and [listening walkthrough](listening.md). The [current playback review](player-review.md) covers the installed API 35 test APK, system Back gestures and the limits of the audio measurements.
+
+The comparisons below document an earlier layout review. References to “candidate” and “master” in this historical audit refer to the revisions listed here.
+
 ## Regression audit
 
 Compared b80d7438ce4c765f7074e8dacf6ee0583ea6d3ab, PR 1 head
@@ -51,8 +55,8 @@ discovery feed or subscriber controls were added.
 Run `ARES_CHROMIUM=/usr/bin/chromium go test -count=1 -run Browser ./internal/node`.
 The listener checks playback, search, queue, bounds and tool isolation at
 360 × 732, 320 × 520, 412 × 864 and 732 × 312. The Android shell consumes
-system insets once. A connected WebView, larger system fonts, TalkBack,
-hardware buttons, lock screen and physical devices still need validation.
+system insets once. That audit did not cover a connected WebView, larger system fonts, TalkBack,
+hardware buttons, lock screen or physical devices.
 
 ## Public link and private listener
 
@@ -65,7 +69,4 @@ for the anonymous browser and byte-range checks. A separate Tor Browser
 loopback access to the original fixture and no Tor bootstrap. This verifies
 browser compatibility only. No live onion service or public catalog was used.
 
-The APK is the private player. On a new installation choose Connect to Sol,
-approve the external client through Sol Mobile and select your paired
-computer. Pairing with the artist is unnecessary. A phone cannot supply
-its own host when that computer is offline.
+The APK is the private player. Today **This device** runs independently on Android. **My Anchor** uses your own paired Anchor and needs a connection to that device. Neither choice requires pairing with the artist.

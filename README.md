@@ -1,117 +1,90 @@
 # Ares
 
-Choose one authorized Ares host in Sol. Use the same host from your laptop and
-phone for one library, playback history and playlists. A laptop running Sol is
-enough. An always-on Anchor keeps that library available while the laptop sleeps.
-Open the selected host in Sol Apps on desktop. On Android, choose **Use this phone**
-to run Ares and yt-dlp on the phone itself and keep the library in Sol Drive, with
-no host needed (decided Dec 21, 2026, so people can just install and play). Or
-approve Sol Mobile and pick a host to share that host's library.
+Ares is a private music player for desktop and Android. Play your own files, build playlists and follow artists. Keep your library on your phone or stream from your always-on computer through [Sol](https://github.com/apv022/sol).
 
-The same desktop executable provides the listener, Studio and optional signed
-catalog hosting. A public read-only artist page needs no Sol registration.
-Only explicitly published music belongs there. See [Android](android/README.md),
-[phone measurements](docs/phone.md), [packaging and distribution hold](docs/payload.md)
-and [verification](TASKS.md).
+[Install](#install-a-release) · [Listening guide](docs/listening.md) · [Android](android/README.md) · [Try a demo](#try-a-disposable-demo) · [Playback review](docs/player-review.md)
 
-The optional [YouTube Music Songs search](docs/downloader.md#live-songs-on-an-authorized-host)
-runs only when requested on a supported Linux x86-64 host. Use Open in YouTube
-or explicitly save permitted audio to the private library.
+![Now Playing on desktop with Night Drive artwork, the current line of lyrics and playback controls](docs/listening/desktop-playing.webp)
 
-## What works today
+<p>
+<a href="docs/listening/phone-home.webp"><img src="docs/listening/phone-home.webp" width="24%" alt="Home with recent additions, likes and the mini player"></a>
+<a href="docs/listening/phone-playing.webp"><img src="docs/listening/phone-playing.webp" width="24%" alt="Now Playing with After Midnight by Glass Harbor"></a>
+<a href="docs/listening/phone-lyrics.webp"><img src="docs/listening/phone-lyrics.webp" width="24%" alt="Timed lyrics reached by swiping up"></a>
+<a href="docs/listening/phone-queue.webp"><img src="docs/listening/phone-queue.webp" width="24%" alt="Up next with seven tracks and a playlist action"></a>
+</p>
 
-- **No install:** open a share page that someone exported from Ares, and press play. It works in any browser.
-- **Needs Sol:** the desktop app. A clean Linux install of Sol and then Ares from the commands below took under 5 seconds on Dec 22, 2026. Search, artist and album pages, playing a song through yt-dlp, your library, likes and playlists all run on that host.
-- **Android:** install `ares.apk`. "Use this phone" runs Ares and yt-dlp on the phone itself and can copy your library to a folder in Sol Drive; checked on an Android emulator, not yet on a real phone. Pairing the phone with a Sol host also works.
-- **Untested:** how often yt-dlp picks the right YouTube video for real songs (tests use fixtures), macOS installs, and phone-only mode on real hardware.
+*Review branch.* Desktop and phone-sized Chromium views use original demo artwork and tagged test tones. Select a phone image to see it full size. The [installed Android app screenshots](docs/listening.md#make-a-separate-phone-copy) show the emulator checks. The commands below install the published release. Changes shown on this branch are still under review.
 
-## Install
+## Choose a library
 
-Start Sol 0.3.39 or newer. Confirm the publisher fingerprint independently against an earlier trusted Ares release. With the first release declaring its source, use the reviewed installer for a new installation and the optional personal CLI.
+| Where you want the files | What to do |
+| --- | --- |
+| On your phone | Choose **This device**. The Android app runs Ares and yt-dlp itself. Sol Drive sync is optional. |
+| On the current computer | Open **Ares** in Sol and choose **This device**. Import audio from **Library → Downloads**. |
+| On an always-on computer | Run Ares on your Sol Anchor. Pair the phone using Sol Mobile and choose **My Anchor**. |
+
+Switch in **Settings → Where your music lives**. With **My Anchor** selected, an authorized first play saves on the Anchor and can stream while the file is growing. Replays read the existing file there. **Save album to My Anchor** stores every completed track in that library, including songs you have never played. Neither action makes a permanent phone copy.
+
+For offline listening, open a saved album in the Android app, choose **Download to this phone** and confirm. Wait for completion, then select **This device**. [See the storage and playback walkthrough](docs/listening.md#save-an-album-on-my-anchor).
+
+## Install a release
+
+### Android
+
+Install `ares.apk` from the [latest signed release](https://github.com/apv022/ares/releases/latest). For an existing installation, upgrade in place with the same signing identity. Uninstalling can erase the phone library. **This device** works without pairing. To use **My Anchor**, approve Ares in Sol Mobile. Keep Ares current on both the phone and the Anchor.
+
+### Desktop
+
+Start Sol 0.3.39 or newer on Linux or macOS. For a new install, review the script and confirm the publisher fingerprint against a trusted earlier release before running it.
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/apv022/ares/master/install.sh
-# Review install.sh and the pinned fingerprint before running it.
+# Review install.sh and its publisher fingerprint.
 sh install.sh
 ```
 
-Sol verifies the signed offer and exact archive digest before registration or CLI extraction. For an existing direct installation, check the installed version with `sol apps`. Only if unbound, approve its original publisher once (replace 0.1.57 with the exact installed version).
+Sol verifies the publisher and archive digest. The installer registers Ares, checks that it is running and places the CLI in `~/.local/bin`. Open Ares in the Sol sidebar.
+
+Check an existing installation with `sol apps`. If the app has no publisher binding, verify the original publisher first. Replace `VERSION` with the exact installed version in this one-time command.
 
 ```sh
-sol app trust-updates ares 0.1.57 apv022/ares xh3kpowx4fkjkpq7uji4i4veedtopexmkx6vv5yqukp6f2bpkksa
-sol update --app ares --check
-sol update --apps
+sol app trust-updates ares VERSION apv022/ares xh3kpowx4fkjkpq7uji4i4veedtopexmkx6vv5yqukp6f2bpkksa
 ```
 
-On Android, connect the official signed Ares APK to Sol Mobile. Review the app and publisher and confirm upgrades in Android. The APK keeps its existing package and signing lineage. Debug builds omit the production update source. No paired web UI access is added.
+To check and update only Ares, run
 
-Ares downloads with yt-dlp on your behalf. You are responsible for complying with copyright law and with the terms of the sites you download from.
+```sh
+sol update --app ares --check
+sol update --app ares
+```
+
+The Linux x86-64 release and the Android app include a pinned audio helper. Other desktop builds can play existing files and use a supported Anchor. See [platform support and source](docs/payload.md).
 
 ## Update the standalone CLI
 
 On versions with this command, run `ares update --check` to check the latest stable build without replacing anything, then `ares update` to replace only the personal executable in `~/.local/bin`. Use a recent authenticated GitHub CLI with attestation support. Verification requires the official Ares workflow and release commit on Linux or macOS. A missing build attestation blocks replacement.
 
-The previous executable stays beside it as `ares.previous`. Restart running CLI sessions deliberately. This leaves Sol app data, other devices and running services alone. For the Sol-managed bundle use the original verified bundle installer or `sol do sol.apps.update --id ares` if listed by `sol do sol.apps.updates`. Source and package installs should use their original build or package manager. Older versions need the verified distribution path for the first upgrade.
+The previous executable stays beside it as `ares.previous`. Restart running CLI sessions deliberately. This leaves Sol app data, other devices and running services alone. For a Sol-managed bundle use `sol update --app ares`. Source and package installs should use their original build or package manager. Older versions need the verified distribution path for the first upgrade.
 
-## Reviewing playback changes
+## Search and listen
 
-In this candidate, **My Anchor** streams existing files from that node.
-First play saves there and streams while saving when the file supports
-it. **Save album** shows which node will store the tracks. On Android,
-use **Download to this phone** on a saved album and confirm for an
-offline copy. Choose **This device** to use the phone library. While
-using My Anchor, playing or saving an album leaves the phone library
-alone. A configured This device Drive sync remains separate.
+**Find in Library** filters what you already have. **Search** can send your query to online services, including YouTube Music, and checks the music index and available catalogs. Its filters include Songs, Albums, Artists and YouTube. [MusicBrainz](https://musicbrainz.org) supplies CC0 core metadata. [Cover Art Archive](https://coverartarchive.org) images retain their own rights.
 
+Ares uses yt-dlp for supported sources. Only download material you are authorized to save and observe the source’s terms. Search results can be unavailable or differ from the intended recording. [How search and saving work](docs/downloader.md#live-songs-on-an-authorized-host)
 
-See the [player review](docs/player-review.md) for paired phone and desktop screenshots, the generated audio continuity test, fallback conditions and device checks.
+![Ares Library with the desktop Up next sidebar open](docs/listening/desktop-sidebar.webp)
 
-## Earlier desktop screenshots
+- **Now Playing** opens from the cover or mini player. Scroll down for lyrics, tap a timed line to seek or open **Up next**. **Go to album** and **Go to artist** take you out of the player. Use Android Back or desktop Escape to step back through open panels.
+- **Start radio** replaces the pending queue. It keeps the current position for the same seed and plays a different seed first. **Play next** inserts at the front. **Add to queue** appends after your choices and before automatic picks.
+- **Settings → Playback** offers a 1–12 second crossfade or, with crossfade off, **No gap between songs** for compatible saved tracks at 1×. Late downloads and unsupported formats can still pause at a join. See [transition settings](docs/listening.md#tune-transitions) and [what we measured](docs/player-review.md).
+- **Library** includes playlists, likes, albums, artists, downloads, history and stats. A playlist or a cache entry alone does not guarantee offline playback. Check the destination on the album. A private session pauses history and stats for six hours.
+- **Session** restores the current track and queue paused after a reload. The queue holds up to 100 tracks. Save it as a playlist before replacing it. The player also offers shuffle, repeat, playback speed and a sleep timer.
 
-The website is [apv022.github.io/ares](https://apv022.github.io/ares/), built from
-[`site/`](site/) with [muhssg](https://github.com/apv022/muhssg). The artists shown, Glass
-Harbor and Ember Lines, are made up; their tracks are original test tones with generated covers.
+## Artists, catalogs and Studio
 
-<p><img src="site/assets/screens/home.png" alt="Home, with recent plays, liked tracks and the player bar"></p>
-<p><img src="site/assets/screens/full-player.png" alt="The full player, coloured from the cover" width="49%">
-<img src="site/assets/screens/queue-sidebar.png" alt="Library with the Up next sidebar" width="49%"></p>
-<p><img src="site/assets/screens/phone-home.png" alt="Home on a phone with the mini player" width="24%">
-<img src="site/assets/screens/phone-full-player.png" alt="The full player on a phone" width="24%">
-<img src="site/assets/screens/phone-queue.png" alt="Up next on a phone" width="24%">
-<img src="site/assets/screens/phone-lyrics.png" alt="Timed lyrics on a phone" width="24%"></p>
+Use **Studio** in creator mode to upload audio, add artwork, credits and rights, and choose which tracks to publish. [Operator imports](docs/downloader.md) produce private drafts. Only explicit publication signs a catalog and makes the chosen media available on the separate read-only listener. A private library, listening history and drafts stay private.
 
-More: [artist](site/assets/screens/artist.png), [studio](site/assets/screens/studio.png),
-[public artist page](site/assets/screens/artist-page.png), [track page](site/assets/screens/track-page.png),
-[settings](site/assets/screens/settings.png), [studio on a phone](site/assets/screens/phone-studio.png).
-The Studio, settings and public-page shots predate the new player layout.
-Retake them with `go run ./cmd/aresdemo -rich -addr 127.0.0.1:8090 -token devtoken` and
-`ARES_CHROMIUM=/path/to/chromium go run ./cmd/aresshots -token devtoken -scenes scripts/screens/after.json`.
-
-## Search and play with yt-dlp
-
-Search covers a music index of artists, albums and songs built from [MusicBrainz](https://musicbrainz.org), whose core data is public domain (CC0). Ares asks MusicBrainz only when you search or open a page, at most once a second, and keeps the answers on your host, so search and artist pages keep working offline. The index holds metadata only. Album covers come from the [Cover Art Archive](https://coverartarchive.org), fetched by your host when shown and kept privately; the archive grants no license for the images, which belong to their artists and labels, and Settings can turn them off.
-
-Tapping a song asks yt-dlp (bundled in the Linux x86-64 build) to search YouTube for that recording. Ares keeps a result only when its title, channel and length agree with the index, so live versions, covers and long mixes are skipped, and a song that finds no match says why. The song is saved privately in your library under Artist/Album with the index's labels and the video's cover art, and it plays from there afterwards without fetching again. Autoplay continues with other indexed songs by the same artist, then by artists in your library.
-
-Peer catalogs, torrents and following artists by hand still work; they sit under Library and "More ways to find music".
-
-
-- **Studio (creator mode):** upload audio (Ogg/Opus, MP3, FLAC, WAV, M4A, checked by content rather than file name), set title, credits and rights per track, add artwork, keep tracks as drafts or mark them published, then publish. Publishing signs one catalog record and serves it, with only the published tracks' media, on a separate read-only listener. Drafts never leave the private side.
-- **Share links:** `http://<onion>/` (the artist page) and `http://<onion>/t/<track>` (one track). Both are plain HTML with a native audio player. Open a published onion link in Tor Browser. No JavaScript, login or pairing with the artist is needed. The private Android listener separately requires a reachable host on your Sol network.
-- **Follow:** following stores the artist's signing key, not a URL. When the artist moves to a new address and publishes a newer record, followers pick it up from the old address, an index, or the new link, and keep the follow.
-- **Discover:** one search box. Results come from the private host library, signed catalogs and optional configured indexes; each is verified, merged by artist key and playable at once.
-- **Listening:** Home shows recent plays, liked tracks, new tracks from artists you follow and your playlists. Search has All, Tracks, Artists and Albums filters, a top result and artist pages with Play, Shuffle, Radio and Follow. Tap any track row to play it; its menu has Play next, Add to queue, Start radio, Save, Like, Add to playlist and Download on host.
-- **Player:** on a phone, a mini player sits above the bottom bar; swipe it left or right to skip, tap it for the full player. The full player is artwork-first and takes its colour from the cover, with seek, shuffle, repeat (off, all, one), Up next, lyrics, radio, a sleep timer (minutes or end of track) and playback speed (0.5× to 2×). Swipe the cover sideways to skip. Scroll down for lyrics or choose **Up next**. Tap the song name to return, then pull down from the top to minimize. **Go to album** and **Go to artist** close the overlay and open the destination. On a desktop the player is a bottom bar with an Up next and lyrics sidebar. Page Down opens lyrics in the full player. Escape returns to the cover and then closes it. Space, the arrow keys and Shift+arrows control playback, and the browser's media controls get the cover, position and next/previous where it supports them.
-- **Session and history:** the current track, position, Up next, shuffle, repeat and speed are saved on this host and come back paused after a reload. Listening history is kept on this host (on by default; turning it off erases it) and is never published or sent to indexes or artists.
-- **Library:** Playlists, Liked, Saved, Albums, Artists, Downloads and History. Liking saves the track; likes stay on this host. Add a private Studio import, confirm suggested FLAC tags, and set private album labels and track numbers. **Download on host** saves verified audio in the host’s bounded cache, which plays while the origin is down until evicted. A paired phone streams those tracks from My Anchor. For albums saved in its library folder, **Download to this phone** makes a separate offline copy after confirmation.
-- **Up next** keeps explicit choices: drag by the grip or use the buttons to reorder, remove, play any entry now, or save it as a private playlist. Shuffle reorders Up next and turning it off restores the order. **Play album**, **Play playlist** and artist **Play** start at once and put the rest ahead of your queue; Queue adds at the end; nothing ever overflows the 100-track cap. Previous restarts the track after 3 seconds, otherwise goes back through what played this session.
-- **Start radio** replaces Up next and opens the new queue. The current song stays at its position when it is the seed. Choosing a different seed plays it first. Ares uses the existing song mix and can fall back to related tracks from signed catalogs on the host. **Play next** inserts first. **Add to queue** appends to your selections ahead of automatic picks.
-- **Lyrics** can come from verified copies, your own files, matching sidecars and the optional lyrics lookup. Tap a timed line to seek. Scroll down from the artwork or choose **Lyrics**. The second page includes playback controls and a shortcut to Up next.
-- **Stats:** Library → Stats (and a card on Home) shows minutes listened, plays, top tracks and artists, a streak, your listening clock by hour and weekday, and a fingerprint of listening traits (variety, on repeat, night owl, early riser, lossless, loyal, explorer) with genres from FLAC tags and the people credited on what you play. Pick the last 7 days, 30 days, year or all time. It comes from a private play log on the host: a listen counts after 30 seconds or half the track, turning off history erases it, and a **private session** pauses it for six hours. **Make a playlist** builds On repeat, Your mix, Discover or Forgotten favourites from it; Sol agents get the same through `ares.stats` and `ares.playlist_make`.
-- **Playback settings:** crossfade (0–12 s), gapless playback for compatible saved tracks queued at normal speed with crossfade off, volume leveling from ReplayGain tags in FLAC and MP3 files, and autoplay of related tracks from catalogs on the host when Up next runs out. They’re saved on the host, so every device uses them.
-- **Library folder:** music lives in one folder on the host, sorted as Artist / Album / NN Title. **Keep what you play** (on by default) copies each played track in after it matches the signed hash, so it plays when the artist is offline; **Lossless only** skips lossy formats. On desktop, drop your own audio in Library → Downloads, or import the incoming folder. Operator acquisition is separate in Studio and produces private drafts. See [operator imports](docs/downloader.md).
-- **Index mode:** run your own Discover index. You choose your peers, your listing policy (open or allowlist) and your deny list. Indexes exchange only signed, opt-in records and never store or proxy audio.
-- **Design:** Home, Search, Library, Following and Studio in a sidebar on desktops and a bottom bar on phones, on Sol's UI kit, with a customizable accent under Settings → Appearance. The mark is a hollow circle over an inverted V, drawn as a small SVG.
+A public artist page at `http://<onion>/` or a track at `http://<onion>/t/<track>` works in Tor Browser without a Sol account or a script. A follow pins the artist’s signing key so a newer signed catalog can point to a new address. Optional Discover indexes exchange opt-in records. They store no audio. See [how it fits together](#how-it-fits-together).
 
 ## Share a track with anyone
 
@@ -121,7 +94,7 @@ Ares doesn't host the page. Unzip it on any static host, such as GitHub Pages, C
 
 ## Try a disposable demo
 
-Run `./scripts/demo.sh` from a source checkout with Go installed to start two fixture artist hosts, two independent indexes and the private player on loopback. No real accounts, Tor, credentials or your Ares data are used. Run `./scripts/demo.sh --check` for an automated discovery and seek smoke test. Add `-rich -addr 127.0.0.1:8090 -token devtoken` for five made-up artists with generated tones and covers and a lived-in listener (follows, saves, likes, a playlist, history and a saved session), as used for the screenshots and browser test.
+Run `./scripts/demo.sh` from a source checkout with Go installed to start two fixture artist hosts, two independent indexes and the private player on loopback. No real accounts, Tor, credentials or your Ares data are used. Run `./scripts/demo.sh --check` for an automated discovery and seek smoke test. Use `./scripts/demo.sh -rich -listener` to try the compact player with five fictional artists, generated covers, short test tones and a saved queue. Open the private loopback link printed by the demo. The [illustrated guide](docs/listening.md) uses a separate eight-cover library.
 
 ## Authorized mirrors
 
@@ -163,7 +136,7 @@ read-only media listener ◀─────────────────�
 
 ## Run it
 
-For staged Linux builds, install the [audio helper build prerequisites](docs/payload.md). You need **Go** at the version in `go.mod`; the only module dependency is the Sol SDK (`github.com/apv022/sol` commit de5e9fbc8068). To reach or publish onion addresses you need **Tor**. `ffmpeg` is used only to regenerate the test fixtures. There is no Node, npm or CDN in the app.
+For staged Linux builds, install the [audio helper build prerequisites](docs/payload.md). Use the Go version in [go.mod](go.mod), which pins the Sol SDK, x/image and YAML dependencies. Tor is required for onion addresses. FFmpeg generates the test signals and is used by some browser tests. Ares uses an embedded web interface with no Node, npm or CDN.
 
 ```sh
 make build          # builds ./ares
@@ -195,16 +168,11 @@ track labels**. Check the artist and full title before choosing **Use file name*
 This saves a correction for just that track without rewriting the file or lyrics.
 For My Anchor, update Ares on the host too. The host supplies the library and player.
 
-### One library on every device
+### Sol Drive and streaming
 
-Under Sol the library is `Sol Drive/Ares/Music`, which Sol keeps the same on all your
-devices. Each device indexes songs it finds there in place, so a song saved on one
-device shows up on the others once Sol has copied the file. Likes and playlists travel
-in `Sol Drive/Ares/.ares/devices`: each device writes only its own file and reads the
-others', and for each song or playlist the newest change wins. Nothing is moved or
-deleted, and a library a device already had stays as it is. Labels you edit by hand and
-listening history stay on the device where you made them. The phone in "Use this phone"
-mode copies the same folders to and from the Sol Drive folder you pick.
+A shared Sol Drive folder can sync music and private listening state across your own devices. Each node indexes available files in place. Likes, playlists, history and compatible saved queues can travel with the shared library. On Android, configure **This device → Settings → Sol Drive folder → Choose folder** to opt into folder copying. Check which folder you selected before enabling sync.
+
+With **My Anchor** selected, the phone uses a private Sol connection to the Anchor. Playback and Save album leave the phone library alone. Existing Sol Files replication policies and **This device** folder sync are independent of streaming. See [offline copies](docs/listening.md#make-a-separate-phone-copy) and [desktop offload](docs/anchor-offload.md).
 
 ### Under Sol
 
@@ -214,7 +182,7 @@ To publish the media listener, press **Request onion address from Sol** in Studi
 
 ### Check the paired Sol workflow on Linux
 
-With Go, FFmpeg and a trusted Sol executable (tested with Sol commit de5e9fbc8068), run from the Ares checkout
+With Go, FFmpeg and a trusted Sol executable built from the version in `go.mod`, run from the Ares checkout
 
 ```sh
 scripts/stage-audio-helper.sh
