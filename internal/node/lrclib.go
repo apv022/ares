@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -230,7 +231,11 @@ func lrclibArtist(artist string) string {
 // lrclibFits says an LRCLIB entry is this song: timed, the same version, the same artist and
 // within 2 seconds of its length.
 func lrclibFits(r lrclibRecord, title, artist, album string, durationMS int64) bool {
-	if r.Instrumental || len(parseLRC(r.timed())) == 0 {
+	return len(parseLRC(r.timed())) > 0 && lrclibRecording(r, title, artist, album, durationMS)
+}
+
+func lrclibRecording(r lrclibRecord, title, artist, album string, durationMS int64) bool {
+	if r.Instrumental {
 		return false
 	}
 	if math.Abs(r.Duration-float64(durationMS)/1000) > 2 {
@@ -252,6 +257,21 @@ func lrclibFits(r lrclibRecord, title, artist, album string, durationMS int64) b
 // LRCLIBTimed finds a song's timed lyrics on LRCLIB. It returns the LRC text, "" when LRCLIB
 // has none for this version, and an error when LRCLIB couldn't be asked.
 func (n *Node) LRCLIBTimed(ctx context.Context, title, artist, album string, durationMS int64) (string, error) {
+	return n.lookupLyrics(ctx, title, artist, album, durationMS, nil)
+}
+
+// Keep a matching plain response as a last resort while still searching
+// for a timed edition. Plain text must never count as a timed hit.
+func (n *Node) lookupLyrics(ctx context.Context, title, artist, album string, durationMS int64, plain *string) (string, error) {
+	matches := func(r lrclibRecord) bool {
+		if lrclibFits(r, title, artist, album, durationMS) {
+			return true
+		}
+		if plain != nil && *plain == "" && len(r.PlainLyrics) <= 256<<10 && lrclibRecording(r, title, artist, album, durationMS) && strings.EqualFold(r.TrackName, lrclibTitle(title, artist)) {
+			*plain = strings.TrimSpace(r.PlainLyrics)
+		}
+		return false
+	}
 	if durationMS <= 0 {
 		return "", nil // without a length a version can't be told apart
 	}
@@ -266,7 +286,7 @@ func (n *Node) LRCLIBTimed(ctx context.Context, title, artist, album string, dur
 	}
 	if status == http.StatusOK {
 		var r lrclibRecord
-		if json.Unmarshal(b, &r) == nil && lrclibFits(r, title, artist, album, durationMS) {
+		if json.Unmarshal(b, &r) == nil && matches(r) {
 			return r.timed(), nil
 		}
 	} else if status != http.StatusNotFound {
@@ -288,7 +308,7 @@ func (n *Node) LRCLIBTimed(ctx context.Context, title, artist, album string, dur
 		if i >= 20 {
 			break
 		}
-		if lrclibFits(r, title, artist, album, durationMS) {
+		if matches(r) {
 			return r.timed(), nil
 		}
 	}
@@ -297,6 +317,13 @@ func (n *Node) LRCLIBTimed(ctx context.Context, title, artist, album string, dur
 
 func (n *Node) lrclibMark(id, kind string) string {
 	return n.path(filepath.Join("lyrics-lrclib", id+"."+kind))
+}
+
+// Provider fallbacks belong to one recording and lookup. A replacement
+// file or a corrected label must not inherit another version's timing.
+func (n *Node) providerCopy(lt LocalTrack, kind string) string {
+	key := sha256.Sum256([]byte(lt.Hash + "\x00" + lyricQuery(lt)))
+	return n.lrclibMark(lt.ID, fmt.Sprintf("%x.%s", key[:16], kind))
 }
 
 // A miss only applies to the metadata used for that lookup. Keep old
@@ -335,7 +362,11 @@ func (n *Node) lrclibFor(ctx context.Context, lt LocalTrack) string {
 	if _, err := os.Stat(filepath.Join(n.LibraryDir(), lt.Path)); err != nil {
 		return "" // the audio isn't on this device (offloaded): its lyrics come with it
 	}
-	text, err := n.LRCLIBTimed(ctx, lt.Title, lt.Artist, lt.Album, lt.DurationMS)
+	var plain string
+	text, err := n.lookupLyrics(ctx, lt.Title, lt.Artist, lt.Album, lt.DurationMS, &plain)
+	if text == "" && plain != "" && lt.Subtitle != "" {
+		_ = store.WriteFileAtomic(n.providerCopy(lt, "untimed"), []byte(plain), 0600)
+	}
 	if err != nil {
 		n.logf("ares: lyrics for %q not looked up: %v", lt.Title, err)
 		return ""
@@ -348,6 +379,15 @@ func (n *Node) lrclibFor(ctx context.Context, lt LocalTrack) string {
 	// A manual timing edit or a newer lookup may have finished in flight.
 	if saved := n.savedLyrics(lt); len(parseLRC(saved)) > 0 {
 		return saved
+	} else if saved != "" && lt.Subtitle != "" && lt.Source == "Sol Drive" {
+		// The plain sidecar may belong to the listener. Keep timing private.
+		if prior := n.privateTiming(lt, saved); prior != "" {
+			return prior
+		}
+		if err := store.WriteFileAtomic(n.providerCopy(lt, "timed"), []byte(text), 0600); err != nil {
+			return saved
+		}
+		return text
 	} else if saved != "" && lt.Subtitle != "" {
 		// Old YouTube sidecars carry no ownership flag. Retain the
 		// original plain text privately when upgrading a repaired track.
@@ -480,6 +520,11 @@ func (n *Node) lyricsSource(lt LocalTrack, text string) string {
 	if len(lines) > 0 {
 		return "Timed lyrics kept with the song"
 	}
+	if lt.Subtitle != "" {
+		if b, err := os.ReadFile(n.providerCopy(lt, "untimed")); err == nil && string(b) == text {
+			return "From LRCLIB, not timed"
+		}
+	}
 	if strings.HasPrefix(lt.Source, "youtube:") {
 		return "From YouTube Music, not timed"
 	}
@@ -520,12 +565,18 @@ func (n *Node) SetLyricsOffset(track string, ms int64) (int64, error) {
 		return 0, sol.Errorf("not_found", "This song isn't saved here.")
 	}
 	text := n.savedLyrics(*lt)
+	p := n.lyricsPath(*lt)
+	mode := os.FileMode(0644)
+	if private := n.privateTiming(*lt, text); private != "" {
+		text = private
+		p = n.providerCopy(*lt, "timed")
+		mode = 0600
+	}
 	if len(parseLRC(text)) == 0 {
 		return 0, sol.Errorf("bad_request", "This song has no timed lyrics to move.")
 	}
 	ms = max(-maxLyricsOffset, min(maxLyricsOffset, ms/10*10))
-	p := n.lyricsPath(*lt)
-	if err := store.WriteFileAtomic(p, []byte(withOffset(text, ms)+"\n"), 0o644); err != nil {
+	if err := store.WriteFileAtomic(p, []byte(withOffset(text, ms)+"\n"), mode); err != nil {
 		return 0, err
 	}
 	return ms, nil

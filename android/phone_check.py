@@ -417,7 +417,7 @@ def upgrade_check():
     shell(*app, "mkdir", "-p", root + "/lyrics-lrclib")
     for i, (title, sub, seconds) in enumerate([
         ("Epitaph", "Including _March for No Reason_ and _Tomorrow and Tomorrow_", 526),
-        ("The Court of the Crimson King", "Including _The Return of the Fire Witch_ and _The Dance of the Puppets_", 602),
+        ("The Court of the Crimson King", "Including _The Return of the Fire Witch_ and _Th", 602),
     ]):
         path = "upgrade%d.wav" % i
         track = "t" + ("ab"[i] * 25)
@@ -442,6 +442,10 @@ def upgrade_check():
     wait("restored radio label", find_label("Radio · Epitaph"), 30)
     tap("Play")
     playing("Epitaph", 40)
+    tap("Like Epitaph")
+    heart(shell, wait, "Unlike")
+    tap("Unlike Epitaph")
+    heart(shell, wait, "Like")
     shell("input", "keyevent", "KEYCODE_HOME")
     shell("input", "keyevent", "KEYCODE_SLEEP")
     wait("phone asleep", lambda: "mWakefulness=Asleep" in shell("dumpsys", "power"))
@@ -451,12 +455,16 @@ def upgrade_check():
     time.sleep(2)
     (out / "phone-lock-heart.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     try:
-        if find_label("Unlike")():
+        if find_label("Unlike")() and "com.android.systemui" in adb("exec-out", "cat", "/data/local/tmp/phone.xml"):
             print("PASS system exposes Unlike before unlock", flush=True)
     except (sp.SubprocessError, ET.ParseError):
         pass
     shell("cmd", "media_session", "dispatch", "next")
     playing("The Court of the Crimson King", 40)
+    result = shell("am", "broadcast", "--user", "0", "-n", package + "/.SessionProbe", "--ei", "seek", "90000")
+    assert "seek-sent" in result
+    wait("Court advanced after controller seek", lambda: re.search(
+        r"state=PlaybackState.*?position=(9[0-9]{4}|1[0-9]{5})\b", shell("dumpsys", "media_session")), 20)
     heart(shell, wait, "Like")
     heart(shell, wait, "Like", True)
     heart(shell, wait, "Unlike", True)

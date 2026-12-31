@@ -23,9 +23,19 @@ func splitMovement(base, sub, artist, track string) bool {
 	return artist == base && strings.ReplaceAll(track, `"`, "_") == strings.ReplaceAll(sub, `"`, "_")
 }
 
-// Two legacy album cuts can have no credit left anywhere, even in the
-// folder name. Require both movement names and the recording length.
-// Never infer an artist from a short title or a partial display string.
+// The old Artist/Album/Title layout limited the entire basename to
+// 80 runes before splitting on " - ". Restore only this exact truncation,
+// never a partial display string or another edition.
+func legacyMovement(full string, ms int64) (string, string) {
+	const court = "The Court of the Crimson King - Including _The Return of the Fire Witch_ and _The Dance of the Puppets_"
+	if ms >= 600000 && ms <= 604000 && full == pathPart(court, "") {
+		full = court
+	}
+	return movementTitle(full)
+}
+
+// Two legacy album cuts can have no credit left even in the folder name.
+// Match the complete movement signature and the recording length.
 func legacySuiteCredit(title, sub string, ms int64) string {
 	switch strings.Join(searchWords(title+" "+sub), " ") {
 	case "epitaph including march for no reason and tomorrow and tomorrow":
@@ -44,10 +54,10 @@ func legacySuiteCredit(title, sub string, ms int64) string {
 // sidecar may still have a subtitle even though the embedded tags won.
 func (l *LocalTrack) repairMovement(listing *song) bool {
 	youtube := strings.HasPrefix(l.Source, "youtube:")
-	if l.Upload || l.LabelsEdited || (!youtube && l.Source != "Sol Drive") {
+	if l.Upload || l.LabelsEdited || (!youtube && l.Source != "Sol Drive") || !strings.Contains(strings.ToLower(l.Title), "including ") {
 		return false
 	}
-	if title, sub := movementTitle(l.Title); sub != "" {
+	if title, sub := legacyMovement(l.Title, l.DurationMS); sub != "" {
 		if !youtube && (l.Artist == "" || !strings.EqualFold(l.Artist, legacySuiteCredit(title, sub, l.DurationMS))) {
 			return false
 		}
@@ -57,8 +67,8 @@ func (l *LocalTrack) repairMovement(listing *song) bool {
 	if !strings.HasPrefix(strings.ToLower(l.Title), "including ") || l.Artist == "" {
 		return false
 	}
-	title, sub := movementTitle(l.Artist + " - " + l.Title)
-	credit := legacySuiteCredit(l.Artist, l.Title, l.DurationMS)
+	title, sub := legacyMovement(l.Artist+" - "+l.Title, l.DurationMS)
+	credit := legacySuiteCredit(l.Artist, firstNonEmpty(sub, l.Title), l.DurationMS)
 	if sub == "" && credit != "" {
 		// Some filename-derived tags lost the final quote.
 		title, sub = l.Artist, l.Title

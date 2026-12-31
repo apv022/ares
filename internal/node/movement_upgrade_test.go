@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/apv022/ares/internal/media"
@@ -53,6 +54,7 @@ func TestUpgradeRadioInBrowser(t *testing.T) {
 					x.Source = "youtube:" + s.id
 					if i == 1 {
 						x.Source = "Sol Drive"
+						_, x.Title, _ = strings.Cut(pathPart(s.title+" - "+s.sub, ""), " - ")
 					}
 					return true
 				})
@@ -173,5 +175,49 @@ func TestUpgradeRadioSeed(t *testing.T) {
 		if x.repairMovement(nil) {
 			t.Fatal("wrong subtitle", x)
 		}
+	}
+}
+
+func TestUpgradeDriveLyrics(t *testing.T) {
+	n := openTestNode(t)
+	s := suites[1]
+	l := importFixture(t, n, "old.wav", toneWAV(2))
+	n.editLocal(l.ID, func(x *LocalTrack) bool {
+		x.Title, x.Artist, x.Subtitle, x.Source, x.DurationMS = s.title, "King Crimson", s.sub, "Sol Drive", 602000
+		return true
+	})
+	l = *n.localByID(l.ID)
+	r := lrclibRecord{TrackName: l.Title, ArtistName: l.Artist, Duration: 602, PlainLyrics: "Provider marker"}
+	f := newFakeLRCLIB(t, r)
+	n.lrclibURL = f.srv.URL
+	for range 2 {
+		if got := n.fetchLyrics(t.Context(), l); got != r.PlainLyrics {
+			t.Fatal(got)
+		}
+	}
+	if f.count() != 2 {
+		t.Fatal(f.count())
+	}
+	n.keepLyrics(l, "My sidecar")
+	if got := n.fetchLyrics(t.Context(), l); got != "My sidecar" {
+		t.Fatal(got)
+	}
+	if err := store.WriteFileAtomic(n.lrclibMark(l.ID, "none"), []byte("old metadata"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.SyncedLyrics = markerLRC
+	n.lrclibURL = newFakeLRCLIB(t, r).srv.URL
+	if got := n.fetchLyrics(t.Context(), l); got != markerLRC {
+		t.Fatal(got)
+	}
+	if _, err := n.SetLyricsOffset(l.ID, 300); err != nil {
+		t.Fatal(err)
+	}
+	if got := n.fetchLyrics(t.Context(), l); lrcOffset(got) != 300 || n.savedLyrics(l) != "My sidecar" {
+		t.Fatal(got, n.savedLyrics(l))
+	}
+	l.Title += " (Live)"
+	if got := n.fetchLyrics(t.Context(), l); got != "My sidecar" {
+		t.Fatal(got)
 	}
 }

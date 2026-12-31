@@ -661,6 +661,7 @@ func (n *Node) AdoptLibraryFolder(ctx context.Context) (int, error) {
 			old := candidates[filepath.ToSlash(lt.Path)]
 			if l, ok := repairs[lt.ID]; ok && old.ID == lt.ID && old.Hash == lt.Hash && legacyLabels(*lt) {
 				lt.Title, lt.Artist = l.title, l.artist
+				lt.repairMovement(nil)
 				if discFolder.MatchString(lt.Album) && lt.Album == filepath.Base(filepath.Dir(lt.Path)) {
 					lt.Album = l.album
 				}

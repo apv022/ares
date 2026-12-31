@@ -21,8 +21,13 @@ public final class SessionProbe extends BroadcastReceiver {
             MediaController c = new MediaController(context, token);
             PlaybackState state = c.getPlaybackState();
             if (state == null) continue;
+            if (intent.hasExtra("seek")) {
+                c.getTransportControls().seekTo(intent.getIntExtra("seek", 0));
+                setResultData("seek-sent");
+                return;
+            }
             for (PlaybackState.CustomAction a : state.getCustomActions()) {
-                if (!a.getName().equals(intent.getStringExtra("expect"))) continue;
+                if (!a.getName().toString().equals(intent.getStringExtra("expect"))) continue;
                 if (intent.getBooleanExtra("press", false)) c.getTransportControls().sendCustomAction(a, null);
                 setResultData("found-" + a.getName());
                 return;

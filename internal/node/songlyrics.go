@@ -102,6 +102,16 @@ func (n *Node) fallbackLyrics(lt LocalTrack) string {
 	return strings.TrimSpace(media.MP4Lyrics(f, lt.Size))
 }
 
+func (n *Node) privateTiming(lt LocalTrack, saved string) string {
+	if lt.Source != "Sol Drive" || lt.Subtitle == "" || len(parseLRC(saved)) > 0 {
+		return ""
+	}
+	if b, err := os.ReadFile(n.providerCopy(lt, "timed")); err == nil && len(parseLRC(string(b))) > 0 {
+		return strings.TrimSpace(string(b))
+	}
+	return ""
+}
+
 // noLyricsMark records songs YouTube Music has no lyrics for, so nobody asks again soon.
 func (n *Node) noLyricsMark(id string) string { return n.path(filepath.Join("lyrics-none", id)) }
 
@@ -116,13 +126,21 @@ func (n *Node) fetchLyrics(ctx context.Context, lt LocalTrack) string {
 	if saved != "" && len(parseLRC(saved)) > 0 {
 		return saved
 	}
-	if n.mayReplaceLyrics(lt) {
+	if t := n.privateTiming(lt, saved); t != "" {
+		return t
+	}
+	if n.mayReplaceLyrics(lt) || (lt.Source == "Sol Drive" && lt.Subtitle != "") {
 		if t := n.lrclibFor(ctx, lt); t != "" {
 			return t
 		}
 	}
 	if saved == "" {
 		saved = n.fallbackLyrics(lt)
+	}
+	if saved == "" && lt.Subtitle != "" {
+		if b, err := os.ReadFile(n.providerCopy(lt, "untimed")); err == nil {
+			saved = strings.TrimSpace(string(b))
+		}
 	}
 	video, ok := strings.CutPrefix(lt.Source, "youtube:")
 	if !ok || !songID.MatchString(video) {
