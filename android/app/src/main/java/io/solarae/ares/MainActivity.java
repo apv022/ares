@@ -561,6 +561,8 @@ public final class MainActivity extends Activity {
                 s.album = clip(o.optString("album"));
                 s.playing = o.optBoolean("playing");
                 s.buffering = o.optBoolean("buffering");
+                String heart = o.optString("heart");
+                if (heart.matches("(un)?like:[0-9]+")) s.heart = heart;
                 s.canNext = o.optBoolean("can_next");
                 s.canPrev = o.optBoolean("can_prev", true);
                 s.positionMs = Math.max(0, o.optLong("position_ms"));

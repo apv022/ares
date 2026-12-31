@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"io"
 )
 
 // MP4Tags are the labels written into an M4A file's iTunes-style metadata (moov/udta/meta/
@@ -287,6 +288,38 @@ func shiftChunkOffsets(moov []byte, delta int) error {
 		return errors.New("mp4: bad moov")
 	}
 	return walk(kids[0].start+kids[0].head, kids[0].end)
+}
+
+// MP4Lyrics skips media data even when the metadata follows it. Bound
+// both the number of top-level boxes and the allocation on a phone.
+func MP4Lyrics(r io.ReaderAt, size int64) string {
+	var pos int64
+	for i := 0; i < 4096 && pos+8 <= size; i++ {
+		var h [8]byte
+		if _, err := r.ReadAt(h[:], pos); err != nil {
+			return ""
+		}
+		length := int64(binary.BigEndian.Uint32(h[:]))
+		if length < 8 || length > size-pos {
+			return ""
+		}
+		if string(h[4:]) == "moov" {
+			if length > 8<<20 {
+				return ""
+			}
+			buf := make([]byte, length)
+			if _, err := r.ReadAt(buf, pos); err != nil {
+				return ""
+			}
+			tags, ok := ReadMP4Tags(buf)
+			if ok && len(tags.Lyrics) <= 256<<10 {
+				return tags.Lyrics
+			}
+			return ""
+		}
+		pos += length
+	}
+	return ""
 }
 
 // ReadMP4Tags reads the labels WithMP4Tags writes.

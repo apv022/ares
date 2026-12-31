@@ -302,7 +302,11 @@ func (n *Node) lrclibMark(id, kind string) string {
 // A miss only applies to the metadata used for that lookup. Keep old
 // empty markers for untouched tracks to avoid a library-wide retry.
 func lyricQuery(lt LocalTrack) string {
-	b, _ := json.Marshal([]any{lt.Title, lt.Artist, lt.Album, lt.DurationMS})
+	key := []any{lt.Title, lt.Artist, lt.Album, lt.DurationMS}
+	if lt.Subtitle != "" {
+		key = append(key, lt.Subtitle)
+	}
+	b, _ := json.Marshal(key)
 	return string(b)
 }
 

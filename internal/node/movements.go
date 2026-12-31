@@ -1,6 +1,7 @@
 package node
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -22,13 +23,34 @@ func splitMovement(base, sub, artist, track string) bool {
 	return artist == base && strings.ReplaceAll(track, `"`, "_") == strings.ReplaceAll(sub, `"`, "_")
 }
 
-// A downloader can turn "Title - Including ..." into two tags. Never
-// infer the real artist from the subtitle or change a listener's own labels.
+// Two legacy album cuts can have no credit left anywhere, even in the
+// folder name. Require both movement names and the recording length.
+// Never infer an artist from a short title or a partial display string.
+func legacySuiteCredit(title, sub string, ms int64) string {
+	switch strings.Join(searchWords(title+" "+sub), " ") {
+	case "epitaph including march for no reason and tomorrow and tomorrow":
+		if ms >= 524000 && ms <= 528000 {
+			return "King Crimson"
+		}
+	case "the court of the crimson king including the return of the fire witch and the dance of the puppets":
+		if ms >= 600000 && ms <= 604000 {
+			return "King Crimson"
+		}
+	}
+	return ""
+}
+
+// A downloader can turn "Title - Including ..." into two tags. An old
+// sidecar may still have a subtitle even though the embedded tags won.
 func (l *LocalTrack) repairMovement(listing *song) bool {
-	if l.Upload || l.LabelsEdited || !strings.HasPrefix(l.Source, "youtube:") || l.Subtitle != "" {
+	youtube := strings.HasPrefix(l.Source, "youtube:")
+	if l.Upload || l.LabelsEdited || (!youtube && l.Source != "Sol Drive") {
 		return false
 	}
 	if title, sub := movementTitle(l.Title); sub != "" {
+		if !youtube && (l.Artist == "" || !strings.EqualFold(l.Artist, legacySuiteCredit(title, sub, l.DurationMS))) {
+			return false
+		}
 		l.Title, l.Subtitle = title, sub
 		return true
 	}
@@ -36,10 +58,32 @@ func (l *LocalTrack) repairMovement(listing *song) bool {
 		return false
 	}
 	title, sub := movementTitle(l.Artist + " - " + l.Title)
-	if sub == "" {
+	credit := legacySuiteCredit(l.Artist, l.Title, l.DurationMS)
+	if sub == "" && credit != "" {
+		// Some filename-derived tags lost the final quote.
+		title, sub = l.Artist, l.Title
+	}
+	if sub == "" || (l.Subtitle != "" && searchKey(l.Subtitle) != searchKey(sub)) {
 		return false
 	}
 	artist := l.AlbumArtist
+	if strings.EqualFold(artist, title) || strings.EqualFold(artist, "Unknown artist") {
+		artist = ""
+	}
+	// Drive imports have no reliable provenance. Keep ambiguous tags for
+	// manual review, including when the album credit disagrees.
+	if !youtube && (credit == "" || (artist != "" && !strings.EqualFold(artist, credit))) {
+		return false
+	}
+	if artist == "" && youtube && filepath.IsLocal(l.Path) {
+		file, folder, _, _ := guessLabels(".", l.Path, l.Type)
+		if folder != "Unknown artist" && !strings.EqualFold(folder, title) && (file == title || file == pathPart(title+" - "+sub, "")) {
+			artist = folder
+		}
+	}
+	if artist == "" {
+		artist = credit
+	}
 	if listing != nil {
 		if listing.ID == "" || l.Source != "youtube:"+listing.ID || listing.Title != title || listing.Artist == "" {
 			return false
@@ -54,7 +98,7 @@ func (l *LocalTrack) repairMovement(listing *song) bool {
 		return false
 	}
 	l.Artist, l.Title, l.Subtitle = artist, title, sub
-	if l.AlbumArtist == artist {
+	if l.AlbumArtist == artist || strings.EqualFold(l.AlbumArtist, title) {
 		l.AlbumArtist = ""
 	}
 	return true

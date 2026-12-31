@@ -323,6 +323,10 @@ func (n *Node) YTMSearchArtists(ctx context.Context, q string) ([]YTArtist, erro
 
 // YTMRadio lists what YouTube Music plays after a song (its "radio").
 func (n *Node) YTMRadio(ctx context.Context, video string) ([]YTSong, error) {
+	return n.ytmStation(ctx, video, false)
+}
+
+func (n *Node) ytmStation(ctx context.Context, video string, includeSeed bool) ([]YTSong, error) {
 	m, err := n.ytmCall(ctx, "next", map[string]any{"videoId": video, "playlistId": "RDAMVM" + video,
 		"isAudioOnly": true, "enablePersistentPlaylistPanel": true, "tunerSettingValue": "AUTOMIX_SETTING_NORMAL"})
 	if err != nil {
@@ -343,7 +347,7 @@ func (n *Node) YTMRadio(ctx context.Context, video string) ([]YTSong, error) {
 			DurationMS: parseDuration(navStr(r, "lengthText", "runs", 0, "text")),
 			VideoType:  videoType(navStr(r, "navigationEndpoint", "watchEndpoint", "watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig", "musicVideoType"))}
 		songFromRuns(&s, navList(r, "longBylineText", "runs"))
-		if songID.MatchString(s.ID) && s.Title != "" && s.ID != video {
+		if songID.MatchString(s.ID) && s.Title != "" && (includeSeed || s.ID != video) {
 			out = append(out, s)
 		}
 	}

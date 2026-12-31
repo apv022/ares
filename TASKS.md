@@ -1,5 +1,9 @@
 # Ares tasks
 
+## Upgrade and Android media controls
+
+The v0.1.62 upgrade reproducer failed on restored labels and missing plain copies before the fix. Linux headless Chromium passed the local and paired fixture tests for a restored station, provider outage, seek and reload. Run `go test ./internal/node -count=1 -run 'TestUpgrade|TestMovement|TestListenerFlowsInBrowser'` with ARES_CHROMIUM set. Android CI restores a disposable split-label session and uses the system MediaController while asleep. Inspect phone-lock-heart.png for system placement. Check the workflow for the exact commit before claiming emulator success. No physical Pixel, personal library, live lyrics or commercial recordings were tested.
+
 ## Combined playback release checks
 
 Run `ARES_CHROMIUM=/path/to/chromium go test -count=1 -v ./internal/node -run 'Test(IntegratedDelayedHistory|ToolbarPositions|Movement|LocalProgressiveStartInBrowser|AnchorFirstAndReplay|ListenerFlowsInBrowser)'` after staging the Linux helper. Check for skips. The delayed history test holds A until B plays, checks B then A, replays A and reopens the library. Unheard C stays out of History. Repeat on the local node and My Anchor. Check the full player at four sizes, including keyboard navigation.

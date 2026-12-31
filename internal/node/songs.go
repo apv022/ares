@@ -560,11 +560,33 @@ func (n *Node) songRadio(ctx context.Context, video, title, artist string) ([]so
 		}
 		video = found[0].ID
 	}
-	if list, err := n.YTMRadio(ctx, video); err == nil && len(list) >= 3 {
-		if len(list) > 25 {
-			list = list[:25]
+	// The seed is evidence for the playing row too. Repair before excluding
+	// it from Up next and signal the player to reload its saved metadata.
+	if list, err := n.ytmStation(ctx, video, true); err == nil {
+		var seed song
+		rest := list[:0]
+		for _, y := range list {
+			if y.ID == video {
+				seed = songOf(y)
+			} else {
+				rest = append(rest, y)
+			}
 		}
-		return n.radioLabels(n.ytmSongs(list)), nil
+		if len(rest) >= 3 {
+			list = rest
+			if len(list) > 25 {
+				list = list[:25]
+			}
+			rows := n.ytmSongs(list)
+			if seed.ID == "" {
+				return n.radioLabels(rows), nil
+			}
+			rows = n.radioLabels(append(rows, seed))
+			if rows[len(list)].Repaired {
+				rows[0].Repaired = true
+			}
+			return rows[:len(list)], nil
+		}
 	}
 	n.songs.search.Lock()
 	defer n.songs.search.Unlock()

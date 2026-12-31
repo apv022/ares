@@ -33,11 +33,18 @@ fi
 "$tools/aapt2" compile --dir "$src/res" -o "$temp/res.zip"
 # ARES_DEBUGGABLE=1 only for the CI test APK, so the emulator test can place songs in the
 # app's own folder (run-as). Release builds never set it.
+manifest=$src/AndroidManifest.xml
+test_sources=()
+if [[ ${ARES_DEBUGGABLE:-0} == 1 ]]; then
+  manifest="$temp/AndroidManifest.xml"
+  sed '/<\/application>/i\    <receiver android:name=".SessionProbe" android:exported="true" android:permission="android.permission.DUMP"/>' "$src/AndroidManifest.xml" > "$manifest"
+  test_sources=(android/test/SessionProbe.java)
+fi
 debug=()
 [[ ${ARES_DEBUGGABLE:-0} == 1 ]] && debug=(--debug-mode)
-"$tools/aapt2" link -I "$jar" --manifest "$src/AndroidManifest.xml" --version-name "$version" --version-code "$code" "${debug[@]}" \
+"$tools/aapt2" link -I "$jar" --manifest "$manifest" --java "$temp" --version-name "$version" --version-code "$code" "${debug[@]}" \
   "${assets[@]}" -o "$temp/packed.apk" "$temp/res.zip"
-javac --release 8 -classpath "$jar" -d "$temp/class" "$src"/java/io/solarae/ares/*.java
+javac --release 8 -classpath "$jar" -d "$temp/class" "$src"/java/io/solarae/ares/*.java "$temp/io/solarae/ares/R.java" "${test_sources[@]}"
 "$tools/d8" --lib "$jar" --min-api 23 --output "$temp/dex" "$temp"/class/io/solarae/ares/*.class
 rm -f "$temp"/lib/*/*.h
 (cd "$temp/dex"; zip -q "$temp/packed.apk" classes.dex)

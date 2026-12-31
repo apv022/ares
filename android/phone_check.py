@@ -1,5 +1,9 @@
 """Disposable Android CI only: phone-only mode starts Ares on the device, and its bundled
 yt-dlp runs there. Run after the APK is installed on a booted emulator."""
+import hashlib
+import io
+import json
+from session_check import heart
 import math
 import os
 import struct
@@ -137,6 +141,7 @@ def main():
     print("PASS phone-only mode", flush=True)
     song_end_to_end()
     crossfade_check()
+    upgrade_check()
     shell("am", "force-stop", "io.solarae.ares")
     shell("pm", "clear", "io.solarae.ares")
 
@@ -389,6 +394,85 @@ def tap_signal_album(width, height):
         _, top, _, bottom = map(int, re.findall(r"-?\d+", bounds))
         return abs((top+bottom)//2 - y) < height * .02
     return restored
+
+
+def upgrade_check():
+    """Restore an old local session on the disposable debug emulator."""
+    package = "io.solarae.ares"
+    shell("am", "force-stop", package)
+    app = ("run-as", package)
+    db, = shell(*app, "find", "files", "-name", "local.json").splitlines()
+    root = str(Path(db).parent)
+    session = root + "/session.json"
+    rows = json.loads(shell(*app, "cat", db))
+    artist = json.loads(shell(*app, "cat", session))["current"]["artist"]
+
+    def place(path, data):
+        src = Path(os.environ["RUNNER_TEMP"]) / "upgrade-input"
+        src.write_bytes(data)
+        adb("push", str(src), "/data/local/tmp/upgrade-input")
+        shell(*app, "cp", "/data/local/tmp/upgrade-input", path)
+
+    refs = []
+    shell(*app, "mkdir", "-p", root + "/lyrics-lrclib")
+    for i, (title, sub, seconds) in enumerate([
+        ("Epitaph", "Including _March for No Reason_ and _Tomorrow and Tomorrow_", 526),
+        ("The Court of the Crimson King", "Including _The Return of the Fire Witch_ and _The Dance of the Puppets_", 602),
+    ]):
+        path = "upgrade%d.wav" % i
+        track = "t" + ("ab"[i] * 25)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as audio:
+            audio.setparams((1, 2, 8000, 0, "NONE", ""))
+            tone = b"".join(struct.pack("<h", int(700 * math.sin(x * math.tau * 330 / 8000))) for x in range(8000))
+            audio.writeframes(tone * seconds)
+        data = buf.getvalue()
+        place("files/Music/" + path, data)
+        digest = "sha256:" + hashlib.sha256(data).hexdigest()
+        rows.append(dict(id=track, path=path, hash=digest, type="audio/wav", size=len(data),
+                         source="Sol Drive" if i else "youtube:saved000001",
+                         title=sub, artist=title, duration_ms=seconds * 1000))
+        refs.append(dict(artist=artist, track=track, draft=digest))
+        place(root + "/lyrics-lrclib/" + track + ".plain", b"Restored plain marker")
+    place(db, json.dumps(rows).encode())
+    place(session, json.dumps(dict(current=refs[0], queue=refs[1:], radio=True, automatic=[True],
+                                   repeat="off", speed=1)).encode())
+    shell("am", "start", "-W", "-n", package + "/.MainActivity")
+    tap("Open player")
+    wait("restored radio label", find_label("Radio · Epitaph"), 30)
+    tap("Play")
+    playing("Epitaph", 40)
+    shell("input", "keyevent", "KEYCODE_HOME")
+    shell("input", "keyevent", "KEYCODE_SLEEP")
+    wait("phone asleep", lambda: "mWakefulness=Asleep" in shell("dumpsys", "power"))
+    heart(shell, wait, "Like", True)
+    heart(shell, wait, "Unlike")
+    shell("input", "keyevent", "KEYCODE_WAKEUP")
+    time.sleep(2)
+    (out / "phone-lock-heart.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+    try:
+        if find_label("Unlike")():
+            print("PASS system exposes Unlike before unlock", flush=True)
+    except (sp.SubprocessError, ET.ParseError):
+        pass
+    shell("cmd", "media_session", "dispatch", "next")
+    playing("The Court of the Crimson King", 40)
+    heart(shell, wait, "Like")
+    heart(shell, wait, "Like", True)
+    heart(shell, wait, "Unlike", True)
+    heart(shell, wait, "Like")
+    shell("wm", "dismiss-keyguard")
+    shell("am", "start", "-W", "-n", package + "/.MainActivity")
+    if not find_label("More for this track")():
+        tap("Open player")
+    tap("Lyrics")
+    wait("plain copy after upgrade", find_label("Restored plain marker"), 30)
+    current = {l["id"]: l for l in json.loads(shell(*app, "cat", db))}
+    for i, ref in enumerate(refs):
+        row = current[ref["track"]]
+        assert row["hash"] == ref["draft"] and row["artist"] == "King Crimson"
+        assert bool(row.get("liked")) == (i == 0)
+    print("PASS radio restart, plain lyrics, locked MediaController, distinct persisted likes", flush=True)
 
 
 def crossfade_check():

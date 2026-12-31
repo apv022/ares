@@ -202,8 +202,12 @@
     return true;
   }
   function refreshPlayerLabels() {
+    const oldTitle = P.current?.title;
     let changed = refreshEntryLabels(P.current);
-    if (changed) { renderNow(); mediaMeta(); nativeUpdate(); }
+    if (changed) {
+      if (P.radio && P.from === 'Radio · ' + oldTitle) P.from = 'Radio · ' + P.current.title;
+      renderNow(); mediaMeta(); nativeUpdate(); refreshLyrics();
+    }
     for (const e of [...P.queue, ...P.played, ...(P.unshuffled || [])]) if (refreshEntryLabels(e)) changed = true;
     if (changed) renderQueues();
   }
@@ -215,7 +219,7 @@
     refreshPlayerLabels();
     refreshSaveButtons();
     if (P.suggest) P.candidates = savedTracks;
-    refreshLikes();
+    refreshLikes(); nativeUpdate();
   }
 
   // Likes. Liking saves the track first; unliking keeps it saved.
@@ -1447,6 +1451,14 @@
     clearTimeout(nativeTimer);
     nativeTimer = setTimeout(nativeSend, 120);
   }
+  // A delayed system action must not toggle the next track. Send an
+  // opaque per-entry token, never a library ID or a private path.
+  let heartEntry, heartSerial = 0;
+  function heartCommand(e) {
+    if (!likable(e)) return '';
+    if (heartEntry !== e) { heartEntry = e; ++heartSerial; }
+    return (libItem(e)?.liked ? 'unlike:' : 'like:') + heartSerial;
+  }
   function nativeSend() {
     const e = P.current;
     try {
@@ -1458,7 +1470,7 @@
       const playing = wantsPlayback(), position = Math.round(playhead() * 1000);
       const buffering = playing && (!P.started || $('player').getAttribute('aria-busy') === 'true');
       nativeNeedsPosition = playing && (buffering || !position);
-      nativeBridge.update(JSON.stringify({ title: e.title || '', artist: e.name || '', album: P.from || '', playing, buffering,
+      nativeBridge.update(JSON.stringify({ heart: heartCommand(e), title: e.title || '', artist: e.name || '', album: P.from || '', playing, buffering,
         position_ms: position, duration_ms: Math.round(d * 1000), rate: audio.playbackRate || 1,
         art: nativeArt.key === k ? nativeArt.data : '', can_prev: true, can_next: P.queue.length > 0 || P.repeat === 'all' || !!suggestedTrack() }));
       nativeHad = true;
@@ -1484,7 +1496,8 @@
   }
   window.aresNativeControl = (cmd) => {
     if (typeof cmd !== 'string') return;
-    if (cmd === 'play') resumePlayer();
+    if (cmd && cmd === heartCommand(P.current)) guard(toggleLike)(P.current);
+    else if (cmd === 'play') resumePlayer();
     else if (cmd === 'pause') {
       // A pause from the lock screen while a tapped song is still starting is Android's,
       // not the person's (it comes when the player's audio first opens): the song carries on.
@@ -2338,10 +2351,12 @@
     if (lyricFor !== k) { lyricFor = k; lyricLines = []; lyricIndex = -1; setLyricLine(''); }
     for (const p of panels) p.replaceChildren(el('p', 'hint', 'Looking for lyrics…'));
     let res = lyricsCache.get(k);
-    if (!res) {
+    if (!res?.synced?.length) {
       try { res = await act('ares.lyrics', refOf(e)); } catch (err) { res = { available: false, reason: err.message }; }
       // Untimed lyrics are asked for again next time: timed ones may have arrived since.
-      if (res.available && (res.synced || []).length) lyricsCache.set(k, res);
+      const cached = lyricsCache.get(k);
+      if (cached && (!res.available || cached.synced?.length)) res = cached;
+      else if (res.available) lyricsCache.set(k, res);
     }
     if (!P.current || tkey(P.current.artist, P.current.track) !== k) return;
     lyricLines = res.synced || []; lyricIndex = -1;

@@ -26,9 +26,9 @@ var suites = []struct {
 
 const markerLRC = "[00:00.00]First test marker\n[00:03.00]Second test marker"
 
-func suiteStation(t *testing.T, n *Node) {
+func suiteStation(t *testing.T, n *Node, extra ...string) {
 	t.Helper()
-	var entries []string
+	entries := extra
 	var timed []lrclibRecord
 	for _, s := range suites {
 		entries = append(entries, fmt.Sprintf(`{"playlistPanelVideoRenderer":{"videoId":%q,"title":{"runs":[{"text":%q}]},"longBylineText":{"runs":[{"text":"King Crimson","navigationEndpoint":{"browseEndpoint":{"browseId":"UCband"}}}]},"lengthText":{"runs":[{"text":"%d:%02d"}]}}}`, s.id, s.title+" - "+s.sub, s.seconds/60, s.seconds%60))

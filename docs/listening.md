@@ -76,9 +76,11 @@ Tap the mini player or click the cover in the desktop bar to expand it. Swipe up
 
 To keep the previous queue, use **Save Up next as a playlist** before starting radio. You can drag the grip or use the move buttons to reorder tracks. Turning off shuffle restores queue order. Radio needs eligible recommendations and may run out.
 
-For titles ending in **– Including “…” and “…”**, radio keeps the movement names separately. Older Ares downloads can recover a split credit from the album artist or when the same video appears in radio again. This updates the library without rewriting old audio files. Uploads, manual label edits and unrelated local files keep their labels.
+For titles ending in **– Including “…” and “…”**, radio keeps the movement names separately. Older Ares downloads can recover a split credit from the album artist, a matching library path or the radio listing, including its seed. For Epitaph and The Court of the Crimson King, the old split tags can also be identified offline by both movement names and recording length. This updates the library without rewriting old audio files. Uploads, manual label edits and unrelated local files keep their labels.
 
-Open **Lyrics** to retry a lookup after a correction. With timed lookup enabled, Ares checks the corrected title, artist, version and duration. Plain lyrics remain available if the provider has no matching timestamps. An existing timed sidecar takes priority.
+Open **Lyrics** to retry a lookup after a correction. With timed lookup enabled, Ares checks the corrected title, artist, version and duration. Plain lyrics remain available if the provider has no matching timestamps. An existing timed sidecar takes priority. If the sidecar is missing, Ares can also recover a private plain copy or lyrics embedded in an M4A.
+
+On Android, look for **Like** or **Unlike** in the expanded media controls. This changes the same heart as the player on This device or My Anchor. Android chooses which actions to show on the lock screen and in Quick Settings.
 
 ![Library and Up next side by side on desktop, with the playing track and seven queued songs](listening/desktop-sidebar.webp)
 

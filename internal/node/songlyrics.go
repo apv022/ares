@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apv022/ares/internal/media"
 	"github.com/apv022/ares/internal/store"
 )
 
@@ -80,6 +81,27 @@ func (n *Node) savedLyrics(lt LocalTrack) string {
 	return strings.TrimSpace(string(b))
 }
 
+// Timed upgrades retain plain text privately. A synced or reindexed M4A
+// may have only its embedded copy. Read it only on a sidecar miss, within
+// the same bounds as import, without modifying the audio.
+func (n *Node) fallbackLyrics(lt LocalTrack) string {
+	if b, err := os.ReadFile(n.lrclibMark(lt.ID, "plain")); err == nil && strings.TrimSpace(string(b)) != "" {
+		return strings.TrimSpace(string(b))
+	}
+	if lt.Type != "audio/mp4" || lt.Size > 64<<20 {
+		return ""
+	}
+	f, current, err := n.openLocal(lt.Hash)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if current.ID != lt.ID {
+		return ""
+	}
+	return strings.TrimSpace(media.MP4Lyrics(f, lt.Size))
+}
+
 // noLyricsMark records songs YouTube Music has no lyrics for, so nobody asks again soon.
 func (n *Node) noLyricsMark(id string) string { return n.path(filepath.Join("lyrics-none", id)) }
 
@@ -99,6 +121,9 @@ func (n *Node) fetchLyrics(ctx context.Context, lt LocalTrack) string {
 			return t
 		}
 	}
+	if saved == "" {
+		saved = n.fallbackLyrics(lt)
+	}
 	video, ok := strings.CutPrefix(lt.Source, "youtube:")
 	if !ok || !songID.MatchString(video) {
 		return saved
@@ -107,7 +132,12 @@ func (n *Node) fetchLyrics(ctx context.Context, lt LocalTrack) string {
 		return saved
 	}
 	if info, err := os.Stat(n.noLyricsMark(lt.ID)); err == nil && time.Since(info.ModTime()) < 30*24*time.Hour {
-		return ""
+		if lt.Subtitle == "" {
+			return ""
+		}
+		if b, err := os.ReadFile(n.noLyricsMark(lt.ID)); err == nil && string(b) == lyricQuery(lt) {
+			return ""
+		}
 	}
 	p := n.lyricsPath(lt)
 	if p == "" {
@@ -122,7 +152,7 @@ func (n *Node) fetchLyrics(ctx context.Context, lt LocalTrack) string {
 	}
 	if text == "" {
 		_ = os.MkdirAll(filepath.Dir(n.noLyricsMark(lt.ID)), 0o700)
-		_ = os.WriteFile(n.noLyricsMark(lt.ID), nil, 0o600)
+		_ = os.WriteFile(n.noLyricsMark(lt.ID), []byte(lyricQuery(lt)), 0o600)
 		return ""
 	}
 	n.keepLyrics(lt, text)

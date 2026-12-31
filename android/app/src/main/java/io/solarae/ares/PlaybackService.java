@@ -13,6 +13,7 @@ import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.SystemClock;
@@ -24,11 +25,13 @@ import android.os.SystemClock;
  * MediaSession and sends button presses back to the page.
  */
 public final class PlaybackService extends Service {
-    /** Receives commands for the page: play, pause, next, prev or seek:MS. */
+    /** Receives commands for the page: transport controls and track-specific likes. */
     interface Sink { void send(String command); }
 
     static final class State {
-        String title = "", artist = "", album = "";
+        String title = "", artist = "", album = "", heart = "";
+        String heartLabel() { return heart.startsWith("unlike:") ? "Unlike" : "Like"; }
+        int heartIcon() { return heart.startsWith("unlike:") ? R.drawable.liked : R.drawable.like; }
         boolean playing, buffering, canNext, canPrev = true;
         long positionMs, durationMs;
         float rate = 1f;
@@ -83,6 +86,9 @@ public final class PlaybackService extends Service {
             @Override public void onStop() { send("pause"); }
             @Override public void onSkipToNext() { send("next"); }
             @Override public void onSkipToPrevious() { send("prev"); }
+            @Override public void onCustomAction(String action, Bundle extras) {
+                if (!state.heart.isEmpty() && state.heart.equals(action)) send(action);
+            }
             @Override public void onSeekTo(long pos) { send("seek:" + Math.max(0, pos)); }
             @Override public void onFastForward() { send("seek:" + (position() + 10000)); }
             @Override public void onRewind() { send("seek:" + Math.max(0, position() - 10000)); }
@@ -148,7 +154,9 @@ public final class PlaybackService extends Service {
         if (s.canPrev) actions |= PlaybackState.ACTION_SKIP_TO_PREVIOUS;
         int transport = !s.playing ? PlaybackState.STATE_PAUSED
                 : s.buffering ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PLAYING;
-        session.setPlaybackState(new PlaybackState.Builder()
+        PlaybackState.Builder playback = new PlaybackState.Builder();
+        if (!s.heart.isEmpty()) playback.addCustomAction(s.heart, s.heartLabel(), s.heartIcon());
+        session.setPlaybackState(playback
             .setActions(actions)
             .setState(transport, s.positionMs, transport == PlaybackState.STATE_PLAYING ? s.rate : 0f, SystemClock.elapsedRealtime())
             .build());
@@ -179,6 +187,7 @@ public final class PlaybackService extends Service {
 
     private PendingIntent command(String cmd, int code) {
         Intent i = new Intent(this, PlaybackService.class).setAction(ACTION).putExtra("cmd", cmd);
+        if (code == 6) i.setData(android.net.Uri.fromParts("ares-heart", cmd, null));
         return PendingIntent.getService(this, code, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
@@ -200,6 +209,9 @@ public final class PlaybackService extends Service {
                 : new Notification.Action.Builder(android.R.drawable.ic_media_play, "Play", command("play", 3)).build())
             .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next, "Next", command("next", 4)).build())
             .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+        // Older Android uses expanded notification actions. Keep the compact transport row.
+        if (!state.heart.isEmpty()) b.addAction(new Notification.Action.Builder(state.heartIcon(),
+            state.heartLabel(), command(state.heart, 6)).build());
         if (state.art != null) b.setLargeIcon(state.art);
         return b.build();
     }

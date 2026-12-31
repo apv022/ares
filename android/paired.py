@@ -1,4 +1,5 @@
 """Disposable Android CI only. Real Sol pairing and private original audio."""
+from session_check import heart
 import hashlib
 import http.client
 import io
@@ -406,6 +407,18 @@ def device(sol, drive, restart):
     time.sleep(3)
     shell("input", "keyevent", "KEYCODE_SLEEP")
     wait("asleep", lambda: "mWakefulness=Asleep" in shell("dumpsys", "power"))
+    heart(shell, wait, "Like", True)
+    heart(shell, wait, "Unlike")
+    def anchor_liked():
+        items = json.loads(sol("do", "ares.library", "--json"))
+        return any(item.get("liked") and item.get("title") == "Low Tide" for item in items)
+    if not anchor_liked():
+        raise RuntimeError("system heart did not reach the Anchor")
+    heart(shell, wait, "Unlike", True)
+    heart(shell, wait, "Like")
+    if anchor_liked():
+        raise RuntimeError("system unlike did not reach the Anchor")
+    print("PASS paired Anchor MediaSession like and unlike asleep", flush=True)
     shell("cmd", "media_session", "dispatch", "pause")
     paused = playback(2, position + 1000)
     time.sleep(2)
