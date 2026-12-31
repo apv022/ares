@@ -454,11 +454,27 @@ def upgrade_check():
     shell("input", "keyevent", "KEYCODE_WAKEUP")
     time.sleep(2)
     (out / "phone-lock-heart.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
-    try:
-        if find_label("Unlike")() and "com.android.systemui" in adb("exec-out", "cat", "/data/local/tmp/phone.xml"):
-            print("PASS system exposes Unlike before unlock", flush=True)
-    except (sp.SubprocessError, ET.ParseError):
-        pass
+    def system_heart(surface):
+        try:
+            shell("uiautomator", "dump", "/data/local/tmp/phone.xml")
+            tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/phone.xml"))
+            for node in tree.iter("node"):
+                if node.get("package") != "com.android.systemui" or node.get("content-desc") != "Unlike":
+                    continue
+                left, top, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds", "")))
+                if right > left and bottom > top:
+                    print("PASS SystemUI Unlike", surface, node.get("bounds"), flush=True)
+                    return
+            print("No visible SystemUI Unlike on", surface, flush=True)
+        except (sp.SubprocessError, ET.ParseError):
+            print("Unable to read", surface, flush=True)
+
+    system_heart("before unlock")
+    shell("cmd", "statusbar", "expand-settings")
+    time.sleep(2)
+    system_heart("Quick Settings")
+    shell("cmd", "statusbar", "collapse")
+    time.sleep(1)
     shell("cmd", "media_session", "dispatch", "next")
     playing("The Court of the Crimson King", 40)
     result = shell("am", "broadcast", "--user", "0", "-n", package + "/.SessionProbe", "--ei", "seek", "90000")
@@ -473,8 +489,31 @@ def upgrade_check():
     shell("am", "start", "-W", "-n", package + "/.MainActivity")
     if not find_label("More for this track")():
         tap("Open player")
+    shell("cmd", "media_session", "dispatch", "pause")
+    assert shell(*app, "cat", root + "/lyrics-lrclib/" + refs[1]["track"] + ".plain") == "Restored plain marker"
     tap("Lyrics")
-    wait("plain copy after upgrade", find_label("Restored plain marker"), 30)
+
+    def plain_visible():
+        shell("uiautomator", "dump", "/data/local/tmp/phone.xml")
+        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/phone.xml"))
+        for node in tree.iter("node"):
+            if node.get("package") != package:
+                continue
+            if "Restored plain marker" in (node.get("text", "") + node.get("content-desc", "")):
+                left, top, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds", "")))
+                return right > left and bottom > top
+
+    time.sleep(1)
+    if not plain_visible():
+        print("After lyrics tap:", on_screen(), flush=True)
+        width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
+        x = str(width // 2)
+        shell("input", "swipe", x, str(height * 48 // 100), x, str(height // 10), "260")
+    try:
+        wait("plain copy after upgrade", plain_visible, 25)
+    finally:
+        print("After upgrade:", on_screen(), flush=True)
+        (out / "phone-upgrade.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     current = {l["id"]: l for l in json.loads(shell(*app, "cat", db))}
     for i, ref in enumerate(refs):
         row = current[ref["track"]]
