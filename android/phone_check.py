@@ -447,6 +447,9 @@ def upgrade_check():
     tap("Unlike Epitaph")
     heart(shell, wait, "Like")
     shell("input", "keyevent", "KEYCODE_HOME")
+    # Fresh emulators can ship with swipe-to-unlock disabled.
+    shell("locksettings", "set-disabled", "false")
+    shell("settings", "put", "secure", "lock_screen_lock_after_timeout", "0")
     shell("input", "keyevent", "KEYCODE_SLEEP")
     wait("phone asleep", lambda: "mWakefulness=Asleep" in shell("dumpsys", "power"))
     heart(shell, wait, "Like", True)
@@ -470,8 +473,11 @@ def upgrade_check():
             print("Unable to read", surface, flush=True)
 
     system_heart("before unlock")
+    shell("wm", "dismiss-keyguard")
+    time.sleep(1)
     shell("cmd", "statusbar", "expand-settings")
     time.sleep(2)
+    (out / "phone-qs-heart.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
     system_heart("Quick Settings")
     shell("cmd", "statusbar", "collapse")
     time.sleep(1)
@@ -493,27 +499,15 @@ def upgrade_check():
     assert shell(*app, "cat", root + "/lyrics-lrclib/" + refs[1]["track"] + ".plain") == "Restored plain marker"
     tap("Lyrics")
 
+    # WebView flattens noninteractive text into the focusable Lyrics
+    # region, so the accessibility tree often contains only its label.
     def plain_visible():
-        shell("uiautomator", "dump", "/data/local/tmp/phone.xml")
-        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/phone.xml"))
-        for node in tree.iter("node"):
-            if node.get("package") != package:
-                continue
-            if "Restored plain marker" in (node.get("text", "") + node.get("content-desc", "")):
-                left, top, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds", "")))
-                return right > left and bottom > top
+        shot = out / "phone-upgrade.png"
+        shot.write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+        text = sp.check_output(["tesseract", str(shot), "stdout"], text=True, timeout=15)
+        return "Restored plain marker" in " ".join(text.split())
 
-    time.sleep(1)
-    if not plain_visible():
-        print("After lyrics tap:", on_screen(), flush=True)
-        width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1])
-        x = str(width // 2)
-        shell("input", "swipe", x, str(height * 48 // 100), x, str(height // 10), "260")
-    try:
-        wait("plain copy after upgrade", plain_visible, 25)
-    finally:
-        print("After upgrade:", on_screen(), flush=True)
-        (out / "phone-upgrade.png").write_bytes(sp.check_output(["adb", "exec-out", "screencap", "-p"], timeout=15))
+    wait("plain copy visible after upgrade (OCR)", plain_visible, 25)
     current = {l["id"]: l for l in json.loads(shell(*app, "cat", db))}
     for i, ref in enumerate(refs):
         row = current[ref["track"]]

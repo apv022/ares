@@ -1453,11 +1453,15 @@
   }
   // A delayed system action must not toggle the next track. Send an
   // opaque per-entry token, never a library ID or a private path.
-  let heartEntry, heartSerial = 0;
+  // Each node connection opens a new document. A previous notification
+  // must not target the first song after a reload or a host switch.
+  const heartGeneration = crypto.getRandomValues(new Uint32Array(2)).join('');
+  let heartKey, heartSerial = 0;
   function heartCommand(e) {
     if (!likable(e)) return '';
-    if (heartEntry !== e) { heartEntry = e; ++heartSerial; }
-    return (libItem(e)?.liked ? 'unlike:' : 'like:') + heartSerial;
+    const key = tkey(e.artist, e.track) + '/' + (e.draftHash || '');
+    if (heartKey !== key) { heartKey = key; ++heartSerial; }
+    return (libItem(e)?.liked ? 'unlike:' : 'like:') + heartGeneration + '-' + heartSerial;
   }
   function nativeSend() {
     const e = P.current;

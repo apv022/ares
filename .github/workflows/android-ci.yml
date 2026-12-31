@@ -48,8 +48,10 @@ jobs:
           ls -l build/ares-unsigned.apk
       - name: Build isolated Sol test peers from go.mod
         run: bash android/build-test-peer.sh
+      - name: Install OCR for the rendered plain lyrics check
+        run: command -v tesseract || (sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng)
       - name: Verify private playback on KVM
-        timeout-minutes: 20
+        timeout-minutes: 25
         run: |
           set -euo pipefail
           sdkmanager emulator 'system-images;android-35;google_apis;x86_64' platform-tools
